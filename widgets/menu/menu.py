@@ -151,6 +151,14 @@ def in_terminal(argv: list[str], cwd: str = "", stay: bool = False) -> str | Non
     return f"cd {shlex.quote(cwd)} && exec {cmd}" if cwd else cmd
 
 
+def dbus_activatable(app) -> bool:
+    """Whether the entry is started over the session bus (DBusActivatable=true), as Files is."""
+    try:
+        return app.has_key("DBusActivatable") and app.get_boolean("DBusActivatable")
+    except (AttributeError, TypeError, GLib.Error):
+        return False
+
+
 def expand_exec(cmdline: str, name: str = "", path: str = "") -> list[str]:
     """A desktop entry's Exec line as argv, its field codes expanded the way a launch with no files
     does (the Desktop Entry spec): %f %F %u %U %i and the deprecated ones go, %c is the app's
@@ -291,6 +299,16 @@ class Apps:
                 return
             if argv and (cmd := in_terminal(argv, cwd)):
                 execute(cmd)
+        elif path and dbus_activatable(a):
+            # Started by the session bus, not by a command: ask from here. `gio launch` sends the
+            # request and exits at once, and while the bus starts the app it drops a request whose
+            # sender has gone, so Files, Settings and the rest never opened unless already running.
+            # The menu stays connected; the bus starts the app with the session's environment.
+            try:
+                a.launch([], None)
+            except GLib.Error as e:
+                print("menu: launch:", repr(e), file=sys.stderr, flush=True)
+                execute(f"gio launch {shlex.quote(path)}")
         elif path:
             execute(f"gio launch {shlex.quote(path)}")
         else:

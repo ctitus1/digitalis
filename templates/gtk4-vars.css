@@ -1,0 +1,52 @@
+
+/* libadwaita 1.6+ variables. GTK4 only: GTK3 has no CSS custom properties. */
+:root {
+  --accent-color: {{primary_text}};
+  --accent-bg-color: {{primary_fill}};
+  --accent-fg-color: {{on_primary}};
+  --window-bg-color: {{bg}};
+  --window-fg-color: {{fg}};
+  --view-bg-color: {{bg_alt}};
+  --view-fg-color: {{fg}};
+  --headerbar-bg-color: {{surface}};
+  --headerbar-fg-color: {{fg}};
+  --headerbar-backdrop-color: {{bg_alt}};
+  --sidebar-bg-color: {{bg_alt}};
+  --sidebar-fg-color: {{fg}};
+  --secondary-sidebar-bg-color: {{bg}};
+  --card-bg-color: {{surface}};
+  --card-fg-color: {{fg}};
+  --popover-bg-color: {{overlay}};
+  --popover-fg-color: {{fg}};
+  --dialog-bg-color: {{surface}};
+  --dialog-fg-color: {{fg}};
+  --overview-bg-color: {{bg}};
+  --thumbnail-bg-color: {{surface}};
+  /* the status fills are light here, so their labels are dark (libadwaita defaults to white) */
+  --destructive-bg-color: {{error}};
+  --destructive-fg-color: {{on_primary}};
+  --destructive-color: {{error}};
+  --success-bg-color: {{primary_fill}};
+  --success-fg-color: {{on_primary}};
+  --success-color: {{primary_text}};
+  --warning-bg-color: {{warn}};
+  --warning-fg-color: {{on_primary}};
+  --warning-color: {{warn}};
+  --error-bg-color: {{error}};
+  --error-fg-color: {{on_primary}};
+  --error-color: {{error}};
+}
+
+/* Square windows: Hyprland draws every window's frame and rounds it (3 px). A window
+   that rounds itself as well (libadwaita's message dialogs: zenity's questions, "Save changes?")
+   showed its 13 px corners inside that frame, with darker wedges behind them. */
+window { border-radius: 0; }
+
+/* Menus and tooltips inside GTK 4 apps (Files' and the terminal's right-click menus, every header
+   bar's menu) in the desktop's own shape: libadwaita's are 15 px bubbles beside 3 px cards. The
+   panels' card: 3 px corners and a 1 px edge; rows as the menus' rows; tooltips as the panels'. */
+popover > contents { border-radius: 3px; border: 1px solid {{border_strong}}; padding: 4px; }
+popover > arrow { border: 1px solid {{border_strong}}; }
+popover.menu modelbutton, popover.menu row { border-radius: 2px; }
+tooltip { background: {{surface}}; border: 1px solid {{border_strong}}; border-radius: 3px; box-shadow: none; }
+tooltip label { color: {{fg}}; }

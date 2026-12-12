@@ -1,0 +1,430 @@
+# DIGITALIS · plymouth. Code rain from the live wallpaper's rain scene: every glyph column
+# carries one to three streams that step down a cell at a time, trails fading behind a bright
+# head, glyphs changing now and then. No music at boot, so a slow synthetic beat (strong on
+# 1 and 3) brightens drifting patches of columns and nudges the fall. Over it, a console card:
+# slanted tab, wordmark, segmented progress. boot/generate.py bakes the colours, sizes and
+# the strip images in, and the rain's first frame: the state of every stream is written below,
+# and that frame is the picture GRUB and the login screen show (a Python twin of this file
+# draws it), so the menu's background starts to fall when the splash takes over.
+#
+# Shutting down or restarting, the bar runs the other way: it starts full and drains from its right
+# end like a charge running out. No light runs over the bar's empty part, booting or not (a lit
+# segment travelling ahead of the fill, or behind the drain, looked like a stray piece). Booting, the units systemd
+# brings up scroll by in a small terminal under the card (systemd tells plymouth each one that has
+# started; it says nothing while stopping them, so a shutdown has no log). An offline update's
+# progress fills the bar instead of the boot's.
+#
+# Light on purpose: sprites only move when a stream steps (4-13 cells/s), the refresh rate is
+# @FPS@ Hz, and the backdrop is one still image (only the parts under a moved strip are redrawn).
+#
+# Everything that depends on the screen's size is placed by layout(), at the start and again when
+# a display comes or goes (where the splash starts on the firmware's framebuffer and the real
+# driver then sets another mode, the card would otherwise stay where the first size put it).
+
+Window.SetBackgroundTopColor(@BG_BOT@);
+Window.SetBackgroundBottomColor(@BG_BOT@);
+Plymouth.SetRefreshRate(@FPS@);
+
+REF_W = @REF_W@;
+REF_H = @REF_H@;
+W = 0;
+H = 0;
+S = 1;
+
+fun scaled(img) {
+  if (S == 1) return img;
+  return img.Scale(Math.Int(img.GetWidth() * S + 0.5), Math.Int(img.GetHeight() * S + 0.5));
+}
+
+# the backdrop: the same dithered fade GRUB's and the login screen's picture is drawn over
+bg_src = Image("bg.png");
+bg_s = Sprite();
+bg_s.SetX(0);
+bg_s.SetY(0);
+bg_s.SetZ(0);
+
+# ── the rain ────────────────────────────────────────────────────────────────
+DIM = @DIM@;
+@STRIPS@
+NLEN = @NLEN@;
+NVAR = @NVAR@;
+CW = 0;
+CH = 0;
+ROWS = 0;
+NCOL = 0;
+for (q = 0; q < NLEN * NVAR; q++) strip[q] = strip_src[q];
+
+# the screen's size, the scale and the rain's grid (and the strips at that scale)
+fun measure() {
+  W = Window.GetWidth();
+  H = Window.GetHeight();
+  S = Math.Min(W / REF_W, H / REF_H);
+  if (S < 0.4) S = 0.4;
+  if (bg_src.GetWidth() != W || bg_src.GetHeight() != H) bg_s.SetImage(bg_src.Scale(W, H));
+  else bg_s.SetImage(bg_src);
+  for (q = 0; q < NLEN * NVAR; q++) strip[q] = scaled(strip_src[q]);
+  CW = @COLW@ * S;
+  CH = @CELL@ * S;
+  ROWS = H / CH;
+  NCOL = Math.Int(W / CW) + 1;
+}
+measure();
+
+# per-stream state (created here so the functions below write these, not locals)
+col[0] = 0; li[0] = 0; v[0] = 0; L[0] = 0; spd[0] = 0; pos[0] = 0; nxt[0] = 0; op[0] = 0; glow[0] = 0;
+
+fun spawn(n, first) {
+  li[n] = Math.Int(Math.Random() * NLEN);
+  v[n] = li[n] * NVAR + Math.Int(Math.Random() * NVAR);
+  L[n] = slen[li[n]];
+  spd[n] = (@SPD_MIN@ + Math.Random() * (@SPD_MAX@ - @SPD_MIN@)) / @FPS@;
+  # nxt: the row whose top the head crosses next (a stream steps at most one cell per frame)
+  if (first) { pos[n] = Math.Random() * (ROWS + L[n]); nxt[n] = Math.Int(pos[n]) + 1; }
+  else { nxt[n] = 0 - Math.Int(Math.Random() * @GAP@); pos[n] = nxt[n] - 0.5; }
+  op[n] = @OP_MIN@ + Math.Random() * @OP_RNG@;
+  glow[n] = 0;
+  spr[n].SetImage(strip[v[n]]);
+  spr[n].SetY((nxt[n] - L[n]) * CH);
+  spr[n].SetOpacity(op[n] * DIM);
+}
+
+# the first frame, from the generator: one line per stream
+@INIT@
+
+N = 0;
+for (n = 0; n < NINIT; n++) {
+  if (i_col[n] < NCOL) {
+    col[N] = i_col[n];
+    li[N] = i_li[n];
+    v[N] = i_v[n];
+    L[N] = slen[li[N]];
+    spd[N] = i_spd[n];
+    pos[N] = i_pos[n];
+    nxt[N] = i_nxt[n];
+    op[N] = i_op[n];
+    glow[N] = 0;
+    spr[N] = Sprite();
+    spr[N].SetX(col[N] * CW);
+    spr[N].SetZ(1);
+    spr[N].SetImage(strip[v[N]]);
+    spr[N].SetY((nxt[N] - L[N]) * CH);
+    spr[N].SetOpacity(op[N] * DIM);
+    N++;
+  }
+}
+# a wider screen than the frame was made for: its extra columns start at random
+NCOL_MADE = Math.Min(INIT_NCOL, NCOL);
+fun grow() {
+  for (c = NCOL_MADE; c < NCOL; c++) {
+    r = Math.Random();
+    k = 1;
+    if (r < @P2@) k = 2;
+    if (r < @P3@) k = 3;
+    for (j = 0; j < k; j++) {
+      col[N] = c;
+      spr[N] = Sprite();
+      spr[N].SetX(c * CW);
+      spr[N].SetZ(1);
+      spawn(N, 1);
+      N++;
+    }
+  }
+  if (NCOL > NCOL_MADE) NCOL_MADE = NCOL;
+}
+grow();
+
+# the beat: a few soft patches of columns light up and fade, the fall surges a little
+tick = 0;
+surge = 0;
+beat_n = 0;
+fun beat() {
+  amp = 0.55;
+  if (beat_n % 2 == 0) amp = 1;
+  beat_n++;
+  surge = amp;
+  np = 2 + Math.Int(Math.Random() * 2);
+  for (p = 0; p < np; p++) {
+    pc = Math.Random() * NCOL;
+    rad = 5 + Math.Random() * 8;
+    for (b = 0; b < N; b++) {
+      dd = Math.Abs(col[b] - pc) / rad;
+      if (dd < 1) {
+        g = amp * (1 - dd * dd) * (1 - dd * dd);
+        if (g > glow[b]) glow[b] = g;
+      }
+    }
+  }
+}
+
+# ── the card ────────────────────────────────────────────────────────────────
+CX = 0;
+CY = 0;
+BELOW = 0;
+card_src = Image("card.png");
+card_s = Sprite();
+card_s.SetZ(10);
+
+mode = Plymouth.GetMode();
+tab_file = "tab_boot.png";
+if (mode == "shutdown") tab_file = "tab_shutdown.png";
+if (mode == "reboot") tab_file = "tab_reboot.png";
+if (mode == "updates" || mode == "system-upgrade" || mode == "firmware-upgrade") tab_file = "tab_updates.png";
+tab_src = Image(tab_file);
+tab_s = Sprite();
+tab_s.SetZ(11);
+
+NSEG = @NSEG@;
+seg_off_src = Image("seg_off.png");
+seg_on_src = Image("seg_on.png");
+seg_off = seg_off_src;
+seg_on = seg_on_src;
+for (i = 0; i < NSEG; i++) {
+  seg[i] = Sprite(seg_off);
+  seg[i].SetZ(11);
+  lit[i] = 0;
+}
+
+# ── every frame ─────────────────────────────────────────────────────────────
+progress = 0;
+updating = -1;
+# shutting down or restarting: the bar drains instead of filling. The charge falls
+# by DRAIN_K each frame, quick then slower, as a capacitor empties; plymouth's progress, if it gives
+# one while shutting down, can only take it lower.
+DOWN = 0;
+if (mode == "shutdown" || mode == "reboot") DOWN = 1;
+charge = 1;
+fun refresh_callback() {
+  tick++;
+  if (tick % @BEAT@ == 0) beat();
+  surge = surge * 0.88;
+  kk = 1 + 0.4 * surge;
+  for (a = 0; a < N; a++) {
+    pos[a] = pos[a] + spd[a] * kk;
+    if (pos[a] >= nxt[a]) {
+      rr = nxt[a];
+      nxt[a] = rr + 1;
+      if (rr - L[a] + 1 > ROWS) spawn(a, 0);
+      else {
+        if (Math.Random() < @SWAP@) {
+          v[a] = li[a] * NVAR + Math.Int(Math.Random() * NVAR);
+          spr[a].SetImage(strip[v[a]]);
+        }
+        spr[a].SetY((rr - L[a] + 1) * CH);
+      }
+    }
+    if (glow[a] > 0.004) {
+      glow[a] = glow[a] * 0.9;
+      spr[a].SetOpacity((op[a] + (1 - op[a]) * glow[a]) * DIM);
+    }
+  }
+  fill = progress;
+  if (updating >= 0) fill = updating;
+  if (DOWN) {
+    charge = charge * @DRAIN_K@;
+    fill = Math.Min(charge, 1 - progress);
+  }
+  for (e = 0; e < NSEG; e++) {
+    if (e < fill * NSEG) {
+      if (lit[e] != 1) { seg[e].SetImage(seg_on); lit[e] = 1; }
+    } else {
+      if (lit[e] != 0) { seg[e].SetImage(seg_off); lit[e] = 0; }
+    }
+  }
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+fun progress_callback(duration, p) { progress = p; }
+Plymouth.SetBootProgressFunction(progress_callback);
+
+# an offline update (or a firmware one) tells its own progress, in percent: that is what fills the bar
+fun system_update_callback(p) { updating = p / 100; }
+Plymouth.SetSystemUpdateFunction(system_update_callback);
+
+# ── the boot log: a small terminal under the card ──────────────────────────
+# systemd sends plymouth the name of each unit that has just started; the last LOGN scroll up in
+# it, the newest brightest. It appears with the first one (a shutdown sends none, so it stays away)
+# and gives way to the passphrase field, which stands in the same place.
+LOGN = @LOGN@;
+LOG_X = 0;
+LOG_Y = 0;
+LOG_FONT = "";
+LOG_TEXT_W = 0;
+log_src = Image("log.png");
+log_s = Sprite();
+log_s.SetZ(10);
+log_s.SetOpacity(0);
+ok_img = NULL;
+for (i = 0; i < LOGN; i++) {
+  line_ok[i] = Sprite();
+  line_ok[i].SetZ(12);
+  line_ok[i].SetOpacity(0);
+  line_txt[i] = Sprite();
+  line_txt[i].SetZ(12);
+  line_txt[i].SetOpacity(0);
+  line_str[i] = "";
+  line_on[i] = 0;
+}
+nlog = 0;
+asking = 0;
+fun log_show() {
+  o = 1;
+  if (nlog == 0 || asking) o = 0;
+  log_s.SetOpacity(o);
+  for (i = 0; i < LOGN; i++) {
+    y = LOG_Y + (@LOG_PAD_Y@ + i * @LOG_LH@) * S;
+    k = LOGN - 1 - i;
+    a = o * line_on[i] * (1 - k * @LOG_FADE@);
+    line_ok[i].SetX(LOG_X + @LOG_PAD_X@ * S);
+    line_ok[i].SetY(y);
+    line_ok[i].SetOpacity(a);
+    line_txt[i].SetX(LOG_X + (@LOG_PAD_X@ + @LOG_TEXT_X@) * S);
+    line_txt[i].SetY(y);
+    line_txt[i].SetOpacity(a);
+  }
+}
+# a unit's name as the log shows it; one too long for the panel is cut at its edge, as a terminal cuts a line
+fun log_line(text) {
+  img = Image.Text(text, @FG_DIM@, 1, LOG_FONT);
+  if (img.GetWidth() > LOG_TEXT_W) img = img.Crop(0, 0, LOG_TEXT_W, img.GetHeight());
+  return img;
+}
+fun status_callback(status) {
+  if (status != "") {
+    for (i = 0; i < LOGN - 1; i++) {
+      line_str[i] = line_str[i + 1];
+      line_on[i] = line_on[i + 1];
+      if (line_on[i]) line_txt[i].SetImage(log_line(line_str[i]));
+    }
+    line_str[LOGN - 1] = status;
+    line_on[LOGN - 1] = 1;
+    line_txt[LOGN - 1].SetImage(log_line(status));
+    nlog++;
+    log_show();
+  }
+}
+if (DOWN == 0) Plymouth.SetUpdateStatusFunction(status_callback);
+
+# messages (fsck, updates), under the log, until plymouth takes them back
+msg_s = Sprite();
+msg_s.SetZ(12);
+msg_text = "";
+fun message_place() {
+  img = msg_s.GetImage();
+  if (img) {
+    msg_s.SetX(W / 2 - img.GetWidth() / 2);
+    msg_s.SetY(LOG_Y + (@LOG_H@ + 24) * S);
+  }
+}
+fun message_callback(text) {
+  msg_text = text;
+  msg_s.SetImage(Image.Text(text, @MUTED@));
+  msg_s.SetOpacity(1);
+  message_place();
+}
+Plymouth.SetMessageFunction(message_callback);
+fun hide_message_callback(text) {
+  if (text == msg_text) { msg_s.SetOpacity(0); msg_text = ""; }
+}
+Plymouth.SetHideMessageFunction(hide_message_callback);
+
+# the passphrase field (a LUKS disk, or any question plymouth is asked): the prompt in it, then the
+# bullets of a password or the typed answer of a question
+field_src = Image("field.png");
+field = field_src;
+field_s = Sprite();
+field_s.SetZ(11);
+field_s.SetOpacity(0);
+prompt_s = Sprite();
+prompt_s.SetZ(12);
+fun prompt_place() {
+  img = prompt_s.GetImage();
+  field_s.SetX(W / 2 - field.GetWidth() / 2);
+  field_s.SetY(BELOW + 26 * S);
+  if (img) {
+    prompt_s.SetX(W / 2 - img.GetWidth() / 2);
+    prompt_s.SetY(BELOW + 26 * S + field.GetHeight() / 2 - img.GetHeight() / 2);
+  }
+}
+fun ask(img) {
+  prompt_s.SetImage(img);
+  prompt_s.SetOpacity(1);
+  field_s.SetOpacity(1);
+  prompt_place();
+  asking = 1;
+  log_show();
+}
+fun password_callback(prompt, bullets) {
+  dots = "";
+  for (d = 0; d < bullets; d++) dots += "•";
+  if (bullets == 0) ask(Image.Text(prompt, @MUTED@)); else ask(Image.Text(dots, @FG@));
+}
+Plymouth.SetDisplayPasswordFunction(password_callback);
+fun question_callback(prompt, entry) {
+  if (entry == "") ask(Image.Text(prompt, @MUTED@)); else ask(Image.Text(entry, @FG@));
+}
+Plymouth.SetDisplayQuestionFunction(question_callback);
+
+fun normal_callback() { prompt_s.SetOpacity(0); field_s.SetOpacity(0); asking = 0; log_show(); }
+Plymouth.SetDisplayNormalFunction(normal_callback);
+
+# ── placing it all for the screen's size ───────────────────────────────────
+fun layout() {
+  CX = Math.Int(W / 2 - @CARD_W@ * S / 2);
+  CY = Math.Int(H / 2 - @CARD_H@ * S / 2);
+  card_s.SetImage(scaled(card_src));
+  card_s.SetX(CX - Math.Int(@CARD_SHADOW@ * S));
+  card_s.SetY(CY - Math.Int(@CARD_SHADOW@ * S));
+  tab_s.SetImage(scaled(tab_src));
+  tab_s.SetX(CX + Math.Int(@TAB_IN@ * S + 0.5));
+  tab_s.SetY(CY + Math.Int(@TAB_IN@ * S + 0.5));
+  seg_off = scaled(seg_off_src);
+  seg_on = scaled(seg_on_src);
+  for (i = 0; i < NSEG; i++) {
+    if (lit[i]) seg[i].SetImage(seg_on); else seg[i].SetImage(seg_off);
+    seg[i].SetX(CX + @CARD_PAD@ * S + i * @SEGW@ * S);
+    seg[i].SetY(CY + @SEG_Y@ * S);
+  }
+  BELOW = CY + @CARD_H@ * S;
+  LOG_X = CX;
+  LOG_Y = BELOW + @LOG_GAP@ * S;
+  LOG_FONT = "@LOG_FONT@ " + Math.Int(@LOG_PT@ * S + 0.5);
+  LOG_TEXT_W = (@CARD_W@ - 2 * @LOG_PAD_X@ - @LOG_TEXT_X@) * S;
+  log_s.SetImage(scaled(log_src));
+  log_s.SetX(LOG_X - Math.Int(@CARD_SHADOW@ * S));
+  log_s.SetY(LOG_Y - Math.Int(@CARD_SHADOW@ * S));
+  ok_img = Image.Text("OK", @PRIMARY@, 1, LOG_FONT);
+  for (i = 0; i < LOGN; i++) {
+    line_ok[i].SetImage(ok_img);
+    if (line_on[i]) line_txt[i].SetImage(log_line(line_str[i]));
+  }
+  log_show();
+  message_place();
+  field = scaled(field_src);
+  field_s.SetImage(field);
+  prompt_place();
+}
+layout();
+
+# a display came or went: the new size, the rain's grid at its scale, everything placed again
+fun hotplug_callback() {
+  measure();
+  for (a = 0; a < N; a++) {
+    spr[a].SetX(col[a] * CW);
+    spr[a].SetImage(strip[v[a]]);
+    spr[a].SetY((nxt[a] - L[a]) * CH);
+  }
+  grow();
+  layout();
+}
+Plymouth.SetDisplayHotplugFunction(hotplug_callback);
+
+# hand over to the login screen: the card goes, the rain stays as the last frame
+fun quit_callback() {
+  card_s.SetOpacity(0);
+  tab_s.SetOpacity(0);
+  for (e = 0; e < NSEG; e++) seg[e].SetOpacity(0);
+  msg_s.SetOpacity(0);
+  nlog = 0;
+  log_show();
+}
+Plymouth.SetQuitFunction(quit_callback);

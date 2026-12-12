@@ -1,0 +1,137 @@
+# DIGITALIS template manifest: src (in templates/) -> out
+# @current = ~/.config/digitalis/current (includable fragments)
+# Anything written outside @current is a whole generated file; the first
+# overwrite of a pre-existing non-Digitalis file leaves a .pre-digitalis backup
+# (every template carries DIGITALIS in its first lines: that is how ours are told apart).
+# btop's own btop.conf is not rendered: bin/digitalis patches two lines in it (apply_btop).
+
+[[t]]
+src = "hyprland-colors.conf"
+out = "@current/hyprland.conf"
+[[t]]
+src = "hyprlock-colors.conf"
+out = "@current/hyprlock.conf"
+[[t]]
+src = "waybar-colors.css"
+out = "@current/waybar.css"
+[[t]]
+src = "ghostty"
+out = "~/.config/ghostty/config"
+[[t]]
+src = "ghostty-trail.glsl"
+out = "@current/ghostty-trail.glsl"
+[[t]]
+# the focused terminal's frame pacing while the smear runs (the ghostty-smear include loads it)
+src = "ghostty-pace.css"
+out = "@current/ghostty-pace.css"
+[[t]]
+# the "default" cursor theme, for apps that are told no theme by name (Steam's runtime)
+src = "cursor-default.theme"
+out = "~/.icons/default/index.theme"
+[[t]]
+# Claude Code reloads ~/.claude/themes live: its spinner ("thinking") and accents follow the mode
+src = "claude-theme.json"
+out = "~/.claude/themes/digitalis.json"
+[[t]]
+src = "kitty.conf"
+out = "~/.config/kitty/kitty.conf"
+[[t]]
+src = "hud.css"
+out = "@current/hud.css"
+[[t]]
+# every menu's card (widgets/menu, widgets/keys)
+src = "menu.css"
+out = "@current/menu.css"
+[[t]]
+src = "fzf.sh"
+out = "@current/fzf.sh"
+[[t]]
+src = "shaders/crt.frag"
+out = "@current/shaders/crt.frag"
+[[t]]
+src = "shaders/phosphor.frag"
+out = "@current/shaders/phosphor.frag"
+[[t]]
+src = "shaders/chroma.frag"
+out = "@current/shaders/chroma.frag"
+[[t]]
+src = "shaders/glitch.frag"
+out = "@current/shaders/glitch.frag"
+[[t]]
+src = "mako"
+out = "~/.config/mako/config"
+[[t]]
+src = "starship.toml"
+out = "~/.config/starship.toml"
+with = { prompt_palette = "digitalis" }
+[[t]]
+# the prompt for Ghostty and kitty: colours by palette slot, so printed prompts follow the mode
+src = "starship.toml"
+out = "@current/starship-slots.toml"
+with = { prompt_palette = "digitalis_slots" }       # `with`: tokens for this one output (may use tokens)
+[[t]]
+src = "btop.theme"
+out = "~/.config/btop/themes/digitalis.theme"
+[[t]]
+src = "cava"
+out = "~/.config/cava/config"
+[[t]]
+src = "mangohud.conf"
+out = "~/.config/MangoHud/MangoHud.conf"
+[[t]]
+src = "gtk.css"
+out = "~/.config/gtk-3.0/gtk.css"
+[[t]]
+src = ["gtk.css", "gtk4-vars.css"]     # a list is concatenated
+out = "~/.config/gtk-4.0/gtk.css"
+[[t]]
+src = "gtk4-settings.ini"
+out = "~/.config/gtk-4.0/settings.ini"
+[[t]]
+src = "qt6ct-colors.conf"
+out = "~/.config/qt6ct/colors/digitalis.conf"
+[[t]]
+src = "fastfetch.jsonc"
+out = "~/.config/fastfetch/config.jsonc"
+with = { c_primary = "2;{{primary|ansi}}", c_fill = "2;{{primary_fill|ansi}}", c_text = "2;{{primary_text|ansi}}", c_hi = "2;{{primary_hi|ansi}}", c_warn = "2;{{warn|ansi}}", c_error = "2;{{error|ansi}}", c_fg = "2;{{fg|ansi}}", c_dim = "2;{{fg_dim|ansi}}", c_muted = "2;{{muted|ansi}}", c_rule = "2;{{border_strong|ansi}}", theme_row = '{ "type": "custom", "key": "THEME", "format": "\u001b[38;2;{{primary_text|ansi}}m{{glyph}} {{label}}" },' }
+[[t]]
+# the greeting for Ghostty and kitty: every colour by palette slot, as the prompt (see templates/ghostty),
+# so all of it follows a mode switch. It leaves out the mode's name: printed text can't change
+src = "fastfetch.jsonc"
+out = "@current/fastfetch-slots.jsonc"
+with = { c_primary = "5;23", c_fill = "5;17", c_text = "5;18", c_hi = "5;21", c_warn = "5;19", c_error = "5;20", c_fg = "5;15", c_dim = "5;7", c_muted = "5;244", c_rule = "5;238", theme_row = "" }
+[[t]]
+src = "nvim-digitalis.lua"
+out = "~/.config/nvim/colors/digitalis.lua"
+[[t]]
+# loads the colours above when Neovim starts, unless your own config already picked a colorscheme
+src = "nvim-plugin.lua"
+out = "~/.config/nvim/plugin/digitalis.lua"
+[[t]]
+src = "hypr-env.conf"
+out = "@current/env.conf"
+[[t]]
+src = "waybar-style.css"
+out = "~/.config/waybar/style.css"
+
+[[t]]
+src = "waybar-config.jsonc"
+out = "~/.config/waybar/config.jsonc"
+[[t]]
+src = "qt6ct.conf"
+out = "~/.config/qt6ct/qt6ct.conf"
+[[t]]
+src = "hypr-plugins.conf"
+out = "@current/plugins.conf"
+[[t]]
+# capture overlay (widgets/snap): toolbar, size chip, recording chip
+src = "snap.css"
+out = "@current/snap.css"
+[[t]]
+# Terminator (installed alongside, for its habits): colours and title strips; keys stay Terminator's
+src = "terminator"
+out = "~/.config/terminator/config"
+[[t]]
+# what "sans-serif", "system-ui" and "monospace" mean on this desktop (web pages, toolkit defaults)
+src = "fontconfig.conf"
+out = "~/.config/fontconfig/conf.d/50-digitalis.conf"

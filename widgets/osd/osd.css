@@ -1,0 +1,39 @@
+/* DIGITALIS: the volume / brightness indicator (widgets/osd). Not a template: osd.py puts the
+   mode's colours in front of this sheet as named colours (@dg_<token>, from palette.json) and fills
+   in the three font names, so the card recolours live with the hue slider.
+   The card is the quick panels' (templates/hud.css: 3 px corners, 0.985 alpha, the slanted tab). */
+window.osd-win { background: transparent; }
+
+.osd {
+  background: alpha(@dg_bg_alt, 0.985);
+  border: 1px solid @dg_border_strong;
+  border-radius: 3px;
+  box-shadow: 0 10px 26px rgba(0,0,0,0.45);
+  color: @dg_fg;
+}
+.osd-head { min-height: 28px; padding-right: 14px; }
+.osd-tab {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 3px;
+  font-size: 11.5px;
+  color: @dg_on_primary;
+  padding: 6px 30px 6px 14px;
+  background-image: linear-gradient(110deg, @dg_primary_fill 86%, transparent 86%);
+}
+/* the figure: mono, so it keeps its place as it counts. Medium: at the 1.25 scale Regular's
+   horizontal strokes render thin (templates/hud.css, .hud-frame) */
+.osd-value { font-family: "{{fonts.mono}}"; font-weight: 500; font-size: 12px; color: @dg_fg; }
+/* a word instead (MUTED, ON, OFF, LIVE): the labels' tracked caps */
+.osd.word .osd-value {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 2px;
+  font-size: 11px;
+}
+.osd-body { border-top: 1px solid @dg_border; padding: 11px 14px; }
+/* off (muted, caps lock off): dim. osd.py draws the meter (slanted segments) and dims it too */
+.osd.off .osd-value { color: @dg_fg_dim; }
+/* worth a second look (louder than 100 %: the meter is full and the figure says by how much;
+   caps lock on): the figure in the warning colour */
+.osd.warn .osd-value { color: @dg_warn; }

@@ -1,0 +1,8 @@
+{
+  "uuid": "digitalis-rain@digitalis",
+  "name": "Digitalis rain",
+  "description": "The boot splash's code rain keeps falling behind the login screen, on every monitor; the sign-in panel casts the desktop's window shadow and wears the Digitalis stylesheet. Greeter only; the still picture stays underneath. Listed only for the GNOME Shell it was tested on (Ubuntu 26.04's): on another, Shell leaves it off and the login screen is stock.",
+  "shell-version": ["50"],
+  "session-modes": ["gdm"],
+  "url": "https://github.com/ctitus1/digitalis"
+}

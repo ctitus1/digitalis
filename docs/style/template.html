@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digitalis style sheet</title>
+<meta name="claude:search" content="Style sheet for Digitalis, a Hyprland desktop theme with five modes (SODIUM orange, RADIUM green, ARGON violet, NEON blue, LITHIUM pink), IRIDIUM, whose accent walks the spectrum, and a custom hue. Shows the OKLCH colour scales, semantic tokens with copyable hex values, measured APCA and WCAG contrast, the sequential data colormap, terminal colours, typefaces, the slanted accent shape language, mock desktop components, motion curves and the LiDAR point-cloud wallpaper. Clean graphite design-system reference with a live mode switch.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;400;500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* VOICE everyday reference: a design-system page you keep open while editing the theme
+   IDEA the page is built from the system it documents: graphite panels, one accent, slanted tabs
+   PICTURE the live LiDAR wallpaper, full bleed, crossfading between the modes
+   COLOUR graphite neutral scale + the active mode's accent scale; nothing else carries hue except data and status
+   TYPE Barlow Semi Condensed (tracked caps labels, numerals) + Inter (text) + JetBrains Mono (values)
+   LAYOUT app bar, hero band with caption plate lower-left, then full-width bands; grids wrap, two-column components stack under 820px */
+:root{color-scheme:dark;--bg:#151614;--bg2:#1a1b19;--sf:#222321;--ov:#292a28;--act:#2f302e;--bd:#373836;--bd2:#474846;
+  --fg:#ebeeea;--fg2:#bbbdb9;--mu:#828481;--fa:#5d5e5c;--p:#74b600;--pf:#8acd34;--ph:#8acd34;--pt:#a9db77;--ps:#1f2b12;--pb:#406607;--on:#151614;
+  --sel:#294402;--err:#ff9a80;--warn:#e9ad40;
+  --disp:"Barlow Semi Condensed","Inter",system-ui,sans-serif;--ui:"Inter",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:56px}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 var(--ui);font-feature-settings:"tnum","cv11";overflow-x:clip;transition:background-color .4s,color .4s}
+a{color:var(--pt)}
+code,.mono{font-family:var(--mono);font-size:.9em}
+h1,h2,h3{font-family:var(--disp);font-weight:500;letter-spacing:.005em;margin:0;text-wrap:balance}
+h2{font-size:clamp(26px,3vw,34px);line-height:1.1;margin-bottom:8px}
+h3{font-size:19px;margin-bottom:8px}
+p{margin:0 0 12px;max-width:70ch;text-wrap:pretty}
+.caps{font-family:var(--disp);font-weight:500;letter-spacing:.16em;text-transform:uppercase;font-size:12px;color:var(--mu)}
+.lede{color:var(--fg2);margin-bottom:24px}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding:clamp(32px,4.5vw,60px) max(5vw,16px);border-top:1px solid var(--bd)}
+.scroll{overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--bd2) transparent}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--sf);border:1px solid var(--bd2);color:var(--fg);padding:8px 14px;border-radius:3px;opacity:0;transition:opacity .15s;pointer-events:none;font-size:14px;z-index:9}
+.toast.on{opacity:1}
+
+/* app bar: the same anatomy as the desktop's Waybar */
+.appbar{display:flex;align-items:stretch;gap:0;background:color-mix(in oklab,var(--bg) 92%,transparent);border-bottom:1px solid var(--bd);min-height:44px}
+@media(min-width:900px){.appbar{position:sticky;top:0;z-index:5;backdrop-filter:blur(10px)}}
+.tab{font-family:var(--disp);font-weight:600;letter-spacing:.2em;text-transform:uppercase;background:var(--pf);color:var(--on);display:flex;align-items:center;padding:0 30px 0 16px;clip-path:polygon(0 0,100% 0,calc(100% - 16px) 100%,0 100%);white-space:nowrap}
+.appbar nav{display:flex;flex:1;overflow-x:auto}
+.appbar nav a{flex:none;display:flex;align-items:center;padding:0 12px;color:var(--fg2);text-decoration:none;font-family:var(--disp);font-weight:500;letter-spacing:.08em;text-transform:uppercase;font-size:13px;border-bottom:2px solid transparent}
+.appbar nav a:hover,.appbar nav a:focus-visible{color:var(--fg);background:var(--ov);outline:none}
+.seg{display:flex;flex:none;border-left:1px solid var(--bd)}
+.seg button{font:500 13px/1 var(--disp);letter-spacing:.14em;text-transform:uppercase;min-height:44px;padding:0 16px;background:transparent;color:var(--mu);border:0;cursor:pointer;display:flex;align-items:center;gap:8px}
+.seg button i{width:12px;height:8px;clip-path:polygon(4px 0,100% 0,calc(100% - 4px) 100%,0 100%);background:var(--sw)}
+.seg button[aria-pressed=true]{color:var(--fg);background:var(--ps);box-shadow:inset 0 -2px 0 var(--p)}
+.seg button:focus-visible{outline:2px solid var(--pt);outline-offset:-2px}
+@media(max-width:820px){.seg button{padding:0 11px}.seg button span{display:none}}
+
+/* hero */
+.hero{position:relative;height:clamp(380px,68vh,720px);overflow:hidden;background:#0e0e10}
+.hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity 1.2s ease,filter 1.2s ease}
+.hero img.off{opacity:0}
+.plate{position:absolute;left:max(5vw,16px);bottom:clamp(16px,4vw,40px);right:max(5vw,16px);max-width:540px;background:color-mix(in oklab,var(--bg2) 90%,transparent);border:1px solid var(--bd2);border-radius:4px;padding:22px 24px 20px;backdrop-filter:blur(8px)}
+.plate h1{font-size:clamp(34px,5vw,50px);line-height:1.02;font-weight:500;margin-bottom:10px}
+.plate p{color:var(--fg2)}
+.mark{display:inline-block;width:22px;height:16px;background:var(--p);clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%);margin-right:12px;vertical-align:middle;transform:translateY(-2px)}
+
+/* principles */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px}
+.card{background:var(--bg2);border:1px solid var(--bd);border-radius:3px;padding:16px 18px}
+.card .caps{display:block;margin-bottom:8px;color:var(--pt)}
+.card p{margin:0;color:var(--fg2);font-size:14px}
+
+/* scales */
+.scale{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin-bottom:6px}
+.step{border-radius:2px;aspect-ratio:1/1.15;display:flex;flex-direction:column;justify-content:space-between;padding:6px;font-size:11px;line-height:1.25;cursor:pointer;border:0;font-family:var(--mono);text-align:left}
+.step:focus-visible{outline:2px solid var(--pt);outline-offset:2px}
+.step b{font:600 13px/1 var(--disp)}
+.roles{display:grid;grid-template-columns:2fr 3fr 3fr 2fr 2fr;gap:4px;margin:2px 0 22px}
+.roles span{border-top:1px solid var(--bd2);padding-top:6px;font-size:12px;color:var(--mu)}
+@media(max-width:820px){.scale{grid-template-columns:repeat(6,minmax(0,1fr))}.roles{display:none}}
+
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,200px),1fr));gap:8px}
+.chip{display:grid;grid-template-columns:36px 1fr;gap:10px;align-items:center;background:var(--bg2);border:1px solid var(--bd);border-radius:3px;padding:8px 10px 8px 8px;cursor:pointer;text-align:left;font:inherit;color:inherit;min-height:52px}
+.chip:hover{border-color:var(--bd2)}
+.chip:focus-visible{outline:2px solid var(--pt);outline-offset:1px}
+.chip i{width:36px;height:36px;border-radius:2px;border:1px solid var(--bd2)}
+.chip b{display:block;font-weight:600;font-size:13px}
+.chip small{display:block;color:var(--mu);font-size:12px;line-height:1.3}
+.chip small span{font-family:var(--mono);color:var(--fg2)}
+
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--bd);vertical-align:middle}
+th{font:500 12px/1.2 var(--disp);letter-spacing:.14em;text-transform:uppercase;color:var(--mu)}
+td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
+.pair{display:inline-flex;align-items:center;justify-content:center;min-width:64px;height:28px;border-radius:2px;font-weight:600;font-size:13px;padding:0 10px;border:1px solid var(--bd)}
+.meter{position:relative;height:6px;background:var(--ov);min-width:90px}
+.meter i{position:absolute;inset:0 auto 0 0;background:var(--p)}
+.meter b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--fg2)}
+.pass{color:var(--pt);font-family:var(--disp);font-weight:600;letter-spacing:.12em}
+.fail{color:var(--err);font-family:var(--disp);font-weight:600;letter-spacing:.12em}
+@media(max-width:700px){.stack thead{display:none}.stack tr{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--bd)}.stack td{border:0;padding:0}.stack td.num{text-align:left}.stack .meter{grid-column:1/-1}}
+
+.cmap{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));height:44px;border-radius:2px;overflow:hidden;border:1px solid var(--bd)}
+.ansi{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+.ansi div{border-radius:2px;aspect-ratio:1.7;display:flex;align-items:flex-end;padding:4px 6px;font:11px/1.2 var(--mono);border:1px solid var(--bd)}
+@media(max-width:700px){.ansi{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+@media(max-width:820px){.cols2{grid-template-columns:minmax(0,1fr)}}
+
+/* type */
+.spec{background:var(--bg2);border:1px solid var(--bd);border-radius:3px;padding:18px 20px}
+.spec .meta{color:var(--mu);font-size:13px;margin-top:10px}
+.clock{font:300 clamp(56px,9vw,104px)/1 var(--disp);letter-spacing:.01em}
+.tracked{font:500 14px/1.4 var(--disp);letter-spacing:.2em;text-transform:uppercase;color:var(--mu)}
+
+/* shape */
+.shapes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.shape{background:var(--bg2);border:1px solid var(--bd);border-radius:3px;padding:18px;display:flex;flex-direction:column;gap:14px}
+.shape .demo{min-height:64px;display:flex;align-items:center}
+.segbar{display:flex;gap:0}
+.segbar i{width:26px;height:8px;background:var(--ov);clip-path:polygon(3px 0,100% 0,calc(100% - 3px) 100%,0 100%);margin-right:-1px}
+.segbar i.on{background:var(--p)}
+.segbar i.hi{background:var(--pb)}
+.angle{position:relative;width:100%;height:64px}
+
+/* components */
+.comp{background:var(--bg2);border:1px solid var(--bd);border-radius:3px;padding:16px}
+.comp>.caps{display:block;margin-bottom:12px}
+.wb{display:flex;align-items:stretch;background:var(--bg);border:1px solid var(--bd);height:32px;font-size:12.5px;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin;scrollbar-color:var(--bd2) transparent}
+.wb>*{display:flex;align-items:center;padding:0 10px;white-space:nowrap;flex:none}
+.wb .tab{font-size:12.5px;padding:0 24px 0 12px;clip-path:polygon(0 0,100% 0,calc(100% - 11px) 100%,0 100%)}
+.wb .ws{gap:2px;padding:0 4px}
+.wb .ws span{font:500 12.5px/28px var(--disp);letter-spacing:.06em;padding:0 7px;color:var(--fa);border-bottom:2px solid transparent}
+.wb .ws span.u{color:var(--fg2)}
+.wb .ws span.on{color:var(--fg);background:var(--ps);border-bottom-color:var(--p)}
+.wb .win{color:var(--fg2);border-left:1px solid var(--bd);padding-left:14px}
+.wb .sp{flex:1}
+.wb .clk{font:600 14px/1 var(--disp);letter-spacing:.05em}
+.wb .clk small{font:500 11px/1 var(--disp);letter-spacing:.14em;color:var(--mu);margin-left:8px;text-transform:uppercase}
+.wb .kv small{font:500 10.5px/1 var(--disp);letter-spacing:.14em;color:var(--mu);margin-right:6px}
+.wb .first{border-left:1px solid var(--bd);padding-left:14px}
+.wb .mode{font:600 11.5px/1 var(--disp);letter-spacing:.16em;color:var(--pt);border-left:1px solid var(--bd);padding:0 12px 0 18px}
+.wb .pw{color:var(--fg2);padding:0 14px}
+.palette{border:1px solid var(--bd2);border-radius:4px;background:var(--bg2);overflow:hidden;max-width:560px}
+.palette .in{display:flex;align-items:stretch;border-bottom:1px solid var(--bd)}
+.palette .in .tab{font-size:12px;padding:0 28px 0 14px}
+.palette .in span{padding:12px 14px;color:var(--fg);font-size:15px}
+.palette .in span em{font-style:normal;color:var(--mu)}
+.palette ul{list-style:none;margin:0;padding:6px}
+.palette li{padding:8px 12px;border-left:2px solid transparent;border-radius:2px;font-size:14px;color:var(--fg)}
+.palette li.sel{background:var(--ps);border-left-color:var(--p)}
+.palette li b{color:var(--pt)}
+.palette .modes{display:flex;gap:4px;padding:6px;border-top:1px solid var(--bd);background:var(--bg)}
+.palette .modes span{font:600 11px/1 var(--disp);letter-spacing:.14em;padding:6px 12px;color:var(--mu);border-radius:2px}
+.palette .modes span.on{background:var(--ov);color:var(--fg)}
+.note{background:var(--bg2);border:1px solid var(--bd2);border-radius:4px;padding:12px 16px 14px;margin-bottom:8px;max-width:380px}
+.note .caps{font-size:10.5px;display:block}
+.note b{display:block;color:var(--fg);font-weight:600;font-size:15px;margin:2px 0}
+.note span{color:var(--fg2);font-size:14px}
+.note.dg{border-color:var(--p)}.note.dg .caps{color:var(--pt)}
+.note.crit{border-color:var(--err)}.note.crit .caps{color:var(--err)}
+.lock{background:#0c0c0e;border-radius:3px;padding:28px 18px;text-align:center;display:grid;gap:8px;justify-items:center}
+.lock .tracked{font-size:12px}
+.lock .clock{font-size:clamp(56px,7vw,84px);color:var(--fg)}
+.field{width:min(100%,320px);border:1px solid var(--bd2);border-radius:3px;background:color-mix(in oklab,var(--bg2) 85%,transparent);padding:11px 14px;color:var(--mu);font-size:14px}
+.field.on{border-color:var(--p);color:var(--fg);letter-spacing:.3em}
+.field.bad{border-color:var(--err);color:var(--err)}
+.console{border:1px solid var(--bd2);border-radius:4px;background:var(--bg2);overflow:hidden}
+.console .head{display:flex;align-items:stretch;border-bottom:1px solid var(--bd);min-height:32px}
+.console .head .tab{font-size:12px;padding:0 28px 0 12px}
+.console .head span{margin-left:auto;display:flex;align-items:center;padding:0 12px;color:var(--mu);font:11px var(--mono)}
+.console .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px}
+.panel{background:var(--sf);border:1px solid var(--bd);border-radius:3px;padding:10px 12px}
+.panel .caps{font-size:10.5px}
+.panel .big{font:500 28px/1.15 var(--disp)}
+.heat{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:2px;margin:6px 0}
+.heat i{height:10px}
+.lvl{height:4px;background:var(--ov);margin-top:8px}
+.lvl i{display:block;height:100%;background:var(--p)}
+.btns{display:flex;flex-wrap:wrap;gap:4px;padding:0 12px 12px}
+.btns span{font:500 12px/1 var(--disp);letter-spacing:.06em;padding:6px 10px;background:var(--ov);color:var(--fg2);border:1px solid var(--bd);border-radius:2px}
+.btns span.on{background:var(--ps);color:var(--pt);border-color:var(--pb)}
+.term{background:var(--bg);border:1px solid var(--bd);border-radius:3px;padding:14px 16px;font:13.5px/1.7 var(--mono);overflow-x:auto}
+.ps{display:inline-flex;align-items:stretch;vertical-align:middle}
+.ps span{padding:0 14px 0 10px;clip-path:polygon(0 0,100% 0,calc(100% - 8px) 100%,0 100%);margin-right:-6px}
+.ps .s1{background:var(--pf);color:var(--on);font-weight:500;padding-left:8px}
+.ps .s2{background:var(--act);color:var(--fg);padding-left:16px}
+.ps .s3{background:var(--sf);color:var(--pt);padding-left:16px}
+
+/* motion */
+.curves{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.curve{background:var(--bg2);border:1px solid var(--bd);border-radius:3px;padding:14px}
+.curve svg{width:100%;height:auto;display:block;margin-bottom:8px}
+.curve b{font:500 18px/1.2 var(--disp)}
+.curve small{display:block;color:var(--fg2);font-size:13px;line-height:1.45}
+.curve code{color:var(--mu);font-size:12px}
+
+/* wallpaper */
+.walls{display:grid;grid-template-columns:3fr 2fr;gap:16px;align-items:start}
+@media(max-width:820px){.walls{grid-template-columns:minmax(0,1fr)}}
+.walls figure{margin:0;background:var(--bg2);border:1px solid var(--bd);border-radius:3px;overflow:hidden}
+.walls img{display:block;width:100%;height:auto}
+.walls figcaption{padding:10px 14px;color:var(--fg2);font-size:14px}
+dl{margin:0;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px}
+dt{font:500 12px/1.6 var(--disp);letter-spacing:.14em;text-transform:uppercase;color:var(--mu)}
+dd{margin:0}
+footer{padding:28px max(5vw,16px) 44px;color:var(--mu);font-size:14px;border-top:1px solid var(--bd)}
+footer code{color:var(--fg2)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="appbar">
+  <div class="tab">Digitalis</div>
+  <nav aria-label="Sections">
+    <a href="#principles">Principles</a><a href="#scales">Colour</a><a href="#contrast">Contrast</a><a href="#data">Data</a><a href="#type">Type</a><a href="#shape">Shape</a><a href="#components">Components</a><a href="#motion">Motion</a><a href="#wallpaper">Wallpaper</a><a href="#map">Tokens</a>
+  </nav>
+  <!-- one button per mode in the palette, made by the script below -->
+  <div class="seg" role="group" aria-label="Mode" id="seg"></div>
+</header>
+
+<section class="hero" aria-label="The live wallpaper">
+  <!-- pictures exist for some modes (wall-<mode>.jpg); the others show the nearest one hue-rotated (build.py, art) -->
+  <img id="h-green" src="wall-green.jpg" alt="A grey LiDAR point cloud of a city street seen from behind a car, with lane paint and crossings lit in the accent">
+  <img id="h-purple" class="off" src="wall-purple.jpg" alt="" aria-hidden="true">
+  <img id="h-orange" class="off" src="wall-orange.jpg" alt="" aria-hidden="true">
+  <div class="plate">
+    <h1><span class="mark" aria-hidden="true"></span>One accent. Graphite everywhere else.</h1>
+    <p id="plate-modes">Digitalis is a Hyprland desktop in five modes, named for elements known by their light: SODIUM orange, RADIUM green, ARGON violet, NEON blue and LITHIUM pink. IRIDIUM walks the accent round the spectrum, and a custom mode takes any hue. Each mode is one accent hue on a graphite neutral scale, generated in OKLCH and checked for contrast.</p>
+    <p class="caps" style="margin:0">Super+T switches mode on the desktop</p>
+  </div>
+</section>
+
+<section class="band" id="principles"><div class="wrap">
+  <h2>Four rules hold the system together</h2>
+  <p class="lede">Read these before adding a colour or a component.</p>
+  <div class="cards">
+    <div class="card"><span class="caps">One accent per mode</span><p>Two accents never share a screen. Focus, selection and the active state use the accent. Everything else is neutral.</p></div>
+    <div class="card"><span class="caps">Graphite carries the UI</span><p>Grounds, panels, borders and text all come from one 12-step neutral scale tinted a few thousandths toward the accent.</p></div>
+    <div class="card"><span class="caps">The slant is the signature</span><p>Accent tabs end in a 20° cut, and progress is drawn as slanted segments. Corners are 2 to 4 px, edges 1 px, and nothing glows.</p></div>
+    <div class="card"><span class="caps">Contrast is measured</span><p>Every text pair is scored with APCA (and WCAG 2) when the palette is built. A pair that misses its target fails the build.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="scales"><div class="wrap">
+  <h2 id="scale-title">Two 12-step scales make every colour</h2>
+  <p class="lede" id="scale-lede"></p>
+  <p class="caps" style="margin-bottom:8px">Neutral</p>
+  <div class="scale" id="sc-n"></div>
+  <p class="caps" style="margin:14px 0 8px">Accent</p>
+  <div class="scale" id="sc-a"></div>
+  <div class="roles" aria-hidden="true"><span>1–2 grounds</span><span>3–5 component fills</span><span>6–8 borders &amp; focus</span><span>9–10 solid accent</span><span>11–12 text</span></div>
+  <h3>Semantic tokens</h3>
+  <p class="lede" style="margin-bottom:14px">Configs only name tokens. Click a token to copy its hex.</p>
+  <div class="sw" id="sw-tokens"></div>
+</div></section>
+
+<section class="band" id="contrast"><div class="wrap">
+  <h2>Every text pair clears its contrast target</h2>
+  <p class="lede">APCA Lc is the perceptual contrast model in the WCAG 3 draft. Targets: 90 for body text, 75 for body text on panels, 60 for UI labels, 30 for placeholders. The WCAG 2 ratio is shown for reference.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Pair</th><th>Sample</th><th>APCA Lc</th><th>WCAG 2</th><th>Against target</th><th></th></tr></thead><tbody id="ct-rows"></tbody></table></div>
+</div></section>
+
+<section class="band" id="data"><div class="wrap">
+  <h2>Data gets a sequential ramp; categories get muted hues</h2>
+  <div class="cols2">
+    <div>
+      <p>The <b>colormap</b> rises steadily in lightness and only picks up chroma near the top. Low values stay grey and only peaks wear the accent. It colours LiDAR intensity, per-core CPU heat and meters.</p>
+      <div class="cmap" id="cmap" role="img" aria-label="Sequential colormap from grey to the accent"></div>
+      <p class="caps" style="display:flex;justify-content:space-between;margin-top:6px"><span>0 · low</span><span>high · 1</span></p>
+    </div>
+    <div>
+      <p>The <b>terminal colours</b> rotate each hue slightly toward the accent and match lightness across hues. Hues opposite the accent lose chroma so they never compete with it. Neovim syntax uses them too.</p>
+      <div class="ansi" id="ansi"></div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="type"><div class="wrap">
+  <h2>Condensed caps for labels, Inter for reading, mono for values</h2>
+  <div class="cols2">
+    <div class="spec">
+      <div class="clock">14:07</div>
+      <div class="tracked" style="margin-top:6px">Tuesday 08 December</div>
+      <div class="meta">Barlow Semi Condensed: a DIN-like grotesk in the spirit of NVIDIA's type. Use Light for big numerals. Use Medium or SemiBold in tracked capitals (+0.14 to +0.2 em) for labels, tabs and readouts.</div>
+    </div>
+    <div class="spec">
+      <div style="font-size:20px;font-weight:500;margin-bottom:6px">Build finished in 2 min 31 s</div>
+      <div style="color:var(--fg2)">14 packages compiled. The RTX 5090 stayed asleep the whole time, so the battery drew 11 W.</div>
+      <pre class="mono" style="margin:12px 0 0;color:var(--fg2)">rendered 29 files for mode <span style="color:var(--pt)">green</span></pre>
+      <div class="meta">Inter, Foxglove's interface face: windows, menus, notifications, body text, with tabular figures on. JetBrains Mono (Nerd Font build) for terminals, code and values.</div>
+    </div>
+  </div>
+</div></section>
+
+<section class="band" id="shape"><div class="wrap">
+  <h2>The 20° cut, slanted segments and a single lit edge</h2>
+  <div class="shapes">
+    <div class="shape"><div class="demo"><div class="tab" style="height:34px">Digitalis</div></div><div><span class="caps">Accent tab</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">Solid accent fill with a 20° cut on the trailing edge. Only the logo, a prompt or a console title gets one.</p></div></div>
+    <div class="shape"><div class="demo"><div class="segbar" id="segbar"></div></div><div><span class="caps">Segmented progress</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">Parallelogram segments. Boot, the start-up sequence and long jobs use them. A darker accent sweeps the unfilled part.</p></div></div>
+    <div class="shape"><div class="demo" style="display:block"><div class="palette" style="max-width:none"><ul style="padding:0"><li class="sel">Selected row</li><li>Resting row</li></ul></div></div><div><span class="caps">Selection</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">A 2 px accent edge plus accent-3 fill. Workspaces, list rows and GRUB all use it. Window focus is the 2 px accent border.</p></div></div>
+  </div>
+</div></section>
+
+<section class="band" id="components"><div class="wrap">
+  <h2>The desktop, piece by piece</h2>
+  <p class="lede">These are mock-ups of the real configs, built from the same tokens.</p>
+  <div class="comp" style="margin-bottom:16px"><span class="caps">Waybar</span>
+    <div class="wb" aria-label="Waybar mock-up">
+      <div class="tab">Digitalis</div>
+      <div class="ws"><span class="on">01</span><span class="u">02</span><span class="u">03</span><span>04</span><span>05</span></div>
+      <div class="win">colcon build --symlink-install</div>
+      <div class="sp"></div>
+      <div class="clk">14:07<small>Tue 08 Dec</small></div>
+      <div class="sp"></div>
+      <div class="kv"><small>LLM</small>coder</div>
+      <div class="kv"><small>GPU</small>sleep</div>
+      <div class="kv first"><small>CPU</small>6%</div>
+      <div class="kv"><small>MEM</small>41%</div>
+      <div class="kv"><small>TEMP</small>48°</div>
+      <div class="kv"><small>NET</small>82%</div>
+      <div class="kv"><small>VOL</small>40%</div>
+      <div class="kv"><small>BAT</small>98%</div>
+      <div class="mode" id="wb-mode">◢ GREEN</div>
+      <div class="pw">⏻</div>
+    </div>
+  </div>
+  <div class="cols2">
+    <div class="comp"><span class="caps">Menus (widgets/menu)</span>
+      <div class="palette">
+        <div class="in"><div class="tab">Apps</div><span>ste<em>|</em></span></div>
+        <ul><li class="sel"><b>Ste</b>am</li><li>Sy<b>ste</b>m Monitor</li><li>Re<b>ste</b>art Network</li></ul>
+        <div class="modes"><span class="on">APPS</span><span>RUN</span><span>WINDOWS</span></div>
+      </div>
+    </div>
+    <div class="comp"><span class="caps">Notifications (mako)</span>
+      <div class="note"><span class="caps">Terminal</span><b>Build finished</b><span>colcon: 14 packages in 2 min 31 s</span></div>
+      <div class="note dg"><span class="caps">Digitalis</span><b id="note-mode">Purple mode</b><span>Foxglove violet accent</span></div>
+      <div class="note crit"><span class="caps">Power · critical</span><b>Battery 8%</b><span>Plug in now.</span></div>
+    </div>
+    <div class="comp"><span class="caps">Lock screen (widgets/lock)</span>
+      <div class="lock">
+        <div class="tracked">Tuesday 08 December</div>
+        <div class="clock">14:07</div>
+        <div style="color:var(--fg2);font-size:14px"><span style="color:var(--p)">◢</span>&nbsp; ct</div>
+        <div class="field">Password</div>
+        <div class="field on">••••••</div>
+        <div class="field bad">Incorrect · 1</div>
+      </div>
+    </div>
+    <div class="comp"><span class="caps">System console (Super+D)</span>
+      <div class="console">
+        <div class="head"><div class="tab">Digitalis · System</div><span>workstation · up 3h12m</span></div>
+        <div class="grid">
+          <div class="panel"><span class="caps">CPU · Core Ultra 9 275HX</span><div class="big">23%</div><div class="heat" id="heat"></div></div>
+          <div class="panel"><span class="caps">Memory</span><div class="big">12.4 GiB</div><div class="lvl"><i style="width:41%"></i></div></div>
+          <div class="panel"><span class="caps">Graphics</span><div class="big" style="color:var(--mu)">asleep</div><div style="font:11.5px var(--mono);color:var(--fg2)">RTX 5090 · D3cold</div></div>
+          <div class="panel"><span class="caps">Ollama</span><div class="big">coder</div><div style="font:11.5px var(--mono);color:var(--fg2)">21.4 GiB vram</div></div>
+        </div>
+        <div class="btns" id="btns"></div>
+      </div>
+    </div>
+  </div>
+  <div class="comp" style="margin-top:16px"><span class="caps">Terminal (Ghostty + Starship)</span>
+    <div class="term"><span class="ps"><span class="s1">ct</span><span class="s2">~/digitalis</span><span class="s3"> main </span></span><br><span style="color:var(--pt)">›</span> digitalis theme toggle<br><span style="color:var(--fg2)">purple</span></div>
+  </div>
+</div></section>
+
+<section class="band" id="motion"><div class="wrap">
+  <h2>Fast out, quick in, nothing bounces</h2>
+  <p class="lede">Three curves cover every Hyprland animation. Durations are 150 to 300 ms. Perf mode turns all of them off.</p>
+  <div class="curves" id="curves"></div>
+</div></section>
+
+<section class="band" id="wallpaper"><div class="wrap">
+  <h2>A LiDAR drive through a city that does not exist</h2>
+  <div class="walls">
+    <div>
+      <p>The default wallpaper simulates a 64-beam spinning LiDAR on a car. Each frame, the GPU casts 115,200 rays against a procedural city: road, kerbs, parked and oncoming cars, lamp posts, trees and buildings. Every return becomes a point, coloured by intensity on the colormap. It is drawn like a robotics 3D panel, with a ground grid, range rings and the ego car.</p>
+      <dl>
+        <dt>Bright</dt><dd>lane paint, crossings and stop lines (retroreflective)</dd>
+        <dt>Mid grey</dt><dd>facades, cars, posts and foliage</dd>
+        <dt>Dropped</dt><dd>window glass and gaps in tree crowns</dd>
+        <dt>Reacts to</dt><dd>CPU load and audio (drive speed), battery (15 fps), fullscreen windows (near idle)</dd>
+        <dt>Keys</dt><dd><code>Super+W</code> on/off · <code>Super+Shift+W</code> next scene</dd>
+      </dl>
+    </div>
+    <figure><img id="rain-img" src="rain-green.jpg" alt="The quieter code-rain scene: grey glyph columns with accent-coloured heads"><figcaption>The second scene, a quiet code rain: grey glyph columns with accent heads.</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="band" id="map"><div class="wrap">
+  <h2>Where each token ends up</h2>
+  <div class="scroll"><table><thead><tr><th>Token</th><th>Hex</th><th>Used by</th></tr></thead><tbody id="map-rows"></tbody></table></div>
+</div></section>
+
+<footer>
+  Source of truth: <code>palette/spec.toml</code> → <code>python3 palette/build.py</code> → <code>palette/digitalis.toml</code>. Apply to the desktop with <code>digitalis theme reload</code> and rebuild this page with <code>python3 docs/style/build.py</code>.
+  Barlow Semi Condensed, Inter and JetBrains Mono are under the SIL Open Font License.
+</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+{
+const P = /*@PALETTE@*/null;
+const TOKENS = [
+  ["bg","n1","Desktop, bar, terminal ground"],["bg_alt","n2","Menus, notifications, lock field"],["surface","n3","Panels, cards, headerbars"],
+  ["overlay","n4","Buttons, tracks, hover"],["border","n6","Dividers, inactive window edge"],["border_strong","n7","Panel and menu edges"],
+  ["fg","n12","Body text"],["fg_dim","n11","Secondary text"],["muted","n9","Labels, placeholders"],["faint","n8","Empty workspaces, line numbers"],
+  ["primary","a9","Focus border, active marks, progress"],["primary_fill","a10","Accent tabs that carry text"],["primary_text","a11","Accent text on dark grounds"],
+  ["primary_soft","a3","Selected row and workspace fill"],["primary_border","a7","Edge of selected controls, progress sweep"],["on_primary","n1","Text on accent tabs"],
+  ["selection","a5","Text selection"],["error","","Failures, critical"],["warn","","Heat, low battery, caps lock"]
+];
+const USES = {
+  bg:"Hyprland background, Waybar, Ghostty, kitty, Neovim", bg_alt:"menu card, mako cards, lock screen field, HUD frame", surface:"HUD panels, GTK cards and headerbars",
+  overlay:"HUD buttons, level-bar troughs, OSD track", border:"inactive window border, Waybar divider, menu rules", border_strong:"menu and mako edges, btop boxes",
+  fg:"all body text", fg_dim:"window title, notification body", muted:"Waybar labels, dates, placeholders", faint:"empty workspaces, Neovim line numbers",
+  primary:"active window border, workspace underline, progress, cursor", primary_fill:"logo tab, menu tab, HUD title, Starship user segment, GTK accent",
+  primary_text:"a menu's current choice, Neovim keywords, charging battery", primary_soft:"active workspace, selected menu row, GRUB selection",
+  primary_border:"selected HUD button, Plymouth scanner", on_primary:"labels on accent tabs", selection:"terminal and editor selection",
+  error:"incorrect password, critical notifications, power hover", warn:"perf badge, hot GPU, caps lock"
+};
+const CURVES = [
+  {n:"out", b:[0.16,1,0.3,1], u:"Windows and menus appear (pop-in from 94%), focus moves, borders change. 240 to 300 ms."},
+  {n:"glide", b:[0.22,1,0.36,1], u:"Workspace slides: the screen answers the key at once and settles. 300 ms."},
+  {n:"exit", b:[0.7,0,0.84,0], u:"Windows and layers leave: quick acceleration, then gone. 160 to 200 ms."}
+];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const lum = h => { const n = parseInt(h.slice(1),16); return ((n>>16)*299 + ((n>>8)&255)*587 + (n&255)*114)/1000; };
+const toast = document.getElementById("toast"); let tt;
+const say = m => { toast.textContent = m; toast.classList.add("on"); clearTimeout(tt); tt = setTimeout(() => toast.classList.remove("on"), 1400); };
+const $ = id => document.getElementById(id);
+
+function curve(c){
+  const [x1,y1,x2,y2] = c.b, W=220, H=140, px=18, top=22, bot=118, sx = x => px + x*(W-2*px), sy = y => bot - y*(bot-top);
+  return `<div class="curve"><svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
+    <line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(1)}" y2="${sy(0)}" stroke="var(--bd)"/><line x1="${sx(0)}" y1="${sy(1)}" x2="${sx(1)}" y2="${sy(1)}" stroke="var(--bd)" stroke-dasharray="3 4"/>
+    <line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(x1)}" y2="${sy(y1)}" stroke="var(--fa)"/><line x1="${sx(1)}" y1="${sy(1)}" x2="${sx(x2)}" y2="${sy(y2)}" stroke="var(--fa)"/>
+    <circle cx="${sx(x1)}" cy="${sy(y1)}" r="3.5" fill="var(--fg2)"/><circle cx="${sx(x2)}" cy="${sy(y2)}" r="3.5" fill="var(--fg2)"/>
+    <path d="M${sx(0)} ${sy(0)} C${sx(x1)} ${sy(y1)} ${sx(x2)} ${sy(y2)} ${sx(1)} ${sy(1)}" fill="none" stroke="var(--p)" stroke-width="2.5"/></svg>
+    <b>${esc(c.n)}</b><small>${esc(c.u)}</small><code>cubic-bezier(${c.b.join(", ")})</code></div>`;
+}
+
+function apply(mode){
+  const m = P.modes[mode];
+  const map = {"--bg":"bg","--bg2":"bg_alt","--sf":"surface","--ov":"overlay","--act":"active","--bd":"border","--bd2":"border_strong","--fg":"fg","--fg2":"fg_dim",
+    "--mu":"muted","--fa":"faint","--p":"primary","--pf":"primary_fill","--ph":"primary_hover","--pt":"primary_text","--ps":"primary_soft","--pb":"primary_border",
+    "--on":"on_primary","--sel":"selection","--err":"error","--warn":"warn"};
+  for (const [v,k] of Object.entries(map)) document.documentElement.style.setProperty(v, m[k]);
+  for (const k of Object.keys(P.modes)) $("b-"+k)?.setAttribute("aria-pressed", String(k === mode));
+  // the mode's pictures: its own, or the nearest mode's turned to its hue (build.py, art)
+  const art = P.art[mode] || {src: mode, rotate: 0}, filter = art.rotate ? `hue-rotate(${art.rotate}deg)` : "";
+  for (const img of document.querySelectorAll(".hero img")) {
+    const on = img.id === "h-" + art.src;
+    img.classList.toggle("off", !on);
+    img.toggleAttribute("aria-hidden", !on);
+    img.alt = on ? `A grey LiDAR point cloud of a city street seen from behind a car, with lane paint and crossings lit in ${m.blurb.replace(/ accent$/, "")}` : "";
+    if (on) img.style.filter = filter;
+  }
+  const o = P.oklch[mode];
+  $("scale-lede").textContent = `${title(m.label)} mode: the accent scale is anchored on ${m.anchor} (${m.blurb.replace(/ accent$/, "")}). Every mode shares one lightness curve, so their contrast is identical. Values are OKLCH lightness, chroma and hue.`;
+  const step = (p, i) => { const h = m[p+i], L = o[p+i]; return `<button type="button" class="step chip-step" data-hex="${h}" style="background:${h};color:${lum(h) > 120 ? m.n1 : m.n12}" aria-label="Copy ${p === "n" ? "neutral" : "accent"} step ${i}, ${h}"><b>${i}</b><span>${h}<br>${L[0].toFixed(2)} ${L[1].toFixed(3)} ${Math.round(L[2])}</span></button>`; };
+  $("sc-n").innerHTML = Array.from({length:12}, (_,i) => step("n", i+1)).join("");
+  $("sc-a").innerHTML = Array.from({length:12}, (_,i) => step("a", i+1)).join("");
+  $("sw-tokens").innerHTML = TOKENS.map(([k,s,r]) => `<button type="button" class="chip" data-hex="${m[k]}" aria-label="Copy ${k} ${m[k]}"><i style="background:${m[k]}"></i><span><b>${k}</b><small><span>${m[k]}</span>${s ? " · " + s : ""}<br>${esc(r)}</small></span></button>`).join("");
+  $("ct-rows").innerHTML = P.contrast[mode].map(r => {
+    const ok = r.lc >= r.need, w = Math.min(100, r.lc / 106 * 100), t = r.need / 106 * 100;
+    return `<tr><td>${esc(r.label)}<br><small class="mono" style="color:var(--mu)">${r.fg} on ${r.bg}</small></td>
+      <td><span class="pair" style="background:${m[r.bg]};color:${m[r.fg]}">Aa 14:07</span></td>
+      <td class="num">Lc ${r.lc.toFixed(1)}</td><td class="num">${r.wcag.toFixed(2)}:1</td>
+      <td><div class="meter" role="img" aria-label="Lc ${r.lc} against target ${r.need}"><i style="width:${w}%"></i><b style="left:${t}%"></b></div></td>
+      <td class="${ok ? "pass" : "fail"}">${ok ? "PASS" : "FAIL"} · ${r.need}</td></tr>`; }).join("");
+  $("cmap").innerHTML = m.cmap.map(c => `<i style="background:${c}" title="${c}"></i>`).join("");
+  const names = ["black","red","green","yellow","blue","magenta","cyan","white"];
+  $("ansi").innerHTML = Array.from({length:16}, (_,i) => { const h = m["c"+i]; return `<div style="background:${h};color:${lum(h) > 120 ? m.n1 : m.n12}" title="${names[i%8]} ${h}">${i}<br>${h}</div>`; }).join("");
+  $("heat").innerHTML = [0.1,0.05,0.8,0.2,0.95,0.1,0.3,0.6,0.05,0.15,0.4,0.9,0.1,0.2,0.05,0.7].map(v => `<i style="background:${m.cmap[Math.round(v*15)]}"></i>`).join("");
+  $("segbar").innerHTML = Array.from({length:12}, (_,i) => `<i class="${i < 7 ? "on" : (i === 9 ? "hi" : "")}"></i>`).join("");
+  $("wb-mode").textContent = `◢ ${m.label}`;
+  const names_ = Object.keys(P.modes), other = names_[(names_.indexOf(mode) + 1) % names_.length];
+  $("note-mode").textContent = `${title(P.modes[other].label)} mode`;
+  $("note-mode").nextElementSibling.textContent = P.modes[other].blurb;
+  $("rain-img").src = `rain-${art.src}.jpg`;
+  $("rain-img").style.filter = filter;
+  $("btns").innerHTML = Object.entries(P.modes).map(([k, v]) => `<span${k === mode ? ' class="on"' : ""}>${esc(v.label.toLowerCase())}</span>`).join("")
+    + `<span class="on">lidar</span><span>rain</span><span>off</span><span>perf</span>`;
+  $("map-rows").innerHTML = TOKENS.map(([k]) => `<tr><td><span class="pair" style="min-width:0;width:14px;height:14px;padding:0;background:${m[k]};margin-right:10px;vertical-align:-2px"></span><code>${k}</code></td><td class="mono">${m[k]}</td><td>${esc(USES[k] || "")}</td></tr>`).join("");
+  try { localStorage.setItem("digitalis-mode", mode); } catch (e) {}
+}
+
+const title = s => s.charAt(0) + s.slice(1).toLowerCase();
+$("curves").innerHTML = CURVES.map(curve).join("");
+// one button per mode, in the palette's order (the desktop's Super+T order)
+$("seg").innerHTML = Object.entries(P.modes).map(([k, v]) =>
+  `<button type="button" id="b-${esc(k)}" aria-pressed="false" aria-label="${esc(title(v.label))}"><i style="--sw:${v.anchor}"></i><span>${esc(title(v.label))}</span></button>`).join("");
+for (const k of Object.keys(P.modes)) $("b-"+k).addEventListener("click", () => apply(k));
+document.addEventListener("click", e => {
+  const c = e.target.closest("[data-hex]"); if (!c) return;
+  const hex = c.dataset.hex;
+  if (navigator.clipboard) navigator.clipboard.writeText(hex).then(() => say(`Copied ${hex}`), () => say(hex)); else say(hex);
+});
+let start = P.default;
+try { start = localStorage.getItem("digitalis-mode") || start; } catch (e) {}
+apply(P.modes[start] ? start : P.default);
+}
+</script>
+</body>
+</html>

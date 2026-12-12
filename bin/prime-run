@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run a program on the NVIDIA GPU (PRIME render offload) of a hybrid laptop. Steam:
+# `prime-run gamemoderun %command%`. Without NVIDIA's driver loaded it runs the program as it is.
+if [ ! -d /proc/driver/nvidia ]; then
+    echo "prime-run: no NVIDIA driver loaded; running $1 on the default GPU" >&2
+    exec "$@"
+fi
+# our widgets keep to Mesa with these (bin/digitalis widget_env): a program started from one must not
+unset VK_DRIVER_FILES VK_ICD_FILENAMES VK_LOADER_DRIVERS_DISABLE
+export __NV_PRIME_RENDER_OFFLOAD=1
+export __NV_PRIME_RENDER_OFFLOAD_PROVIDER=NVIDIA-G0
+export __GLX_VENDOR_LIBRARY_NAME=nvidia
+export __VK_LAYER_NV_optimus=NVIDIA_only
+export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
+exec "$@"

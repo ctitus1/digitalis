@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""The lock screen's pictures (hyprlock), built with the boot screens' own functions (generate.py):
+the login screen's backdrop and panel, in the desktop's current mode. Runs as the user.
+
+  lock.py render --out DIR [--final DIR] [--colors FILE | --mode NAME]
+        background.png  the rain's first frame at the boot screens' brightness, with the glass's
+                        blur and the window shadow baked where the panel stands
+        header.png      the panel's title row: the slanted LOCKED tab, the mode as the bar names it
+        plate.png       the DIGITALIS wordmark on its small glass plate
+        art.conf        the hyprlock blocks that show them (paths under --final, where DIR is moved to)
+                        (hyprlock is the fallback now; what follows is the lock screen's own, widgets/lock)
+        bg.png, rainNN.png, rain.json
+                        the login screen's rain: the backdrop, the glyph strips and the first frame's
+                        state, as the greeter's extension has them (boot/gdm/rain), in this mode's colours
+        head.png        the panel's title row at twice the size (LOCKED tab, the mode), as the login's
+        logo.png        the wordmark plate at twice the login's size
+        theme.json      the mode's colours, the fonts and the panel's measures the widget styles itself with
+  lock.py preview [--art DIR | --no-art] [--config FILE] [--out FILE]
+        the lock screen as hyprlock 0.9.2 lays it out, from the real config and pictures: every
+        widget placed by hyprlock's rules, text set by Pango as hyprlock sets it; and its states
+        (typing, a wrong password, caps lock) beside it
+  lock.py check [--art DIR | --no-art] [--config FILE]
+        every keyword and value of the config against hyprlock 0.9.2's own tables (one unknown
+        keyword and hyprlock does not start); the panel hyprlock draws against the place baked
+        into the picture; the pictures against the sizes art.conf names
+
+`digitalis lockart build` runs render for the mode on screen and points hyprlock at the result
+(bin/digitalis: lock_art). Nothing here locks the screen or starts hyprlock.
+
+hyprlock 0.9.2 works in the output's PHYSICAL pixels (its viewport is the lock surface's size
+times the fractional scale, src/core/LockSurface.cpp): 2560x1600 on this panel, bottom-left
+origin, y up. font_size is Pango points on a 96 dpi surface: 1 pt = 4/3 px.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import generate as g                                   # noqa: E402  (picks the mode from --mode itself)
+from PIL import Image, ImageChops, ImageDraw           # noqa: E402
+
+W, H = g.REF_W, g.REF_H
+S = g.GDM_SCALE                    # the login screen is laid out in logical px at this scale
+# The panel, physical px. Width and title row are the login panel's (its 420 logical px are 525:
+# an odd width would stand on a half pixel when centred, so 530). config/hypr/hyprlock.conf draws
+# the fill and border as a shape of this size; `check` holds the two together.
+PANEL_W, PANEL_H = 530, 300
+HEAD = round(g.GDM_HEAD * S)       # 50
+PLATE = (50, 32, 22)               # the wordmark plate: the login's 40 / 26 / 18 logical px
+PLATE_BOTTOM = 60                  # its distance from the bottom edge (the login puts it at 96%)
+
+
+def panel_rect() -> tuple[int, int, int, int]:
+    return (W - PANEL_W) // 2, (H - PANEL_H) // 2, PANEL_W, PANEL_H
+
+
+def use_colors(path: str) -> None:
+    """Draw in exactly these colours (a mode's table, as bin/digitalis holds it), whatever
+    palette.json says by the time this runs: the hue slider rewrites that many times a second."""
+    c = json.loads(Path(path).read_text())
+    g.C, g.MODE, g.NAME = c, c.get("name", "custom"), c["label"]
+    g._frame0.clear()
+
+
+# ───────────────────────────────────────────────────────────────── render
+def background() -> Image.Image:
+    """Frame 0 with what Hyprland would put under a window baked in at the panel's place: the
+    shadow and the light blur. hyprlock draws the glass's fill and border itself (a shape), so
+    the panel is there without this picture too."""
+    fr = g.frame0()
+    g.glass(fr, *panel_rect(), face=False)
+    return fr
+
+
+def header() -> Image.Image:
+    return g.gdm_header(scale=S, text="LOCKED", width=PANEL_W)
+
+
+def plate() -> Image.Image:
+    return g.gdm_logo(*PLATE)
+
+
+def art_conf(final: Path, head: Image.Image, mark: Image.Image) -> str:
+    """The blocks hyprlock.conf pulls in (its source line globs for this file). Literal values
+    only: it is read before the colours. An image's `size` is its shorter side, so these show
+    1:1; zindex 1 puts them over the panel's shape and under the text."""
+    esc = lambda p: str(p).replace("#", "##")
+    return f"""# DIGITALIS generated by boot/lock.py, mode {g.MODE} ({g.NAME}). Not edited by hand:
+# `digitalis lockart` writes it when the pictures for the mode on screen are built, and takes it
+# away when they are not; without it the lock screen is the same panel on plain graphite.
+background {{
+    monitor =
+    path = {esc(final / "background.png")}
+    blur_passes = 0
+    zindex = -1
+}}
+image {{
+    monitor =
+    path = {esc(final / "header.png")}
+    size = {min(head.size)}
+    rounding = 0
+    border_size = 0
+    position = 0, {(PANEL_H - head.height) // 2}
+    halign = center
+    valign = center
+    zindex = 1
+}}
+image {{
+    monitor =
+    path = {esc(final / "plate.png")}
+    size = {min(mark.size)}
+    rounding = 0
+    border_size = 0
+    position = 0, {PLATE_BOTTOM}
+    halign = center
+    valign = bottom
+    zindex = 1
+}}
+"""
+
+
+def render(out: Path, final: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    head, mark = header(), plate()
+    assert head.size == (PANEL_W, HEAD) and head.width > head.height and mark.width > mark.height
+    # PNG, lightly compressed: the dithered backdrop hardly packs, and hyprlock decodes it on every lock
+    background().save(out / "background.png", compress_level=3)
+    head.save(out / "header.png")
+    mark.save(out / "plate.png")
+    (out / "art.conf").write_text(art_conf(final, head, mark))
+    # the lock screen itself (widgets/lock): the login screen's pieces, in this mode
+    g.backdrop().save(out / "bg.png", compress_level=3)
+    for i, im in enumerate(g.strips()):
+        im.save(out / f"rain{i:02d}.png")
+    (out / "rain.json").write_text(json.dumps(g.rain_data()))
+    g.title_row(scale=2, text="LOCKED", width=2 * (g.GDM_PROMPT_W + 2 * g.GDM_PAD_X + 2 * g.GDM_BORDER)).save(out / "head.png")
+    g.gdm_logo(80, 52, 36).save(out / "logo.png")
+    (out / "theme.json").write_text(json.dumps({
+        "colors": {k: v for k, v in g.C.items() if isinstance(v, str) and v.startswith("#")},
+        "name": g.NAME, "ui": g.PAL["fonts"]["ui"], "display": g.DISPLAY, "glass": g.GLASS,
+        "win_border": "#%02x%02x%02x" % g.mix(g.C["primary_fill"], g.C["primary"], 0.5),
+        "panel": {"inner": g.GDM_PROMPT_W, "pad": g.GDM_PAD_X, "head": g.GDM_HEAD, "border": g.GDM_BORDER,
+                  "radius": g.GDM_RADIUS},
+        "shadow": {**g.SH_LOGICAL, "radius": g.GDM_RADIUS}}))
+    print("lock screen art ->", out)
+
+
+# ───────────────────────────────────────────────────────────────── hyprlock's config, read as hyprlock reads it
+# src/config/ConfigManager.cpp of v0.9.2: every category, keyword and type it registers.
+I, F, STR, LAY, GRAD = "int", "float", "string", "layout", "gradient"
+SHADOW = {"shadow_size": I, "shadow_passes": I, "shadow_color": I, "shadow_boost": F}
+SCHEMA = {
+    "general": {"text_trim": I, "hide_cursor": I, "ignore_empty_input": I, "immediate_render": I,
+                "fractional_scaling": I, "screencopy_mode": I, "fail_timeout": I},
+    "auth:pam": {"enabled": I, "module": STR},
+    "auth:fingerprint": {"enabled": I, "ready_message": STR, "present_message": STR, "retry_delay": I},
+    "animations": {"enabled": I},
+    "background": {"monitor": STR, "path": STR, "color": I, "blur_size": I, "blur_passes": I, "noise": F,
+                   "contrast": F, "brightness": F, "vibrancy": F, "vibrancy_darkness": F, "zindex": I,
+                   "reload_time": I, "reload_cmd": STR, "crossfade_time": F},
+    "shape": {"monitor": STR, "size": LAY, "rounding": I, "border_size": I, "border_color": GRAD, "color": I,
+              "position": LAY, "halign": STR, "valign": STR, "rotate": F, "xray": I, "zindex": I,
+              "onclick": STR, **SHADOW},
+    "image": {"monitor": STR, "path": STR, "size": I, "rounding": I, "border_size": I, "border_color": GRAD,
+              "position": LAY, "halign": STR, "valign": STR, "rotate": F, "reload_time": I, "reload_cmd": STR,
+              "zindex": I, "onclick": STR, **SHADOW},
+    "input-field": {"monitor": STR, "size": LAY, "inner_color": I, "outer_color": GRAD, "outline_thickness": I,
+                    "dots_size": F, "dots_center": I, "dots_spacing": F, "dots_rounding": I, "dots_text_format": STR,
+                    "fade_on_empty": I, "fade_timeout": I, "font_color": I, "font_family": STR, "halign": STR,
+                    "valign": STR, "position": LAY, "placeholder_text": STR, "hide_input": I,
+                    "hide_input_base_color": I, "rounding": I, "check_color": GRAD, "fail_color": GRAD,
+                    "fail_text": STR, "capslock_color": GRAD, "numlock_color": GRAD, "bothlock_color": GRAD,
+                    "invert_numlock": I, "swap_font_color": I, "zindex": I, **SHADOW},
+    "label": {"monitor": STR, "position": LAY, "color": I, "font_size": I, "text": STR, "font_family": STR,
+              "halign": STR, "valign": STR, "rotate": F, "text_align": STR, "zindex": I, "onclick": STR, **SHADOW},
+}
+DEFAULTS = {
+    "background": {"path": "", "color": "0xFF111111", "blur_passes": "0", "zindex": "-1"},
+    "shape": {"size": "100,100", "rounding": "0", "border_size": "0", "border_color": "0xFF00CFE6",
+              "color": "0xFF111111", "position": "0,0", "halign": "center", "valign": "center", "zindex": "0"},
+    "image": {"path": "", "size": "150", "rounding": "-1", "border_size": "4", "border_color": "0xFFDDDDDD",
+              "position": "0,0", "halign": "center", "valign": "center", "zindex": "0"},
+    "input-field": {"size": "400,90", "inner_color": "0xFFDDDDDD", "outer_color": "0xFF111111",
+                    "outline_thickness": "4", "dots_size": "0.25", "dots_center": "1", "dots_spacing": "0.2",
+                    "dots_rounding": "-1", "font_color": "0xFF000000", "font_family": "Sans", "halign": "center",
+                    "valign": "center", "position": "0,0", "placeholder_text": "<i>Input Password</i>",
+                    "rounding": "-1", "check_color": "0xFF22CC88", "fail_color": "0xFFCC2222",
+                    "fail_text": "<i>$FAIL</i>", "capslock_color": "", "zindex": "0"},
+    "label": {"position": "0,0", "color": "0xFFFFFFFF", "font_size": "16", "text": "Sample Text",
+              "font_family": "Sans", "halign": "center", "valign": "center", "zindex": "0"},
+}
+ANIMS = {"global", "fade", "fadeIn", "fadeOut", "inputField", "inputFieldColors", "inputFieldFade",
+         "inputFieldWidth", "inputFieldDots"}
+WIDGETS = ("background", "shape", "image", "input-field", "label")       # the order hyprlock lists them in
+
+
+class Config:
+    """A hyprlang file, as much of the language as a hyprlock config uses: comments (## is a
+    literal #), $variables (longest name first), source with a glob, categories, key = value."""
+
+    def __init__(self, path: Path):
+        self.vars: dict[str, str] = {}
+        self.widgets: list[tuple[str, dict, str]] = []      # type, values, where
+        self.plain: dict[str, dict] = {}
+        self.beziers: set[str] = {"default", "linear"}
+        self.errors: list[str] = []
+        self.files: list[Path] = []
+        self._file(path)
+
+    def _file(self, path: Path) -> None:
+        self.files.append(path)
+        stack: list[str] = []
+        cur: dict | None = None
+        for n, raw in enumerate(path.read_text().splitlines(), 1):
+            where = f"{path}:{n}"
+            line = re.sub(r"(?<!#)#(?!#).*", "", raw).replace("##", "#").strip()
+            if not line:
+                continue
+            if line.endswith("{"):
+                stack.append(line[:-1].strip())
+                if len(stack) == 1 and stack[0] in WIDGETS:
+                    cur = {}
+                    self.widgets.append((stack[0], cur, where))
+                continue
+            if line == "}":
+                if not stack:
+                    self.errors.append(f"{where}: a }} with nothing open")
+                else:
+                    stack.pop()
+                cur = None if not stack else cur
+                continue
+            if "=" not in line:
+                self.errors.append(f"{where}: not a keyword = value line: {raw.strip()}")
+                continue
+            key, _, val = line.partition("=")
+            key, val = key.strip(), val.strip()
+            for name in sorted(self.vars, key=len, reverse=True):
+                val = val.replace("$" + name, self.vars[name])
+            cat = ":".join(stack)
+            if key.startswith("$"):
+                self.vars[key[1:]] = val
+            elif not stack and key == "source":
+                import glob
+                hits = sorted(glob.glob(os.path.expanduser(val)))
+                if not hits:
+                    self.errors.append(f"{where}: source = {val} matches no file (hyprlock would not start)")
+                for h in hits:
+                    if Path(h).resolve() != path.resolve() and Path(h).is_file():
+                        self._file(Path(h))
+            elif cat == "animations" and key == "bezier":
+                parts = [p.strip() for p in val.split(",")]
+                if len(parts) != 5 or not all(_num(p) for p in parts[1:]):
+                    self.errors.append(f"{where}: bezier wants NAME, X0, Y0, X1, Y1")
+                self.beziers.add(parts[0])
+            elif cat == "animations" and key == "animation":
+                parts = [p.strip() for p in val.split(",")]
+                if parts[0] not in ANIMS:
+                    self.errors.append(f"{where}: no animation called {parts[0]}")
+                if len(parts) < 2 or parts[1] not in ("0", "1") or (parts[1] == "1" and (
+                        len(parts) < 4 or not _num(parts[2]) or parts[3] not in self.beziers)):
+                    self.errors.append(f"{where}: animation wants NAME, ONOFF, SPEED, BEZIER (a known one)")
+            elif cat not in SCHEMA:
+                self.errors.append(f"{where}: no category called {cat or '(top level)'} ({key})")
+            elif key not in SCHEMA[cat]:
+                self.errors.append(f"{where}: {cat} has no keyword {key}")
+            else:
+                err = _bad(SCHEMA[cat][key], key, val)
+                if err:
+                    self.errors.append(f"{where}: {cat}:{key} = {val}: {err}")
+                (cur if cur is not None else self.plain.setdefault(cat, {}))[key] = val
+        if stack:
+            self.errors.append(f"{path}: {stack[-1]} {{ is never closed")
+
+    def all(self) -> list[tuple[str, dict, str]]:
+        """Widgets with their defaults, in hyprlock's drawing order: by zindex. Its sort is not a
+        stable one, so two widgets that overlap must not share a zindex (check looks)."""
+        out = [(t, {**DEFAULTS[t], **v}, w) for kind in WIDGETS for t, v, w in self.widgets if t == kind]
+        return sorted(out, key=lambda x: int(x[1]["zindex"]))
+
+
+def _num(s: str) -> bool:
+    try:
+        float(s)
+        return True
+    except ValueError:
+        return False
+
+
+def colour(v: str) -> tuple[int, int, int, int] | None:
+    """A hyprlang INT that is a colour: rgb(RRGGBB), rgba(RRGGBBAA), 0xAARRGGBB."""
+    v = v.strip()
+    if m := re.fullmatch(r"rgba\(([0-9a-fA-F]{8})\)", v):
+        h = m.group(1)
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), int(h[6:8], 16)
+    if m := re.fullmatch(r"rgb\(([0-9a-fA-F]{6})\)", v):
+        h = m.group(1)
+        return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), 255
+    if m := re.fullmatch(r"0x([0-9a-fA-F]{8})", v):
+        h = m.group(1)
+        return int(h[2:4], 16), int(h[4:6], 16), int(h[6:8], 16), int(h[0:2], 16)
+    return None
+
+
+def _bad(kind: str, key: str, val: str) -> str | None:
+    if kind == I:
+        ok = re.fullmatch(r"-?\d+|true|false|yes|no|on|off", val) or colour(val)
+        if "color" in key and not colour(val):
+            return "not a colour (rgb(RRGGBB), rgba(RRGGBBAA) or 0xAARRGGBB)"
+        return None if ok else "not a whole number"
+    if kind == F:
+        return None if _num(val) else "not a number"
+    if kind == LAY:
+        parts = [p.strip() for p in val.split(",")]
+        return None if len(parts) == 2 and all(_num(p.rstrip("%")) for p in parts) else "wants two values: X, Y"
+    if kind == GRAD:
+        if val == "" and key in ("capslock_color", "numlock_color", "bothlock_color"):
+            return None
+        parts = val.split()
+        if parts and parts[-1].endswith("deg"):
+            parts = parts[:-1] if _num(parts[-1][:-3]) else parts
+        return None if parts and all(colour(p) for p in parts) else "not a colour or gradient"
+    if key in ("halign", "valign"):
+        ok = ("left", "center", "right", "none") if key == "halign" else ("top", "center", "bottom", "none")
+        return None if val in ok else f"one of {', '.join(ok)}"
+    if key == "text_align":
+        return None if val in ("", "left", "center", "right") else "one of left, center, right"
+    return None
+
+
+# ───────────────────────────────────────────────────────────────── drawing as hyprlock draws
+def layout(v: str, view: tuple[int, int]) -> tuple[float, float]:
+    x, y = (p.strip() for p in v.split(","))
+    one = lambda s, full: float(s[:-1]) / 100 * full if s.endswith("%") else float(s)
+    return one(x, view[0]), one(y, view[1])
+
+
+def place(view, size, offset, halign: str, valign: str) -> tuple[float, float]:
+    """IWidget::posFromHVAlign: the widget's bottom-left corner, y up."""
+    x, y = offset
+    if halign == "center":
+        x += view[0] / 2 - size[0] / 2
+    elif halign == "right":
+        x += view[0] - size[0]
+    if valign == "center":
+        y += view[1] / 2 - size[1] / 2
+    elif valign == "top":
+        y += view[1] - size[1]
+    return x, y
+
+
+def top_left(view, size, pos) -> tuple[int, int]:
+    half_up = lambda v: int(v + 0.5) if v >= 0 else -int(-v + 0.5)             # C's round(), as CBox::round
+    return half_up(pos[0]), view[1] - half_up(pos[1]) - int(size[1])
+
+
+def pango_text(markup: str, family: str, pt: int, rgba) -> Image.Image:
+    """CAsyncResourceGatherer::renderText: Pango on a cairo image surface, the font description
+    from the family string with its size in points, the text as markup, the layout's own size."""
+    import cairo
+    import gi
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    from gi.repository import Pango, PangoCairo
+
+    def lay(cr):
+        lo = PangoCairo.create_layout(cr)
+        fd = Pango.FontDescription.from_string(family)
+        fd.set_size(pt * Pango.SCALE)
+        lo.set_font_description(fd)
+        try:
+            _, attrs, text, _ = Pango.parse_markup(markup, -1, "\0")
+        except Exception as e:  # noqa: BLE001 (hyprlock logs it and shows the text as it stands)
+            raise ValueError(f"Pango can't read the markup {markup!r}: {e}") from None
+        lo.set_text(text, -1)
+        lo.set_attributes(attrs)
+        return lo
+    w, h = lay(cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 8, 8))).get_size()
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, w // Pango.SCALE), max(1, h // Pango.SCALE))
+    cr = cairo.Context(surf)
+    cr.set_source_rgba(*(c / 255 for c in rgba))
+    PangoCairo.show_layout(cr, lay(cr))
+    surf.flush()
+    return Image.frombuffer("RGBA", (surf.get_width(), surf.get_height()), bytes(surf.get_data()), "raw", "BGRa",
+                            surf.get_stride()).copy()
+
+
+def font_of(family: str) -> str:
+    """What Pango makes of a font_family string, and the face fontconfig then gives it."""
+    import gi
+    gi.require_version("Pango", "1.0")
+    from gi.repository import Pango
+    fd = Pango.FontDescription.from_string(family)
+    pat = f"{fd.get_family()}:weight={ {300: 50, 400: 80, 500: 100, 600: 180, 700: 200}.get(int(fd.get_weight()), 80)}"
+    got = subprocess.run(["fc-match", "-f", "%{family[0]} %{style[0]}", pat], capture_output=True, text=True).stdout
+    return f"{fd.get_family()!r} weight {int(fd.get_weight())} -> {got}"
+
+
+def label_text(text: str, state: dict) -> str:
+    """IWidget::formatString, for the variables this config uses."""
+    import pwd
+    import time
+    text = text.replace("$USER", pwd.getpwuid(os.getuid()).pw_name).replace("<br/>", "\n")
+    text = text.replace("$TIME", state.get("time") or time.strftime("%H:%M"))
+    n = state.get("attempts", 0)
+    text = re.sub(r"\$ATTEMPTS\[([^\]]*)\]", lambda m: m.group(1) if n == 0 else str(n), text).replace("$ATTEMPTS", str(n))
+    if m := re.match(r"cmd\[[^\]]*\]\s*(.*)", text, re.S):
+        text = subprocess.run(["sh", "-c", m.group(1)], capture_output=True, text=True, timeout=5).stdout
+    return text.strip(" \n\r\t")
+
+
+def rounded(size, radius: int, fill) -> Image.Image:
+    w, h = int(size[0]), int(size[1])
+    out = Image.new("RGBA", (w, h), fill)
+    out.putalpha(ImageChops.multiply(out.getchannel("A"), g.rr_mask(w, h, max(0, min(radius, min(w, h) // 2)))))
+    return out
+
+
+def bordered(size, border: int, rounding: int, fill, edge, edge2=None) -> Image.Image:
+    """A shape or the input field: the border ring opaque outside the box, the fill inside it
+    (Renderer::renderBorder, then renderRect; the outer radius is rounding + border). A gradient
+    border (two colours) is drawn as the desktop's active window border looks: the first colour
+    along the top, the second along the bottom (generate.border_fill)."""
+    w, h = int(size[0]), int(size[1])
+    out = Image.new("RGBA", (w + 2 * border, h + 2 * border), (0, 0, 0, 0))
+    inner = rounded((w, h), rounding, fill)
+    if border:
+        ring = rounded(out.size, rounding + border if rounding else 0, edge)
+        if edge2 and edge2 != edge:
+            grad = g.border_fill(*out.size, colours=(edge[:3], edge2[:3]))
+            grad.putalpha(ring.getchannel("A"))
+            ring = grad
+        hole = Image.new("L", out.size, 0)
+        hole.paste(inner.getchannel("A").point(lambda v: 255 if v else 0) if not rounding else g.rr_mask(w, h, rounding),
+                   (border, border))
+        ring.putalpha(ImageChops.subtract(ring.getchannel("A"), hole))
+        out.alpha_composite(ring)
+    out.alpha_composite(inner, (border, border))
+    return out
+
+
+def draw(cfg: Config, state: dict | None = None, view: tuple[int, int] = (W, H)) -> tuple[Image.Image, list]:
+    """The lock screen for one output, widget by widget. state: typed (dots), fail (attempts),
+    caps. Returns the picture and each widget's box (type, x, y, w, h, where) from the top left."""
+    state = state or {}
+    fr = Image.new("RGBA", view, (0, 0, 0, 255))
+    boxes = []
+    for kind, v, where in cfg.all():
+        if kind == "background":
+            if v["path"] and Path(os.path.expanduser(v["path"])).is_file():
+                im = Image.open(os.path.expanduser(v["path"])).convert("RGBA")
+                k = max(view[0] / im.width, view[1] / im.height)             # getScaledBoxForTextureSize: cover
+                if k != 1:
+                    im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+                fr.alpha_composite(im, (round((view[0] - im.width) / 2), round((view[1] - im.height) / 2)))
+            else:
+                fr.alpha_composite(Image.new("RGBA", view, colour(v["color"])))
+            continue
+        off = layout(v["position"], view)
+        if kind == "shape":
+            size, b = layout(v["size"], view), int(v["border_size"])
+            edges = [colour(c) for c in v["border_color"].split() if not c.endswith("deg")]
+            im = bordered(size, b, int(v["rounding"]), colour(v["color"]), edges[0], edges[-1])
+        elif kind == "image":
+            p = Path(os.path.expanduser(v["path"]))
+            if not p.is_file():
+                continue                                                     # hyprlock: no asset, nothing drawn
+            im = Image.open(p).convert("RGBA")
+            k = max(int(v["size"]) / im.width, int(v["size"]) / im.height)
+            if k != 1:
+                im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+        elif kind == "label":
+            im = pango_text(label_text(v["text"], state), v["font_family"], int(v["font_size"]), colour(v["color"]))
+        else:                                                                # input-field
+            size, b, r = layout(v["size"], view), int(v["outline_thickness"]), int(v["rounding"])
+            fail, typed = state.get("attempts", 0) and state.get("fail"), state.get("typed", 0)
+            edge = v["fail_color"] if fail and not typed else (v["capslock_color"] or v["fail_color"]) if state.get("caps") \
+                else v["outer_color"]
+            im = bordered(size, b, r, colour(v["inner_color"]), colour(edge.split()[0]))
+            if typed:                                                        # the dots: squares of size*h, rounded
+                d = round(size[1] * float(v["dots_size"]) * 0.5) * 2
+                gap = int(d * float(v["dots_spacing"]))
+                x0 = b + (size[0] - (typed * (d + gap) - gap)) / 2 if v["dots_center"] in ("1", "true", "yes", "on") else b + (size[1] - d) / 2
+                dot = rounded((d, d), d // 2 if int(v["dots_rounding"]) == -1 else int(v["dots_rounding"]), colour(v["font_color"]))
+                for i in range(typed):
+                    im.alpha_composite(dot, (round(x0 + i * (d + gap)), round(b + (size[1] - d) / 2)))
+            else:                                                            # placeholder / fail text: h/4 points, centred
+                col = colour(v["fail_color"].split()[0]) if fail else colour(v["font_color"])
+                t = pango_text(label_text(v["fail_text"] if fail else v["placeholder_text"], state), v["font_family"],
+                               int(size[1]) // 4, col)
+                im.alpha_composite(t, (round(b + (size[0] - t.width) / 2), round(b + (size[1] - t.height) / 2)))
+        x, y = top_left(view, im.size, place(view, im.size, off, v["halign"], v["valign"]))
+        boxes.append((kind, x, y, im.width, im.height, where))
+        layer = Image.new("RGBA", view, (0, 0, 0, 0))                        # (a widget may hang off the screen)
+        layer.paste(im, (x, y))
+        fr.alpha_composite(layer)
+    return fr.convert("RGB"), boxes
+
+
+def config_with(art: Path | str | None, config: Path) -> Config:
+    """The config as hyprlock reads it (art=None: with whatever its source line finds). art=DIR:
+    with the pictures of that render instead; art="none": without pictures (the fallback)."""
+    cfg = Config(config)
+    if art is None:
+        return cfg
+    cfg.widgets = [w for w in cfg.widgets if "hyprlock-art" not in w[2] and "/art.conf" not in w[2]]
+    if art != "none":
+        art = Path(art)
+        extra = Config(art / "art.conf")
+        cfg.errors += extra.errors
+        for t, v, where in extra.widgets:
+            if "path" in v:
+                v["path"] = str(art / Path(v["path"]).name)
+            cfg.widgets.append((t, v, where))
+    return cfg
+
+
+# ───────────────────────────────────────────────────────────────── check
+def check(art: Path | str | None, config: Path) -> None:
+    cfg = config_with(art, config)
+    errs = list(cfg.errors)
+    print("files:", *[str(f) for f in cfg.files], sep="\n  ")
+    left = sorted({m for _, v, _ in cfg.widgets for val in v.values()
+                   for m in re.findall(r"\$[A-Za-z]\w*", val)} - {"$TIME", "$TIME12", "$USER", "$DESC", "$ATTEMPTS",
+                                                                  "$FAIL", "$LAYOUT", "$PAMFAIL", "$PAMPROMPT"})
+    if left:
+        errs.append(f"variables never set: {', '.join(left)}")
+    kinds = [t for t, _, _ in cfg.widgets]
+    if "input-field" not in kinds:
+        errs.append("no input-field: nothing to type the password into")
+    for t, v, where in cfg.widgets:
+        if t in ("label", "input-field"):
+            for key in ("text", "placeholder_text", "fail_text"):
+                if key in v:
+                    try:
+                        pango_text(label_text(v[key], {"attempts": 2}), v.get("font_family", "Sans"), 12, (255, 255, 255, 255))
+                    except ValueError as e:
+                        errs.append(f"{where}: {e}")
+            print(f"  font {where.rsplit(':', 1)[-1]:>4}: {font_of(v.get('font_family', 'Sans'))}")
+    _, boxes = draw(cfg)
+    # hyprlock's sort by zindex is not stable: overlapping widgets need different ones
+    allw = cfg.all()
+    drawn = [(b, next(v for t, v, w in allw if w == b[5])) for b in boxes]
+    for i, (a, va) in enumerate(drawn):
+        for b, vb in drawn[i + 1:]:
+            if va["zindex"] == vb["zindex"] and (a[0], b[0]) != ("label", "label") and a[1] < b[1] + b[3] and b[1] < a[1] + a[3] and a[2] < b[2] + b[4] and b[2] < a[2] + a[4]:
+                errs.append(f"{a[5]} and {b[5]} overlap with the same zindex {va['zindex']}")
+    # hyprlock draws at the float position it computes: on a half pixel a texture is smeared.
+    # (A centred label's width changes with its text, so only its height can be held to this;
+    # shapes and images are rounded to whole pixels before they are drawn.)
+    for (kind, _x, _y, w, h, where), v in drawn:
+        fx, fy = place((W, H), (w, h), layout(v["position"], (W, H)), v["halign"], v["valign"])
+        if kind in ("label", "input-field") and (fy != int(fy) or (kind != "label" and fx != int(fx))):
+            errs.append(f"{where}: {kind} {w}x{h} lands on a half pixel ({fx:g}, {fy:g})")
+    # the panel hyprlock draws is the rectangle the picture was baked for, in the terminals' glass
+    px, py, pw, ph = panel_rect()
+    shapes = [(b, v) for b, v in drawn if b[0] == "shape" and b[3] < W]
+    if "shape" not in kinds:
+        pass                                           # the spare config: a field and a clock, no panel
+    elif not shapes or shapes[0][0][1:5] != (px, py, pw, ph):
+        errs.append(f"the panel shape is at {shapes[0][0][1:5] if shapes else None}, the picture has it at {(px, py, pw, ph)}")
+    else:
+        v = shapes[0][1]
+        want = (*g.rgb(g.C["bg"]), round(g.GLASS * 255))
+        if (int(v["border_size"]), int(v["rounding"])) != (g.P_BORDER, g.P_RADIUS - g.P_BORDER):
+            errs.append(f"the panel's border / inner rounding are {v['border_size']} / {v['rounding']}, "
+                        f"a window's are {g.P_BORDER} / {g.P_RADIUS - g.P_BORDER}")
+        has_art = any(t == "background" and v_.get("path") for t, v_, _ in cfg.widgets)
+        if has_art and colour(v["color"]) == want:
+            # composited, it must be the boot screens' own glass panel, pixel for pixel
+            ref = g.frame0()
+            g.glass(ref, px, py, pw, ph)
+            only = Config.__new__(Config)
+            only.__dict__.update(cfg.__dict__)
+            only.widgets = [w for w in cfg.widgets if w[0] == "background" or w[2] == shapes[0][0][5]]
+            got, _ = draw(only)
+            box = (px - g.SH_M, py - g.SH_M, px + pw + g.SH_M, py + ph + g.SH_M)
+            diff = ImageChops.difference(got.crop(box), ref.crop(box))
+            corners = max(hi for _, hi in diff.getextrema())
+            for cx in (g.SH_M, g.SH_M + pw - 6):              # the four corners' anti-aliasing is the
+                for cy in (g.SH_M, g.SH_M + ph - 6):          # renderer's own: left out of the comparison
+                    diff.paste((0, 0, 0), (cx, cy, cx + 6, cy + 6))
+            worst = max(hi for _, hi in diff.getextrema())
+            print(f"  panel vs generate.glass(): largest difference {worst}/255 (in the corners' edge pixels {corners}/255)")
+            if worst > 1:
+                errs.append(f"the panel differs from the boot screens' glass by up to {worst}/255")
+        elif has_art:
+            print(f"  (panel colour {colour(v['color'])} is not this mode's glass {want}: colours rendered for another mode?)")
+    for t, v, where in cfg.widgets:
+        if t in ("image", "background") and v.get("path"):
+            p = Path(os.path.expanduser(v["path"]))
+            if not p.is_file():
+                errs.append(f"{where}: {p} is missing")
+            elif t == "image" and int(v["size"]) != min(Image.open(p).size):
+                errs.append(f"{where}: size {v['size']} but {p.name} is {Image.open(p).size}: it would be scaled")
+            elif t == "background" and Image.open(p).size != (W, H):
+                errs.append(f"{where}: {p.name} is {Image.open(p).size}, not {W}x{H}")
+    print(f"{len(cfg.widgets)} widgets: " + ", ".join(f"{kinds.count(k)} {k}" for k in WIDGETS if k in kinds))
+    for kind, x, y, w, h, where in boxes:
+        print(f"  {kind:<12} {w:>4}x{h:<4} at {x:>4},{y:<4}  {where.rsplit('/', 1)[-1]}")
+    if errs:
+        sys.exit("lock check FAILED:\n  " + "\n  ".join(errs))
+    print("lock check: ok")
+
+
+# ───────────────────────────────────────────────────────────────── preview
+def preview(art: Path | str | None, config: Path, out: Path) -> None:
+    cfg = config_with(art, config)
+    if cfg.errors:
+        sys.exit("\n".join(cfg.errors))
+    full, _ = draw(cfg)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    full.save(out)
+    # the states, panel only: empty, typing, a wrong password, caps lock
+    px, py, pw, ph = panel_rect()
+    m = 60
+    box = (px - m, py - m, px + pw + m, py + ph + m)
+    states = [("EMPTY", {}), ("TYPING", {"typed": 9}), ("WRONG PASSWORD", {"attempts": 2, "fail": True}), ("CAPS LOCK", {"caps": True})]
+    strip = Image.new("RGB", ((box[2] - box[0]) * len(states), box[3] - box[1] + 40), g.rgb(g.C["n1"]))
+    d = ImageDraw.Draw(strip)
+    for i, (name, st) in enumerate(states):
+        im, _ = draw(cfg, st)
+        strip.paste(im.crop(box), (i * (box[2] - box[0]), 40))
+        d.text((i * (box[2] - box[0]) + m, 10), name, font=g.font(f"{g.DISPLAY}:style=SemiBold", 20), fill=g.rgb(g.C["fg_dim"]))
+    strip.save(out.with_name(out.stem + "-states.png"))
+    print("lock preview ->", out, "and", out.with_name(out.stem + "-states.png"))
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    opt = {}
+    for name in ("--out", "--final", "--colors", "--art", "--config", "--mode"):
+        if name in args:
+            i = args.index(name)
+            opt[name] = args[i + 1]
+            del args[i:i + 2]
+    if "--colors" in opt:
+        use_colors(opt["--colors"])
+    config = Path(opt.get("--config", g.REPO / "config" / "hypr" / "hyprlock.conf"))
+    art = opt.get("--art")
+    if "--no-art" in args:
+        args.remove("--no-art")
+        art = "none"
+    if args == ["render"] and "--out" in opt:
+        render(Path(opt["--out"]), Path(opt.get("--final", opt["--out"])).resolve())
+    elif args == ["preview"]:
+        preview(art, config, Path(opt.get("--out", g.OUT / "preview" / "lock.png")))
+    elif args == ["check"]:
+        check(art, config)
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

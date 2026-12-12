@@ -1,0 +1,123 @@
+# DIGITALIS · Ubuntu 26.04 packages (install/install.sh reads this)
+# Three groups, each its own apt transaction:
+#   [core]      what Digitalis needs; the install stops if one of these can't be installed
+#   [optional]  extras the desktop uses when they are there (games, toys, recording, tools); a
+#               missing one is reported and skipped (install/install.sh --no-extras leaves them out)
+#   [intel]     only with an Intel GPU on amd64 (the iGPU's video engine)
+# install.sh installs with --no-install-recommends, so everything Digitalis uses directly is listed
+# here, even what a stock Ubuntu Desktop usually has already (a Recommends is not a promise).
+
+[core]
+# compositor + ecosystem
+hyprland
+# X11 apps (Steam, Java tools, older games): hyprland only Recommends it
+xwayland
+hyprlock
+# the lock screen (widgets/lock) locks through ext-session-lock with GTK 4's session-lock library
+gir1.2-gtk4sessionlock-1.0
+hypridle
+hyprpicker
+hyprpolkitagent
+hyprland-qtutils
+xdg-desktop-portal-hyprland
+xdg-desktop-portal-gtk
+# shell surfaces
+waybar
+# builds the bar's small remap shim (widgets/bar/waybar-remap.c), which lets Super+Z put the bar back
+# behind a fullscreen terminal's glass; the bar works without it. gcc only Recommends the C library's
+# headers (stdio.h, dlfcn.h), and without them the shim doesn't build
+gcc
+libc6-dev
+mako-notifier
+libnotify-bin
+# terminals + shell
+# Ubuntu's own Ghostty is 1.3, which draws at 2x and shrinks on a fractionally scaled screen: a third
+# more GPU on every frame. 1.4 draws at the screen's scale; github.com/mkasberg/ghostty-ubuntu packages
+# it for 26.04 (apt install ./ghostty_1.4*.deb, over this one). 1.4 also stops drawing while the
+# compositor says its window is suspended, which Hyprland before 0.55 gets wrong for the window it
+# focuses on a workspace switch: widgets/thaw, started with the session, puts that right.
+ghostty
+kitty
+terminator
+zsh
+zsh-autosuggestions
+zsh-syntax-highlighting
+starship
+fastfetch
+eza
+bat
+fd-find
+ripgrep
+fzf
+zoxide
+btop
+cava
+neovim
+# wayland utilities (brightness goes through logind and volume through wpctl: no
+# brightnessctl or pamixer; the capture overlay draws its own selection: no slurp)
+grim
+wl-clipboard
+cliphist
+playerctl
+pavucontrol
+network-manager-gnome
+blueman
+wf-recorder
+# everyday desktop: a video player (GNOME's default for video files), and wtype so the emoji
+# picker (Super+.) types the emoji as well as copying it
+showtime
+wtype
+# digitalis widgets (GL wallpaper, system console, polkit agent, lock screen). The typelibs are
+# listed one by one: the layer-shell ones depend on nothing, and on a desktop without GNOME Shell
+# nothing else brings GTK 4's or polkit's
+gir1.2-gtk-4.0
+gir1.2-gtk4layershell-1.0
+libgtk4-layer-shell0
+gir1.2-polkit-1.0
+python3-gi
+python3-gi-cairo
+python3-opengl
+python3-numpy
+python3-psutil
+python3-pil
+python3-cairo
+# theming
+papirus-icon-theme
+bibata-cursor-theme
+qt6ct
+fonts-inter
+fonts-noto-cjk
+# the boot splash's log (plymouth runs as root and sees only system fonts; DejaVu Sans Mono without it)
+fonts-jetbrains-mono
+# install/fonts.sh: curl to fetch (Ubuntu's desktop doesn't come with it), xz to unpack, fontconfig
+curl
+xz-utils
+fontconfig
+# install/desktop.sh: the user folders' names, the launcher entries' cache
+xdg-user-dirs
+desktop-file-utils
+git
+
+[optional]
+# games / sims (gamescope is in multiverse)
+gamemode
+mangohud
+gamescope
+# GitHub's CLI
+gh
+# toys
+pipes-sh
+tty-clock
+cbonsai
+chafa
+# capture: which encoders the machine has (widgets/snap works without it)
+vainfo
+
+[intel]
+# capture (widgets/snap): the Intel iGPU's VA-API encoder (H.264 / HEVC / AV1), so screen recordings
+# leave a discrete GPU asleep (without it wf-recorder falls back to NVENC, then x264). Multiverse.
+intel-media-va-driver-non-free
+
+# GPU Screen Recorder, the preferred recorder, is not in the Ubuntu archive; snap uses it when present:
+#   sudo apt install flatpak && flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+#   flatpak install -y flathub com.dec05eba.gpu_screen_recorder

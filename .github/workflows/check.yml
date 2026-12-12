@@ -1,0 +1,44 @@
+# DIGITALIS · checks on every push and pull request: lint, the palette's contrast checks, and that
+# a fresh render gives a Hyprland config Hyprland 0.53 accepts. Nothing here needs a display.
+name: check
+on: [push, pull_request]
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04          # the one supported release (README, "Supported")
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends hyprland shellcheck python3-pil python3-numpy
+
+      - name: Python lint (ruff, settings in pyproject.toml)
+        run: pipx run ruff check .
+
+      - name: Python compiles
+        run: python3 -m py_compile bin/digitalis $(git ls-files '*.py')
+
+      - name: Shell lint
+        run: shellcheck -S warning install/*.sh config/hypr/scripts/*.sh bin/prime-run
+
+      - name: Palette (contrast checks; the committed palette matches spec.toml)
+        run: |
+          python3 palette/build.py
+          git diff --exit-code palette/digitalis.toml
+
+      # in the runner's own home (a throwaway VM): Hyprland expands ~ in `source` from the account,
+      # not from $HOME, so a home elsewhere left every rendered file unfound
+      - name: Hyprland accepts a fresh render
+        run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/run" GSETTINGS_BACKEND=memory DIGITALIS_REPO="$PWD"
+          mkdir -p "$HOME/.config/hypr" "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+          for f in hyprland.conf rules.conf binds.conf hyprlock.conf hyprlock-safe.conf digitalis.xkb scripts; do
+            ln -s "$PWD/config/hypr/$f" "$HOME/.config/hypr/$f"
+          done
+          printf '# local\n' > "$HOME/.config/hypr/local.conf"
+          printf '# plugins\n' > "$HOME/.config/hypr/plugins.conf"
+          python3 bin/digitalis render
+          Hyprland --verify-config -c "$HOME/.config/hypr/hyprland.conf" | tee verify.log
+          grep -q '^config ok' verify.log

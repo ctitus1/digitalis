@@ -1,0 +1,22 @@
+# DIGITALIS · login screen settings (GDM greeter). Installed by install/boot.sh as
+# /usr/share/gdm/dconf/95-digitalis; GDM compiles that directory when it starts (after
+# Ubuntu's 90-debian-settings, so these win). `install/boot.sh --undo login` removes it.
+# The pictures live in the greeter extension's folder (@DIR@).
+
+[org/gnome/login-screen]
+logo='@DIR@/logo.png'
+
+# the still behind the login screen: the boot splash's first frame. Ubuntu's own setting for the
+# greeter's background (GNOME Shell's screenShield reads it), so it shows with or without the
+# extension; the extension's rain covers it, monitor by monitor
+[com/ubuntu/login-screen]
+background-picture-uri='file://@DIR@/background.png'
+background-size='cover'
+background-color='@N1@'
+
+[org/gnome/desktop/interface]
+accent-color='@ACCENT@'
+color-scheme='prefer-dark'
+font-name='@UI@ 11'
+clock-format='24h'
+clock-show-weekday=true

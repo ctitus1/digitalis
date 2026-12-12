@@ -1,0 +1,12 @@
+{
+  "name": "Digitalis",
+  "base": "dark",
+  "overrides": {
+    "DIGITALIS": "generated for mode {{mode}}: edit templates/claude-theme.json in the repo",
+    "claude": "{{primary_text}}",
+    "claudeShimmer": "{{primary_text}}",
+    "permission": "{{primary_text}}",
+    "permissionShimmer": "{{primary_hi}}",
+    "suggestion": "{{primary_text}}"
+  }
+}

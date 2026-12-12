@@ -1,0 +1,36 @@
+#! /bin/sh
+# DIGITALIS · GRUB's terminal draws the boot splash's first frame instead of black (terminal.png: that
+# frame cut to the terminal's box, drawn 1:1 from the box's corner, so it meets the screen round it).
+# Installed by install/boot.sh as /etc/grub.d/05_digitalis (after 00_header, which loads the theme
+# and gfxterm); `install/boot.sh --undo grub` removes it. With a theme set, 00_header ignores
+# GRUB_BACKGROUND, so the terminal's background_image is set here: once an entry is picked the
+# menu goes and the terminal shows, and with no image it was a dark box on black for the seconds
+# the kernel and initramfs take to load. Prints nothing if the picture isn't there.
+set -e
+
+prefix="/usr"
+exec_prefix="/usr"
+datarootdir="/usr/share"
+. "$pkgdatadir/grub-mkconfig_lib"
+
+img="/boot/grub/themes/digitalis/terminal.png"
+[ -f "$img" ] || exit 0
+is_path_readable_by_grub "$img" || exit 0
+
+echo "Found terminal background: $img" >&2
+prepare_grub_to_access_device "$(${grub_probe} --target=device "$img")"
+cat << EOF
+insmod png
+background_image -m normal "$(make_system_path_relative_to_its_root "$img")"
+EOF
+
+# The menu's last frame (the countdown at "STARTING IN 0 S") stayed in the framebuffer Linux takes
+# over (GRUB_GFXPAYLOAD_LINUX=keep) after the menu timed out, and the kernel showed that picture
+# for a moment when the login screen took the display. Every Linux entry calls load_video before
+# it loads the kernel: the same function (00_header's own, taken from its output so it stays what
+# Ubuntu ships) with a clear after it repaints the terminal, the plain first frame, first.
+lv="$(/etc/grub.d/00_header 2>/dev/null | sed -n '/^function load_video {$/,/^}$/p')"
+if [ -n "$lv" ] && [ "$(printf '%s\n' "$lv" | tail -n 1)" = "}" ]; then
+  printf '%s\n' "$lv" | sed '$d'
+  printf '  clear\n}\n'
+fi

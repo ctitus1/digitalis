@@ -1,0 +1,40 @@
+#version 300 es
+// DIGITALIS fx: glitch — ANIMATED (forces full redraws, heavy on battery).
+// Rolling scan band, bursts of sliced horizontal displacement + RGB split. Mode {{mode}}.
+precision highp float;
+in vec2 v_texcoord;
+uniform sampler2D tex;
+uniform float time;
+out vec4 fragColor;
+
+const vec3 A = {{primary|vec3}};
+const vec3 B = {{primary_text|vec3}};
+
+// a hash without sin() (sin of large numbers is imprecise on many GPUs: patterned, not random)
+float hash(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+
+void main() {
+    vec2 uv = v_texcoord;
+    vec2 size = vec2(textureSize(tex, 0));
+    // Hyprland's time is float32 seconds: what is worked out from it is kept on short periods, so the
+    // numbers stay small (the precision the time itself loses after days of uptime can't come back)
+    float t = time;
+    // a burst every ~4s lasting ~0.18s
+    float epoch = floor(t / 4.0);
+    float phase = t - epoch * 4.0 - hash(mod(epoch, 1024.0)) * 3.5;
+    float burst = step(0.0, phase) * step(phase, 0.18);
+    float slice = floor(uv.y * 38.0 + floor(mod(t, 64.0) * 30.0));
+    float jitter = (hash(slice + mod(epoch, 1024.0) * 7.0) - 0.5) * 0.04 * burst * step(0.6, hash(slice * 1.7));
+    uv.x += jitter;
+    float split = (0.002 + 0.006 * burst);
+    vec3 col;
+    col.r = texture(tex, uv + vec2(split, 0.0)).r;
+    col.g = texture(tex, uv).g;
+    col.b = texture(tex, uv - vec2(split, 0.0)).b;
+    // slow rolling bright band
+    float band = smoothstep(0.0, 0.02, abs(fract(uv.y - fract(t * 0.07)) - 0.5) - 0.48);
+    col += A * (1.0 - band) * 0.05;
+    col = mix(col, col * B * 2.0, burst * step(0.85, hash(slice)) * 0.5);
+    col *= 0.96 + 0.04 * sin(uv.y * size.y * 3.14159);
+    fragColor = vec4(col, 1.0);
+}

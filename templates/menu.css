@@ -1,0 +1,149 @@
+/* DIGITALIS generated, menus (widgets/menu, widgets/keys), mode {{mode}}. Edit templates/menu.css
+   One card for every menu: the launcher, the window, control and power menus, the clipboard, the
+   emoji picker and the cheat sheet. It is the bar's panels (hud.css .quick-*) made into a list:
+   the same slanted tab and mono status in the head, the same section headings, 14 px gutters.
+   The numbers that every card shares are repeated here, since this sheet is loaded on its own:
+   3 px corners, 0.985 alpha, the shadow, 120 ms for feedback and 150 ms for arriving. */
+
+/* the card sits on a lightly dimmed screen; a click on the dim closes it. Only the dim fades:
+   the card is whole in its first frame */
+window.menu-win { background: transparent; transition: background-color 150ms ease-out; }
+window.menu-win.shown { background: {{shadow|rgba(0.32)}}; }
+
+.menu-card {
+  /* Medium, not Regular, and not quite opaque: see .hud-frame in hud.css for both */
+  font-weight: 500;
+  background: {{bg_alt|rgba(0.985)}};
+  border: 1px solid {{border_strong}};
+  border-radius: 3px;
+  box-shadow: 0 14px 34px {{shadow|rgba(0.5)}};
+  color: {{fg}};
+  font-family: "{{fonts.ui}}";
+  font-size: 13px;
+}
+
+/* head: the tab, and on the right what the panels put there, a short status in mono */
+.menu-head { min-height: 30px; border-bottom: 1px solid {{border}}; padding-right: 14px; }
+.menu-tab {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 3px;
+  font-size: 11.5px;
+  color: {{on_primary}};
+  padding: 7px 30px 7px 14px;
+  background-image: linear-gradient(110deg, {{primary_fill}} 86%, transparent 86%);
+}
+.menu-status { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 11.5px; }
+/* a status that names the mode (◢ SODIUM) is written as the bar's mode tab writes it */
+.menu-status.mode { color: {{primary_text}}; font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; }
+
+/* the search field is a line of the card, not a box in it: the accent stays with the tab and the
+   selected row, and the caret says where typing goes */
+.menu-search { min-height: 38px; padding: 0 14px; border-bottom: 1px solid {{border}}; }
+.menu-search-glyph { font-family: "{{fonts.mono}}"; font-size: 13px; color: {{fg_dim}}; margin-right: 10px; }
+.menu-entry {
+  font-size: 14px;
+  color: {{fg}};
+  caret-color: {{primary}};
+  background: none; border: none; box-shadow: none; outline: none;
+  min-height: 0; padding: 0;
+}
+.menu-entry > placeholder { color: {{fg_dim}}; }
+.menu-entry > selection { background: {{selection}}; color: {{fg}}; }
+.menu-count { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 11.5px; margin-left: 12px; }
+
+/* a question (the power menu asking once more) stands where the search field would */
+.menu-lead { color: {{fg}}; font-size: 14px; padding: 12px 14px 10px 14px; border-bottom: 1px solid {{border}}; }
+
+.menu-list { background: transparent; padding: 6px 0; }
+.menu-list row {
+  padding: 0 14px; min-height: 32px;
+  border-radius: 0; background: transparent; outline: none;
+}
+/* one highlight: the selection, which the arrows and a moving pointer both drive */
+.menu-list row:hover { background: transparent; }
+.menu-list row:selected { background: {{primary_soft}}; box-shadow: inset 2px 0 {{primary}}; }
+.menu-section {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 2px;
+  font-size: 11px;
+  color: {{fg_dim}};
+  padding: 12px 14px 5px 14px;
+}
+/* the first heading sits right under the search line: the list's own padding is its top space */
+.menu-section.first { padding-top: 4px; }
+
+.menu-glyph { font-family: "{{fonts.mono}}"; font-size: 15px; color: {{fg_dim}}; min-width: 20px; margin-right: 12px; }
+.menu-list row:selected .menu-glyph { color: {{primary_text}}; }
+.menu-emoji { font-size: 17px; min-width: 24px; margin-right: 12px; }
+.menu-icon { margin-right: 12px; }
+.menu-label { color: {{fg}}; font-size: 13.5px; }
+/* a mode's row: its glyph and name as on the bar's tab, each in its own accent (set on the row) */
+.menu-label.menu-mode { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 12.5px; }
+.menu-sub { color: {{fg_dim}}; font-size: 12.5px; margin-left: 10px; }
+/* what is on now (the mode, the scene): accent text and a check, as the panels light the segment
+   that is on. A word there ("on") read wrong beside a choice called Off */
+.menu-list row.current .menu-label { color: {{primary_text}}; }
+.menu-check { font-family: "{{fonts.mono}}"; font-size: 12px; color: {{primary_text}}; margin-left: 12px; }
+.menu-hint { color: {{fg_dim}}; font-size: 12px; font-feature-settings: "tnum"; margin-left: 12px; }
+.menu-more { font-family: "{{fonts.mono}}"; color: {{fg_dim}}; font-size: 12px; margin-left: 12px; }
+
+/* key caps, right-aligned like a menu's shortcuts: one ragged edge (the left), never two */
+.menu-caps { margin-left: 12px; }
+.menu-cap {
+  font-family: "{{fonts.mono}}";
+  font-size: 11px;
+  color: {{fg}};
+  background: {{surface}};
+  border: 1px solid {{border_strong}};
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  padding: 0 6px;
+  min-width: 10px;
+  margin-left: 4px;
+}
+.menu-list row:selected .menu-cap { border-color: {{primary_border}}; }
+
+/* more above or below: the list fades out at that edge, so a row cut by it reads as "more" */
+.menu-fade { min-height: 28px; }
+.menu-fade.top { min-height: 12px; background-image: linear-gradient(to top, transparent, {{bg_alt}}); }
+.menu-fade.bottom { background-image: linear-gradient(to bottom, transparent, {{bg_alt}}); }
+.menu-scroll scrollbar { background: transparent; border: none; }
+.menu-scroll scrollbar slider { background: {{border_strong}}; min-width: 3px; min-height: 28px; border: none; border-radius: 1px; margin: 2px; }
+.menu-scroll scrollbar:hover slider, .menu-scroll scrollbar slider:active { background: {{fg_dim}}; }
+
+/* nothing to list: a sentence and what to try, as the panels' empty states read */
+.menu-empty { margin: 22px 14px; }
+.menu-empty-msg { color: {{fg}}; font-size: 13.5px; }
+.menu-empty-hint { color: {{fg_dim}}; font-size: 12px; }
+
+/* foot: where you are on the left (a note, or the launcher's tabs), the keys on the right, as on
+   the capture toolbar: a key in a chip, then its word */
+.menu-foot { min-height: 30px; padding: 0 14px 0 14px; border-top: 1px solid {{border}}; }
+.menu-note { color: {{fg_dim}}; font-size: 12px; }
+.menu-key {
+  font-family: "{{fonts.mono}}";
+  font-size: 9.5px;
+  color: {{fg_dim}};
+  border: 1px solid {{border_strong}};
+  border-radius: 2px;
+  padding: 0 4px;
+  margin-left: 12px;
+}
+.menu-keyword { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10px; color: {{fg_dim}}; margin-left: 5px; }
+button.menu-mode {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  font-size: 10.5px;
+  color: {{fg_dim}};
+  min-height: 20px; min-width: 0;
+  padding: 0 9px; margin: 0 2px 0 -9px;
+  border: none; border-radius: 2px;
+  background: transparent; box-shadow: none; outline: none;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+button.menu-mode + button.menu-mode { margin-left: 9px; }
+button.menu-mode:hover { background: {{active}}; color: {{fg}}; }
+button.menu-mode.on { color: {{primary_text}}; }

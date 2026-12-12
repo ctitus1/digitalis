@@ -1,0 +1,22 @@
+/* DIGITALIS generated, mode {{mode}} */
+@define-color bg {{bg}};
+@define-color bg_alt {{bg_alt}};
+@define-color surface {{surface}};
+@define-color overlay {{overlay}};
+@define-color active {{active}};
+@define-color border {{border}};
+@define-color border_strong {{border_strong}};
+@define-color fg {{fg}};
+@define-color fg_dim {{fg_dim}};
+@define-color muted {{muted}};
+@define-color faint {{faint}};
+@define-color n10 {{n10}};
+@define-color primary {{primary}};
+@define-color primary_hover {{primary_hover}};
+@define-color primary_fill {{primary_fill}};
+@define-color primary_text {{primary_text}};
+@define-color primary_soft {{primary_soft}};
+@define-color on_primary {{on_primary}};
+@define-color warn {{warn}};
+@define-color error {{error}};
+@define-color bar_bg {{bg|rgba(0.86)}};

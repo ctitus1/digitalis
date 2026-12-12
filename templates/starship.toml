@@ -1,0 +1,120 @@
+# DIGITALIS generated, mode {{mode}}. Edit templates/starship.toml.
+# Segments step down from the accent tab through two graphite tones, each joined by a slanted cut.
+"$schema" = 'https://starship.rs/config-schema.json'
+add_newline = true
+command_timeout = 800
+palette = "{{prompt_palette}}"
+
+format = """
+[ $os$username ](bg:fill fg:on)[](fg:fill bg:raised)\
+$directory[](fg:raised bg:panel)$git_branch$git_status$python$rust$nodejs$c$cmake$conda[](fg:panel)\
+$fill$cmd_duration$jobs$time
+$character"""
+
+[palettes.digitalis]
+fill   = "{{primary_fill}}"
+on     = "{{on_primary}}"
+raised = "{{active}}"
+panel  = "{{surface}}"
+border = "{{border}}"
+fg     = "{{fg}}"
+fg_dim = "{{fg_dim}}"
+muted  = "{{muted}}"
+accent = "{{primary_text}}"
+warn   = "{{warn}}"
+error  = "{{error}}"
+
+# The same colours as palette slots, for Ghostty and kitty (config/zsh/.zshrc picks this one there):
+# their configs put the mode's colours in these slots, so a prompt already printed changes colour
+# with the mode. Any other terminal gets the 24-bit palette above: its slots 17-21 are dark blues.
+[palettes.digitalis_slots]
+fill   = "17"
+on     = "233"
+raised = "236"
+panel  = "235"
+border = "8"
+fg     = "15"
+fg_dim = "7"
+muted  = "8"
+accent = "18"
+warn   = "19"
+error  = "20"
+
+[os]
+disabled = false
+format = "[$symbol]($style)"
+style = "bg:fill fg:on"
+[os.symbols]
+Ubuntu = " "
+Arch = " "
+
+[username]
+show_always = true
+format = "[$user]($style)"
+style_user = "bg:fill fg:on bold"
+style_root = "bg:error fg:on bold"
+
+[hostname]
+disabled = true
+
+[directory]
+format = "[ $path ]($style)[$read_only]($read_only_style)"
+style = "bg:raised fg:fg"
+read_only = " ro"
+read_only_style = "bg:raised fg:warn"
+truncation_length = 4
+truncation_symbol = "…/"
+
+[git_branch]
+symbol = ""
+format = "[ $symbol $branch ]($style)"
+style = "bg:panel fg:accent"
+
+[git_status]
+format = "[$all_status$ahead_behind ]($style)"
+style = "bg:panel fg:fg_dim"
+
+[python]
+format = "[ $symbol$version(\\($virtualenv\\)) ]($style)"
+symbol = " "
+style = "bg:panel fg:fg_dim"
+[rust]
+format = "[ $symbol$version ]($style)"
+symbol = " "
+style = "bg:panel fg:fg_dim"
+[nodejs]
+format = "[ $symbol$version ]($style)"
+symbol = " "
+style = "bg:panel fg:fg_dim"
+[c]
+format = "[ C $version ]($style)"
+style = "bg:panel fg:fg_dim"
+[cmake]
+format = "[ cmake $version ]($style)"
+style = "bg:panel fg:fg_dim"
+[conda]
+format = "[ $environment ]($style)"
+style = "bg:panel fg:fg_dim"
+
+[fill]
+symbol = " "
+
+[cmd_duration]
+min_time = 1500
+format = "[$duration ]($style)"
+style = "fg:fg_dim"
+
+[jobs]
+format = "[$symbol$number ]($style)"
+style = "fg:accent"
+
+[time]
+disabled = false
+format = "[$time]($style)"
+time_format = "%H:%M"
+style = "fg:fg_dim"
+
+[character]
+success_symbol = "[›](bold fg:accent)"
+error_symbol = "[›](bold fg:error)"
+vimcmd_symbol = "[‹](bold fg:fg_dim)"

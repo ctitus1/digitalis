@@ -1,0 +1,10 @@
+[Plymouth Theme]
+Name=Digitalis
+Description=Code rain with a slow pulse, a graphite boot card, slanted progress segments
+ModuleName=script
+# the boot log's face (boot/generate.py LOG_FONT): the initramfs builder packs the file fc-match finds for it
+MonospaceFont=@LOG_FONT@
+
+[script]
+ImageDir=/usr/share/plymouth/themes/digitalis
+ScriptFile=/usr/share/plymouth/themes/digitalis/digitalis.script

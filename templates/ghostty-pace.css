@@ -1,0 +1,26 @@
+/* DIGITALIS generated: Ghostty's frame pacing while the cursor smear animates. Ghostty alone loads
+   this file, and only while the smear is on: the ghostty-smear include names it (bin/digitalis,
+   write_ghostty_smear). Not for ~/.config/gtk-4.0: every GTK app reads that one.
+
+   With the smear's shader Ghostty draws the focused terminal every 8 ms, and GTK showed each of
+   those frames: about 90 a second, each one composited again by Hyprland with the glass and blur.
+   An animation that never changes anything keeps GTK's frame clock ticking; a tick that draws
+   nothing gets no frame callback from the compositor, so GTK paces the next tick with its 60 Hz
+   fallback (FRAME_INTERVAL, 16.7 ms, gdk/gdkframeclockidle.c in GTK 4.22) and Ghostty's newest
+   frame waits for it. The focused terminal then shows about 45 frames a second instead of 90:
+   measured on GTK 4.22.4 / Ghostty 1.4.0 with a terminal focused and idle, the iGPU went from
+   97% busy at 1780 MHz to 69% at 1150 MHz (a tiled 1006x579 one; 1006x1198: 88% to 65%). This is
+   what Claude Code's progress line (OSC 9;4, a pulsing GTK progress bar) did by accident to the
+   terminal it runs in. The price: the smear takes about 7 frames instead of 14, and scrolling
+   shows about 85 frames a second, unevenly, instead of 140. Delete the gtk-custom-css line from
+   write_ghostty_smear to go back. */
+@keyframes digitalis-pace {
+  from { opacity: 1; }
+  to { opacity: 1; }
+}
+
+/* the focused window only (Ghostty animates the shader there alone): an unfocused terminal
+   keeps its frame clock asleep */
+window:not(:backdrop) .surface {
+  animation: digitalis-pace 1s linear infinite;
+}

@@ -1,0 +1,163 @@
+/* DIGITALIS generated, waybar, mode {{mode}}. Edit templates/waybar-style.css
+   An app bar, not a dock: flat graphite, 1px divider, label/value readouts,
+   one slanted accent tab (the logo) and one accent underline (where you are). */
+/* a plain path, not file://: waybar's reload_style_on_change watches imports it can find, and it
+   doesn't read URLs, so the colours (all that changes as the custom slider moves) went unwatched */
+@import url("{{current}}/waybar.css");
+
+* {
+  font-family: "{{fonts.ui}}", "{{fonts.mono}}";
+  font-size: 13px;
+  font-feature-settings: "tnum, cv11";   /* GTK3: one string */
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+window#waybar {
+  background: @bar_bg;
+  border-bottom: 1px solid @border;
+  color: @fg;
+}
+
+tooltip { background: @surface; border: 1px solid @border_strong; border-radius: 3px; }
+tooltip label { color: @fg; padding: 5px 8px; }
+
+/* every readout is one shape: a dim small-caps LABEL, then its value; the same padding and the
+   same quiet lift on hover. Groups are split by a hairline. */
+#custom-media, #custom-claude, #custom-ollama, #custom-system, #custom-net,
+#bluetooth, #wireplumber, #backlight, #battery, #custom-kbd, #clock, #custom-perf {
+  padding: 0 8px;
+  color: @fg;
+  background: transparent;
+}
+/* hover feedback eases the same way on everything you can click: 120 ms, the panels' --fast */
+#custom-media, #custom-claude, #custom-ollama, #custom-system, #custom-net,
+#bluetooth, #wireplumber, #backlight, #battery, #custom-kbd, #clock, #custom-perf, #custom-more,
+#custom-logo, #custom-mode, #custom-power, #custom-media-prev, #custom-media-play, #custom-media-next {
+  transition: background-color {{bar_fade}} ease-out, color {{bar_fade}} ease-out;
+}
+
+/* the slanted tab: accent block with a 20° cut on its right edge */
+#custom-logo {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 3px;
+  color: @on_primary;
+  padding: 0 26px 0 14px;
+  background-image: linear-gradient(110deg, @primary_fill 84%, transparent 84%);
+}
+/* the tab lifts one accent step (primary_hover), like a filled button */
+#custom-logo:hover { background-image: linear-gradient(110deg, @primary_hover 84%, transparent 84%); }
+#custom-logo { margin-right: 2px; }
+
+/* the workspace tabs (custom/ws…: widgets/common/tabs.py writes their text and classes). The
+   number is in the display font; each window icon carries its own font, size and rise in the
+   text, measured so that every one is as tall as the digits and centred on them */
+.ws {
+  font-family: "{{fonts.display}}", "Symbols Nerd Font";
+  font-weight: 500;
+  font-size: 13px;
+  letter-spacing: 1px;
+  color: @fg_dim;
+  padding: 0 7px;
+  margin: 0 1px;
+  background: transparent;
+  transition: background-color {{bar_fade}} ease-out, color {{bar_fade}} ease-out, box-shadow {{bar_fade}} ease-out;
+}
+.ws.empty { color: @n10; }          /* empty: quieter than occupied, still readable */
+.ws:hover  { color: @fg; background: @overlay; }
+/* the underline is an inset shadow, not a border: with a 2 px border above and below, a tab that
+   is underlined and holds an icon came out 32 px high, and the bar with it (every window moved) */
+.ws.visible { color: @fg; box-shadow: inset 0 -2px 0 @border_strong; }      /* on show on another screen */
+.ws.active { color: @fg; background: @primary_soft; box-shadow: inset 0 -2px 0 @primary; }
+.ws.special { color: @primary_text; }
+.ws.urgent  { color: @on_primary; background: @warn; }
+
+/* now playing: transport buttons, then the title in a fixed-width window it scrolls through */
+#custom-media-prev, #custom-media-play, #custom-media-next {
+  font-family: "{{fonts.mono}}";
+  font-size: 14px;
+  color: @fg_dim;
+  padding: 0 5px;
+}
+#custom-media-prev { border-left: 1px solid @border; padding-left: 10px; margin-left: 6px; }
+#custom-media-play { color: @fg; }
+#custom-media-prev:hover, #custom-media-play:hover, #custom-media-next:hover { color: @primary_text; background: @overlay; }
+/* no min-width: the title is the one module that gives way when the bar is full (it ellipsizes,
+   see max-length in the config), so the right end with power can never be pushed off screen */
+#custom-media { padding: 0 14px 0 6px; font-feature-settings: "cv11"; }   /* free text: Inter's tabular forms widen hyphens and punctuation (TitleScroller measures the same) */
+#custom-media.paused, #custom-media.stopped { color: @fg_dim; }
+
+#custom-media:hover, #custom-claude:hover, #custom-ollama:hover, #custom-system:hover, #custom-net:hover, #bluetooth:hover, #wireplumber:hover,
+#backlight:hover, #battery:hover, #custom-kbd:hover, #clock:hover { background: @overlay; }
+
+/* groups: AI · system · links · devices · date and time */
+#custom-claude, #custom-system, #custom-net, #wireplumber, #clock { border-left: 1px solid @border; padding-left: 12px; }
+#custom-ollama, #custom-system, #bluetooth, #custom-kbd, #clock { padding-right: 12px; }
+
+/* values that change every few seconds keep their width, so nothing to their left twitches
+   (both modules pad their own numbers; GPU's off / on / 40% fit inside this) */
+#custom-net { min-width: 118px; }      /* NET ↓999K ↑999K: 117 px */
+#custom-system { min-width: 274px; }    /* two-digit values with GPU 40%, plus 3 px */
+
+/* colour is state, never decoration: dim = off or idle, warn and error = look at me,
+   the accent only while charging */
+#custom-claude.none, #custom-ollama.idle, #custom-ollama.down,
+#custom-net.idle, #custom-net.off, #bluetooth.on, #bluetooth.off, #bluetooth.disabled,
+#bluetooth.no-controller, #wireplumber.muted, #custom-kbd.off { color: @fg_dim; }
+#custom-claude.warn,
+#battery.warning:not(.charging):not(.plugged) { color: @warn; }
+#custom-claude.crit,
+#battery.critical:not(.charging):not(.plugged) { color: @error; }
+#battery.charging, #battery.plugged { color: @primary_text; }
+
+#custom-perf.on  { color: @on_primary; padding: 0 12px; background: @warn; font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; }
+#custom-perf.on:hover { background: shade(@warn, 1.15); }     /* clickable (it turns perf off): it lifts too */
+#custom-perf.off { padding: 0; margin: 0; }
+/* recording (widgets/snap): the dot carries the red, the time stays quiet; it lifts like any button */
+#custom-rec { padding: 0 12px; color: @fg; font-family: "{{fonts.mono}}"; transition: background-color {{bar_fade}} ease-out, opacity {{bar_fade}} ease-out; }
+#custom-rec:hover { background: alpha(@error, 0.16); }
+#custom-rec.stopping { opacity: 0.55; }
+#custom-rec.off { padding: 0; margin: 0; }
+
+/* apps' tray icons: their own group (a hairline on its left, the clock's on its right), three wide
+   at most. Two trays list the same icons in the same order: the bar's shows the first three, the
+   drawer's (.more) the rest; the count beside them (+2) is the drawer's handle. GTK 3 can't hide a
+   widget from CSS, so an icon that isn't this tray's is given no room (a margin of minus its own
+   14 px, the trays' icon-size) and no ink; clicks go by each icon's own box, which is then empty.
+   The 3 is TRAY_INLINE in bin/digitalis. An empty tray is hidden by waybar, hairline and all. */
+#tray { padding: 0 7px; border-left: 1px solid @border; }
+#tray image { margin: 0 5px; }
+#tray > *:nth-child(n+4) image { margin: 0 -14px 0 0; opacity: 0; }
+#tray.more { padding: 0; border-left: none; }
+#tray.more > *:nth-child(n+4) image { margin: 0 5px; opacity: 1; }
+#tray.more > *:nth-child(-n+3) image { margin: 0 -14px 0 0; opacity: 0; }
+#tray > .needs-attention { background: alpha(@warn, 0.3); }
+#custom-more {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  font-size: 12.5px;
+  letter-spacing: 1px;
+  color: @fg_dim;
+  padding: 0 10px 0 0;
+}
+#more:hover #custom-more { color: @fg; }
+
+/* mode tab mirrors the logo: cut on its left edge */
+#custom-mode {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  font-size: 12.5px;
+  letter-spacing: 2px;
+  color: @primary_text;
+  padding: 0 12px 0 20px;
+  border-left: 1px solid @border;
+}
+#custom-mode:hover { color: @on_primary; background-image: linear-gradient(110deg, transparent 12px, @primary_fill 12px); }
+
+#custom-power { color: @fg_dim; padding: 0 16px 0 14px; font-size: 13px; }
+#custom-power:hover { color: @on_primary; background: @primary_fill; }

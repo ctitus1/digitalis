@@ -1508,8 +1508,15 @@ def menu_win_move(addr: str) -> dict:
             "select": here - 1 if isinstance(here, int) and 1 <= here <= 10 else 0}
 
 
+def opencode_exe() -> str | None:
+    """OpenCode's command, if it is installed (its installer puts it in ~/.opencode/bin, often not on PATH)."""
+    local = HOME / ".opencode" / "bin" / "opencode"
+    return shutil.which("opencode") or (str(local) if os.access(local, os.X_OK) else None)
+
+
 def cmd_llm(_: list[str]) -> None:
-    """Ollama models: chat with one (opens a terminal), or unload what is in memory."""
+    """Ollama models: chat with one (opens a terminal: in OpenCode when it is installed, so the bar's LLM
+    and this menu are the same front door; `ollama run` without it), or unload what is in memory."""
     def get(path: str):
         import urllib.request
         try:
@@ -1525,13 +1532,18 @@ def cmd_llm(_: list[str]) -> None:
             notify("Ollama is not running", "Start it with: systemctl start ollama", tag="digitalis-llm")
         return
     loaded = [m["name"] for m in (ps or {}).get("models", [])]
+    oc = opencode_exe()
     rows, acts = [], []
     for m in sorted(tags.get("models", []), key=lambda m: m["name"]):
-        rows.append({"label": m["name"], "section": "Chat", "hint": f"{m.get('size', 0) / 2**30:.1f} GiB",
+        rows.append({"label": m["name"].removesuffix(":latest"), "section": "Chat", "hint": f"{m.get('size', 0) / 2**30:.1f} GiB",
                      "current": m["name"] in loaded})
-        acts.append(lambda n=m["name"]: terminal("ollama", "run", n, title=f"ollama · {n}"))
+        if oc:   # OpenCode's chat view, already on this model (its full view has no model flag)
+            acts.append(lambda n=m["name"]: terminal(oc, "mini", "-m", f"ollama/{n}", title=f"opencode · {n}"))
+        else:
+            acts.append(lambda n=m["name"]: terminal("ollama", "run", n, title=f"ollama · {n}"))
     for n in loaded:
-        rows.append({"label": f"Unload {n}", "section": "In memory", "hint": "frees VRAM so the GPU can sleep"})
+        rows.append({"label": f"Unload {n.removesuffix(':latest')}", "section": "In memory",
+                     "hint": "frees VRAM so the GPU can sleep"})
         acts.append(lambda n=n: sh("ollama", "stop", n, timeout=30))
     i = menu_pick("MODELS", rows, name="llm", noun=["model", "models"],
                   status=f"{len(loaded)} loaded" if loaded else "none loaded",
@@ -4059,7 +4071,7 @@ def cmd_media(args: list[str]) -> None:
 def cmd_agent(args: list[str]) -> None:
     """opencode (the bar's LLM) or claude (the bar's CLAUDE) in a terminal; focus it if it's open."""
     which = args[0] if args else "opencode"
-    exe = {"opencode": shutil.which("opencode") or str(HOME / ".opencode" / "bin" / "opencode"),
+    exe = {"opencode": opencode_exe() or "opencode",
            "claude": shutil.which("claude") or "claude"}
     if len(args) > 1 or which not in exe:
         usage("agent opencode|claude")

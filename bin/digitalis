@@ -104,6 +104,7 @@ STATE_DIR = CONF / "digitalis"
 CURRENT = STATE_DIR / "current"
 STATE_FILE = STATE_DIR / "state.json"
 THEMES_FILE = STATE_DIR / "themes.json"     # the custom hue and saved custom modes
+LOCAL_MENU = STATE_DIR / "menu.local.json"  # rows of one's own for the control menu (not in the repo)
 # $XDG_RUNTIME_DIR/digitalis; without it (a broken session) a private folder in the user's cache,
 # never a guessable /tmp name another user could make first (widgets/common/env.py: the same rule)
 RUN = (Path(os.environ["XDG_RUNTIME_DIR"]) / "digitalis" if os.path.isdir(os.environ.get("XDG_RUNTIME_DIR", ""))
@@ -2570,7 +2571,35 @@ def menu_control() -> dict:
     rows.append({"label": "Replay the start-up sequence", "section": "System", "caps": ["Super", "Ctrl", "B"],
                  "do": [["spawn", term, "--class=digitalis.boot", "-e", SELF, "bootseq"]]})
     add("System", "Re-render and reload everything", ["theme", "reload"])
+    rows += local_menu_rows()
     return {"tag": "DIGITALIS", "rows": rows, "status": mode_name(pal[st["mode"]]), "status_mode": True}
+
+
+def local_menu_rows() -> list[dict]:
+    """The control menu's rows of one's own, after its own: menu.local.json, a list of rows as the
+    menus take them (label, section, hint, glyph, caps), each with `do`, steps that `spawn` a
+    command or run `digitalis`. A file that is missing or hand-edited into nonsense adds nothing,
+    and a row that isn't a label with such steps is skipped."""
+    try:
+        raw = json.loads(LOCAL_MENU.read_text())
+    except (OSError, ValueError):
+        return []
+    rows = []
+    for r in raw if isinstance(raw, list) else ():
+        if not isinstance(r, dict) or not isinstance(r.get("label"), str) or not r["label"].strip():
+            continue
+        steps = r.get("do")
+        if not isinstance(steps, list) or not steps or not all(
+                isinstance(s, list) and len(s) > 1 and s[0] in ("spawn", "digitalis")
+                and all(isinstance(a, str) for a in s) for s in steps):
+            continue
+        row = {"label": r["label"], "section": r["section"] if isinstance(r.get("section"), str) else "Local",
+               "do": steps}
+        row |= {k: r[k] for k in ("hint", "glyph") if isinstance(r.get(k), str)}
+        if isinstance(r.get("caps"), list) and all(isinstance(c, str) for c in r["caps"]):
+            row["caps"] = r["caps"]
+        rows.append(row)
+    return rows
 
 
 def cmd_power(_: list[str]) -> None:

@@ -95,7 +95,8 @@ tooltip label { color: @fg; padding: 5px 8px; }
 #custom-media:hover, #custom-claude:hover, #custom-ollama:hover, #custom-system:hover, #custom-net:hover, #bluetooth:hover, #wireplumber:hover,
 #backlight:hover, #battery:hover, #custom-kbd:hover, #custom-local:hover, #clock:hover { background: @overlay; }
 
-/* groups: AI · system · links · devices · your own (custom/local) · date and time */
+/* groups: AI · system · links · devices · date and time; your own readout (custom/local) is a group of
+   its own on the left, after what's playing */
 #custom-claude, #custom-system, #custom-net, #wireplumber, #custom-local, #clock { border-left: 1px solid @border; padding-left: 12px; }
 #custom-ollama, #custom-system, #bluetooth, #custom-kbd, #custom-local, #clock { padding-right: 12px; }
 

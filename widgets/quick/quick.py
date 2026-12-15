@@ -2308,6 +2308,8 @@ MUSIC_SITES = ("music.youtube.com", "open.spotify.com", "soundcloud.com", "bandc
 BROWSERS = ("firefox", "chromium", "chrome", "brave", "vivaldi", "edge", "opera", "zen", "librewolf", "floorp")
 VENDORS = ("mozilla", "google", "microsoft", "the", "gnu")     # a maker's name before the product's
 VIDEO_APPS = ("mpv", "vlc", "celluloid", "totem", "haruna", "smplayer", "kodi", "jellyfin", "showtime")
+# a local file with one of these endings is music, whichever app plays it (mpv playing an MP3)
+AUDIO_FILES = (".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".wav", ".wma", ".aiff", ".alac", ".ape")
 
 
 class Player:
@@ -2350,6 +2352,8 @@ class Player:
     def kind(self) -> str:
         url = str(self.meta.get("xesam:url") or "").lower()
         if self.app == "spotify" or any(s in url for s in MUSIC_SITES):
+            return "music"
+        if url.startswith("file://") and url.endswith(AUDIO_FILES):
             return "music"
         if any(self.app.startswith(b) for b in BROWSERS):
             return "music" if self.meta.get("xesam:album") else "video"
@@ -3848,7 +3852,7 @@ def load_local_panel() -> None:
     and every piece the panels here are built from) that defines `Local`, a Panel with a `title`
     for the header, the `word` its readout on the bar starts with (custom/local, which a program of
     yours writes) and, if it isn't 400, a `width`. It is the panel named "local": it drops from that
-    readout and comes after LIGHTING when Left / Right step along the bar. One that fails to load is
+    readout and comes after MEDIA when Left / Right step along the bar. One that fails to load is
     left out and says why in quick.log; the rest of the panels are as they were."""
     global BAR_ORDER
     if not LOCAL_PANEL.is_file():
@@ -3865,7 +3869,7 @@ def load_local_panel() -> None:
         if word := str(getattr(cls, "word", "") or "").strip():
             HOVER_WORDS[word] = "local"
         PANELS["local"] = cls
-        at = BAR_ORDER.index("lighting") + 1
+        at = BAR_ORDER.index("media") + 1
         BAR_ORDER = (*BAR_ORDER[:at], "local", *BAR_ORDER[at:])
     except Exception as e:  # noqa: BLE001 - a broken file of one's own never takes the panels down
         print(f"quick: {LOCAL_PANEL}: {e!r}", file=sys.stderr, flush=True)

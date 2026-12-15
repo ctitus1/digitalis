@@ -1414,12 +1414,13 @@ def cmd_overview(args: list[str]) -> None:
                  *(["--show"] if want in ("toggle", "open") else []), env=widget_env(), log=RUN / "overview.log")
 
 
-QUICK_PANELS = ("audio", "display", "network", "bluetooth", "power", "calendar", "lighting", "system", "ai", "media")
+QUICK_PANELS = ("audio", "display", "network", "bluetooth", "power", "calendar", "lighting", "system", "ai", "media",
+                "local")     # local: a panel of your own (~/.config/digitalis/quick.local.py)
 
 
 def cmd_quick(args: list[str]) -> None:
-    """audio | display | network | bluetooth | power | calendar | lighting | system | ai | media: toggle
-    that quick-settings panel under the pointer (the bar's modules call this). close: close it, and
+    """audio | display | network | bluetooth | power | calendar | lighting | system | ai | media | local:
+    toggle that quick-settings panel under the pointer (the bar's modules call this). close: close it, and
     no hover panel under the pointer until it leaves that module. hush KEY: a bar module whose click
     does something else was clicked (the mode tab): its panel drops only once the pointer has rested
     there the usual time after the click (one already down stays). The panels live in one resident process (widgets/quick),

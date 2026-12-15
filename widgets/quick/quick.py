@@ -18,6 +18,7 @@ Hyprland's cursor against the bar's layout from its accessibility tree (see Hove
   bluetooth  power, paired devices (connect / disconnect, battery), scan + pair
   power      battery, power profile, lock / suspend / log out / reboot / shut down
   calendar   clock, month with week numbers, do not disturb (mako's dnd mode)
+  local      a panel of your own (~/.config/digitalis/quick.local.py), from the bar's custom/local
 
 Everything slow (nmcli, bluez, wpctl) runs off the UI thread, one read per panel at a time; sliders
 apply only their newest value, so a drag never queues commands behind the pointer, and a switch or
@@ -3837,6 +3838,40 @@ class Hover:
 
 
 PANELS = {p.name: p for p in (Audio, Display, Network, Bluetooth, Power, Calendar, Media, System, AI, Lighting)}
+
+# ─────────────────────────────────────────────────────────────── a panel of your own
+LOCAL_PANEL = CONF / "digitalis" / "quick.local.py"
+
+
+def load_local_panel() -> None:
+    """quick.local.py (not in the repo), if there is one: Python run with this file's names (Panel
+    and every piece the panels here are built from) that defines `Local`, a Panel with a `title`
+    for the header, the `word` its readout on the bar starts with (custom/local, which a program of
+    yours writes) and, if it isn't 400, a `width`. It is the panel named "local": it drops from that
+    readout and comes after LIGHTING when Left / Right step along the bar. One that fails to load is
+    left out and says why in quick.log; the rest of the panels are as they were."""
+    global BAR_ORDER
+    if not LOCAL_PANEL.is_file():
+        return
+    try:
+        names = dict(globals())
+        exec(compile(LOCAL_PANEL.read_text(), str(LOCAL_PANEL), "exec"), names)  # noqa: S102 - the user's own file
+        cls = names.get("Local")
+        if not (isinstance(cls, type) and issubclass(cls, Panel)):
+            raise TypeError("it defines no Local(Panel)")
+        cls.name = "local"
+        TITLE["local"] = str(getattr(cls, "title", "") or "LOCAL").upper()
+        WIDTH["local"] = int(getattr(cls, "width", 400))
+        if word := str(getattr(cls, "word", "") or "").strip():
+            HOVER_WORDS[word] = "local"
+        PANELS["local"] = cls
+        at = BAR_ORDER.index("lighting") + 1
+        BAR_ORDER = (*BAR_ORDER[:at], "local", *BAR_ORDER[at:])
+    except Exception as e:  # noqa: BLE001 - a broken file of one's own never takes the panels down
+        print(f"quick: {LOCAL_PANEL}: {e!r}", file=sys.stderr, flush=True)
+
+
+load_local_panel()
 
 
 # ─────────────────────────────────────────────────────────────── the drop-down

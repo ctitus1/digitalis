@@ -28,14 +28,14 @@ tooltip label { color: @fg; padding: 5px 8px; }
 /* every readout is one shape: a dim small-caps LABEL, then its value; the same padding and the
    same quiet lift on hover. Groups are split by a hairline. */
 #custom-media, #custom-claude, #custom-ollama, #custom-system, #custom-net,
-#bluetooth, #wireplumber, #backlight, #battery, #custom-kbd, #clock, #custom-perf {
+#bluetooth, #wireplumber, #backlight, #battery, #custom-kbd, #custom-local, #clock, #custom-perf {
   padding: 0 8px;
   color: @fg;
   background: transparent;
 }
 /* hover feedback eases the same way on everything you can click: 120 ms, the panels' --fast */
 #custom-media, #custom-claude, #custom-ollama, #custom-system, #custom-net,
-#bluetooth, #wireplumber, #backlight, #battery, #custom-kbd, #clock, #custom-perf, #custom-more,
+#bluetooth, #wireplumber, #backlight, #battery, #custom-kbd, #custom-local, #clock, #custom-perf, #custom-more,
 #custom-logo, #custom-mode, #custom-power, #custom-media-prev, #custom-media-play, #custom-media-next {
   transition: background-color {{bar_fade}} ease-out, color {{bar_fade}} ease-out;
 }
@@ -93,11 +93,11 @@ tooltip label { color: @fg; padding: 5px 8px; }
 #custom-media.paused, #custom-media.stopped { color: @fg_dim; }
 
 #custom-media:hover, #custom-claude:hover, #custom-ollama:hover, #custom-system:hover, #custom-net:hover, #bluetooth:hover, #wireplumber:hover,
-#backlight:hover, #battery:hover, #custom-kbd:hover, #clock:hover { background: @overlay; }
+#backlight:hover, #battery:hover, #custom-kbd:hover, #custom-local:hover, #clock:hover { background: @overlay; }
 
-/* groups: AI · system · links · devices · date and time */
-#custom-claude, #custom-system, #custom-net, #wireplumber, #clock { border-left: 1px solid @border; padding-left: 12px; }
-#custom-ollama, #custom-system, #bluetooth, #custom-kbd, #clock { padding-right: 12px; }
+/* groups: AI · system · links · devices · your own (custom/local) · date and time */
+#custom-claude, #custom-system, #custom-net, #wireplumber, #custom-local, #clock { border-left: 1px solid @border; padding-left: 12px; }
+#custom-ollama, #custom-system, #bluetooth, #custom-kbd, #custom-local, #clock { padding-right: 12px; }
 
 /* values that change every few seconds keep their width, so nothing to their left twitches
    (both modules pad their own numbers; GPU's off / on / 40% fit inside this) */
@@ -108,10 +108,10 @@ tooltip label { color: @fg; padding: 5px 8px; }
    the accent only while charging */
 #custom-claude.none, #custom-ollama.idle, #custom-ollama.down,
 #custom-net.idle, #custom-net.off, #bluetooth.on, #bluetooth.off, #bluetooth.disabled,
-#bluetooth.no-controller, #wireplumber.muted, #custom-kbd.off { color: @fg_dim; }
-#custom-claude.warn,
+#bluetooth.no-controller, #wireplumber.muted, #custom-kbd.off, #custom-local.idle, #custom-local.off { color: @fg_dim; }
+#custom-claude.warn, #custom-local.warn,
 #battery.warning:not(.charging):not(.plugged) { color: @warn; }
-#custom-claude.crit,
+#custom-claude.crit, #custom-local.crit,
 #battery.critical:not(.charging):not(.plugged) { color: @error; }
 #battery.charging, #battery.plugged { color: @primary_text; }
 

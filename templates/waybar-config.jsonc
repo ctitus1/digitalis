@@ -20,7 +20,7 @@
   // hover a module and its panel opens in place of a tooltip (widgets/quick), so no tooltips here
 
   // left: where you are and what's playing. right: every readout as LABEL value, in groups split by a
-  // hairline (AI · system · links · devices · apps' tray icons · date and time), then the mode tab
+  // hairline (AI · system · links · devices · your own · apps' tray icons · date and time), then the mode tab
   // and power. The window title lives on each window's own title bar.
   "modules-left":   ["custom/logo", "custom/ws-dropdown", "custom/ws-scratch",
                      "custom/ws1", "custom/ws2", "custom/ws3", "custom/ws4", "custom/ws5",
@@ -32,6 +32,7 @@
                      "custom/system",
                      "custom/net", "bluetooth",
                      "wireplumber", "backlight", "battery", "custom/kbd",
+                     "custom/local",
                      "tray", "group/more", "clock",
                      "custom/mode", "custom/power"],
 
@@ -317,6 +318,20 @@
     // on AC the value takes the accent (the only accent among the readouts)
     "tooltip": false,
     "on-click": "~/.config/hypr/scripts/dg.sh quick power"
+  },
+
+  // a readout of your own, a group of its own: a program of yours writes one line of JSON to
+  // $XDG_RUNTIME_DIR/digitalis/local.json whenever its reading changes ({"alt": "LABEL", "text":
+  // "value", "class": "idle"}; idle and off are dim, warn and crit coloured) and it is drawn like
+  // every readout here. Its panel is yours too (widgets/quick loads ~/.config/digitalis/quick.local.py).
+  // Followed like the workspace tabs: nothing written, nothing shown, and nothing runs but the tail.
+  "custom/local": {
+    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/local.json\" 2>/dev/null",
+    "return-type": "json", "restart-interval": 5,
+    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>{alt}</span> {}",
+    "hide-empty-text": true,
+    "tooltip": false,
+    "on-click": "~/.config/hypr/scripts/dg.sh quick local"
   },
 
   // apps' tray icons (Steam): a group of their own, and never more than three wide. Waybar's tray

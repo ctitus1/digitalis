@@ -22,7 +22,7 @@ case "$*" in
     "quick close")                 say quick close; exit 0 ;;
     "quick hush" | "quick hush "?*) [ $# -le 3 ] && { say quick "hush $3"; exit 0; } ;;
     "quick audio" | "quick display" | "quick network" | "quick bluetooth" | "quick power" | \
-    "quick calendar" | "quick lighting" | "quick system" | "quick ai" | "quick media")
+    "quick calendar" | "quick lighting" | "quick system" | "quick ai" | "quick media" | "quick local")
                                    say quick "toggle $2" && exit 0 ;;
     hud)                           # the console toggles on SIGUSR1; the PID file may be stale, so ask /proc
         pid=''

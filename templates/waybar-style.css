@@ -95,10 +95,13 @@ tooltip label { color: @fg; padding: 5px 8px; }
 #custom-media:hover, #custom-claude:hover, #custom-ollama:hover, #custom-system:hover, #custom-net:hover, #bluetooth:hover, #wireplumber:hover,
 #backlight:hover, #battery:hover, #custom-kbd:hover, #custom-local:hover, #clock:hover { background: @overlay; }
 
-/* groups: AI · system · links · devices · date and time; your own readout (custom/local) is a group of
-   its own on the left, after what's playing */
-#custom-claude, #custom-system, #custom-net, #wireplumber, #custom-local, #clock { border-left: 1px solid @border; padding-left: 12px; }
+/* groups: AI · system · links · devices · date and time. Your own readout (custom/local) ends the
+   group on the left, what's playing: no hairline before it, and it sits 16 px after the title as two
+   readouts of one group do (the title keeps 14 px on its right for when it is the last thing there,
+   so this one starts 6 px inside that) */
+#custom-claude, #custom-system, #custom-net, #wireplumber, #clock { border-left: 1px solid @border; padding-left: 12px; }
 #custom-ollama, #custom-system, #bluetooth, #custom-kbd, #custom-local, #clock { padding-right: 12px; }
+#custom-local { margin-left: -6px; }
 
 /* values that change every few seconds keep their width, so nothing to their left twitches
    (both modules pad their own numbers; GPU's off / on / 40% fit inside this) */

@@ -320,10 +320,10 @@
     "on-click": "~/.config/hypr/scripts/dg.sh quick power"
   },
 
-  // a readout of your own, beside what's playing behind a hairline: a program of yours writes one line of JSON to
-  // $XDG_RUNTIME_DIR/digitalis/local.json whenever its reading changes ({"alt": "LABEL", "text":
-  // "value", "class": "idle"}; idle and off are dim, warn and crit coloured) and it is drawn like
-  // every readout here. Its panel is yours too (widgets/quick loads ~/.config/digitalis/quick.local.py).
+  // a readout of your own, in the group of what's playing (no hairline between the two): a program of
+  // yours writes one line of JSON to $XDG_RUNTIME_DIR/digitalis/local.json whenever its reading
+  // changes ({"alt": "LABEL", "text": "value", "class": "idle"}; idle and off are dim, warn and crit
+  // coloured) and it is drawn like every readout here. Its panel is yours too (widgets/quick loads ~/.config/digitalis/quick.local.py).
   // Followed like the workspace tabs: nothing written, nothing shown, and nothing runs but the tail.
   "custom/local": {
     "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/local.json\" 2>/dev/null",

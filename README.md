@@ -20,18 +20,18 @@ you choose between the two when you log in.
   <img src="docs/images/modes.avif" alt="The bar, window borders, wallpaper, Neovim, btop and the text already printed in a terminal turn from orange to green, violet, blue, pink and back" width="100%">
 </p>
 
-**Super+T** goes to the next mode: the bar, window borders, wallpaper, icons, terminals, Neovim and btop take its colour. Text that is already in the
-terminal changes too, except where a program printed it in a fixed 24-bit colour.
+**Super+T** goes to the next mode: the bar, window borders, wallpaper, icons, terminals, Neovim and btop take its colour. Text already in the terminal
+changes too, unless a program printed it in a fixed 24-bit colour.
 
-There are <!--n:modes-->6<!--/n--> built-in modes: SODIUM is orange, RADIUM green, ARGON violet, NEON blue and LITHIUM pink. IRIDIUM goes round the
-whole spectrum every 2 minutes.
+There are <!--n:modes-->6<!--/n--> built-in modes: SODIUM is orange, RADIUM green, ARGON violet, NEON blue and LITHIUM pink. IRIDIUM cycles through
+the whole spectrum every 2 minutes.
 
 <p align="center">
   <img src="docs/images/hue.avif" alt="The pointer drags a hue slider in the DISPLAY panel. The bar, an editor and a terminal take each colour it passes" width="100%">
 </p>
 
-For any other colour, rest the pointer on the mode's name at the right end of the bar. The **DISPLAY** panel opens: click **CUSTOM** and drag the hue
-slider. Save the colour under a name and it joins the other modes on **Super+T**. Text stays readable at all 360 hues: each one passes
+For any other colour, hover over the mode's name at the right end of the bar to open the **DISPLAY** panel. Click **CUSTOM** and drag the hue
+slider. If you save the colour under a name, **Super+T** includes it. Text stays readable at all 360 hues: each one passes
 [the same contrast checks](palette/report.md).
 
 GNOME's own apps accept only ten accent colours, so Files and Text Editor use the nearest one.
@@ -42,11 +42,11 @@ GNOME's own apps accept only ten accent colours, so Files and Text Editor use th
   <img src="docs/images/rain.avif" alt="Columns of orange characters fall down the screen. The busiest part moves from left to right and back as the music climbs and falls" width="100%">
 </p>
 
-This is Rain · Spectrum, the wallpaper you start with. It draws the sound your computer is playing, with bass on the left and treble on the right:
-the louder a part of the sound, the faster and denser the rain there. It never uses the microphone.
+This is Rain · Spectrum, the default wallpaper. It follows the sound your computer is playing, with bass on the left and treble on the right. The
+louder the sound, the faster and denser the rain. It never uses the microphone.
 
-There are <!--n:scenes-->9<!--/n--> scenes, and all of them move with music. **Super+Shift+W** goes to the next.
-The city and the highway come in two versions: **LiDAR** shows only what the car's laser scanner reaches, **Sound** the whole street.
+There are <!--n:scenes-->9<!--/n--> scenes, and all of them move with music. **Super+Shift+W** switches to the next one.
+The city and the highway come in two versions. **LiDAR** shows only what a car's laser scanner would see, and **Sound** shows the whole street.
 
 <table>
 <tr>
@@ -73,19 +73,19 @@ The city and the highway come in two versions: **LiDAR** shows only what the car
   <img src="docs/images/manager.avif" alt="In the wallpaper manager a click on a scene changes the desktop at once. Then a video of sea nettles is picked, and two effects are tried on it" width="100%">
 </p>
 
-**Super+Alt+W** opens the wallpaper manager. Drop a video or a 3D model on it, and it becomes your wallpaper as soon as it's ready. Then pick an effect,
-and adjust it with its sliders.
+**Super+Alt+W** opens the wallpaper manager. Drop a video or a 3D model on it and it becomes your wallpaper as soon as it's ready. Then pick an effect
+and adjust its sliders.
 
 <p align="center">
   <img src="docs/images/effects.avif" alt="Nine moving pictures: one video of sea nettles drawn in six effects, among them falling characters, cells and contour lines, and a teapot in three" width="100%">
 </p>
 
-That's one video in six effects, and one model in three. There are <!--n:effects-->54<!--/n--> [effects and layers](docs/reference/effects.md)
-altogether. Most of them can move with music, and up to four layers, such as film grain or a HUD frame, go on top. You can also
-[write your own](docs/guides/write-an-effect.md) in GLSL.
+The picture above shows one video in six effects and one model in three. Digitalis has <!--n:effects-->54<!--/n-->
+[effects and layers](docs/reference/effects.md), and most of them can move with music. You can add up to four layers on top of an effect, such as film
+grain or a HUD frame. You can also [write your own](docs/guides/write-an-effect.md) in GLSL.
 
-Wallpapers run at 60 frames a second, or 30 on battery. Behind a fullscreen game that drops to 2, and while the
-screen is locked the wallpaper stops.
+Wallpapers run at 60 frames a second, or 30 on battery. Behind a fullscreen game they drop to 2,
+and they stop while the screen is locked.
 
 ## ◢ WINDOWS AND WORKSPACES
 
@@ -93,15 +93,15 @@ screen is locked the wallpaper stops.
   <img src="docs/images/zones.avif" alt="A window is dragged over another, half of which lights up and makes room for it. Then it's dropped on the layout strip under the bar" width="100%">
 </p>
 
-Windows tile themselves, and you can rearrange them with the mouse. Hold **Super** and drag one over another: the half it will take lights up before
-you let go. For halves, thirds or quarters of the screen, drop it on **LAYOUTS**, the strip that appears under the bar.
+Windows tile themselves, and you can rearrange them with the mouse. Hold **Super** and drag one window onto another. The half it will take
+lights up before you let go. To fill a half, third or quarter of the screen, drop the window on **LAYOUTS**, the strip that appears under the bar.
 
 <p align="center">
   <img src="docs/images/workspaces.avif" alt="A window is moved to workspace 2. The overview opens, the window is dragged back to workspace 1, and a terminal slides over the work and away again" width="100%">
 </p>
 
-**Super+Alt+2** takes a window along to workspace 2. **Super+Tab** opens the overview, where you can drag windows from one workspace to another, or type
-to search all of them. **Super+S** shows and hides the scratchpad, for a window you want at hand on every workspace.
+**Super+Alt+2** moves a window to workspace 2 and takes you there. **Super+Tab** opens the overview, where you can drag windows from one workspace to another, or type
+to search them all. **Super+S** shows and hides the scratchpad, for windows you want within reach on every workspace.
 
 ## ◢ THE BAR
 
@@ -109,15 +109,15 @@ to search all of them. **Super+S** shows and hides the scratchpad, for a window 
   <img src="docs/images/bar.avif" alt="While a sentence is being typed, the pointer turns the sound down in a panel under the bar, then moves along and the panel changes with it" width="100%">
 </p>
 
-Rest the pointer on a reading and its panel opens. The window you're typing in keeps the keyboard, so you can turn the sound down in the middle of a
-sentence. Move along the bar and the panel changes with you.
+Hover over a reading to open its panel, and move along the bar to switch between panels. The keyboard stays with the window you're typing in, so you
+can turn the sound down without losing your place.
 
 <p align="center">
   <img src="docs/images/panels.webp" alt="Four panels: Bluetooth devices, power profile and lock times, sound with a slider for each app, and Wi-Fi networks" width="80%">
 </p>
 
 The <!--n:panels-->10<!--/n--> [panels](docs/reference/panels.md#the-panels) hold the everyday settings: sound for each app, Wi-Fi, Bluetooth, power,
-brightness, mode, wallpaper and keyboard lighting. **Super+Z** brings the bar up over a fullscreen game.
+brightness, mode, wallpaper and keyboard lighting. **Super+Z** shows the bar over a fullscreen game.
 
 If you use Claude Code, the bar can show how much of your weekly limit you have used, and a workspace's tab shows when Claude is waiting for you.
 
@@ -128,10 +128,10 @@ If you use Claude Code, the bar can show how much of your weekly limit you have 
 </p>
 
 The rain also runs behind the boot splash, the login screen and the lock screen. In the boot menu it stands still, because GRUB can't animate. The lock
-screen takes your current colour. The others keep the one you install them with.
+screen uses your current colour. The others use the colour you choose when you install them, SODIUM unless you say otherwise.
 
-The boot and login screens are [a separate step](docs/guides/boot-screens.md), because a mistake there has to be repaired from a text console. They need
-GRUB, Plymouth and GDM, which Ubuntu uses by default.
+You [install the boot and login screens separately](docs/guides/boot-screens.md), because if something goes wrong at start-up, you have to repair it
+from a text console. They need GRUB, Plymouth and GDM, which Ubuntu uses by default.
 
 <a id="-keyboard-lights"></a>
 
@@ -141,12 +141,12 @@ GRUB, Plymouth and GDM, which Ubuntu uses by default.
   <img src="docs/images/keyboard.avif" alt="Drawing of a keyboard in orange. Light climbs from the bottom row with the music, and rings spread from the keys that are typed" width="100%">
 </p>
 
-On MSI laptops with a 26-zone keyboard (USB `0db0:1605`), Digitalis can light the keys as well. That has a panel of its own, apart from the mode: rest
-the pointer on **KBD** in the bar and **KEYBOARD LIGHTING** opens. Pick a background, such as **FLOW** or **RAINBOW**. Then put **WAVE**, **MUSIC** or
-**KEYS**, a ripple from every key you press, on top. All but **RAINBOW** use the mode's colours.
+On MSI laptops with a 26-zone keyboard (USB `0db0:1605`), Digitalis can also light the keys. The lighting has its own panel,
+**KEYBOARD LIGHTING**, which opens from **KBD** on the bar. Pick a background, such as **FLOW** or **RAINBOW**, and add **WAVE**, **MUSIC** or **KEYS**
+on top. **KEYS** sends out a ripple from every key you press. Every layer uses the mode's colour except **RAINBOW**.
 
-This part is experimental, works on no other keyboard, and is [off until you set it up](docs/guides/keyboard-lights.md). It never writes to the
-keyboard's flash memory. The picture is a drawing, made with the colours that the driver sends.
+This feature is experimental and [off until you set it up](docs/guides/keyboard-lights.md). Other keyboards aren't supported. Digitalis never writes to
+the keyboard's flash memory. The picture is a drawing that uses the colours the driver sends.
 
 ## ◢ ALSO
 
@@ -162,22 +162,22 @@ keyboard's flash memory. The picture is a drawing, made with the colours that th
 
 ## ◢ REQUIREMENTS
 
-- **System:** Ubuntu <!--n:ubuntu-->26.04<!--/n--> on a 64-bit PC, with the Hyprland <!--n:hyprland-->0.53<!--/n--> it ships. Newer versions of
+- **System:** Ubuntu <!--n:ubuntu-->26.04<!--/n--> on a 64-bit PC, with Ubuntu's own Hyprland <!--n:hyprland-->0.53<!--/n--> package. Newer versions of
   Hyprland change things that Digitalis depends on.
-- **Graphics:** Any card, and one is enough. If a laptop has a second one from NVIDIA, Steam games run on that, and it can sleep the rest of the time.
+- **Graphics:** Any graphics card. On a laptop with a second one from NVIDIA, Steam games run on that card, and it can sleep the rest of the time.
 - **Keyboard lighting:** An MSI laptop with the 26-zone keyboard above. Everything else works with any keyboard.
 - **Optional:** Steam, Ollama and Claude Code. If you don't have them, their readings and menus don't appear.
 
 ## ◢ INSTALL
 
-The second command lists every change the installer would make, without making any.
+These two commands download Digitalis and list every change the installer would make, without making any.
 
 ```sh
 git clone https://github.com/ctitus1/digitalis ~/digitalis
 ~/digitalis/install/install.sh --dry-run
 ```
 
-If you agree with the list, install it. Don't use `sudo`: the script asks for your password when it needs it.
+If you're happy with the list, run the installer. Don't use `sudo`: the script asks for your password when it needs it.
 
 ```sh
 ~/digitalis/install/install.sh
@@ -186,14 +186,14 @@ If you agree with the list, install it. Don't use `sudo`: the script asks for yo
 Then log out, click your name, pick **Hyprland** from the gear menu and log in. Tap **Super** to open an app, and press **Super+/** for the shortcuts. To
 go back to GNOME, log out and pick **Ubuntu**.
 
-Before you install, you should know that:
+Good to know before you install:
 
 - **The desktop runs from `~/digitalis`.** Leave the folder where it is.
-- **GNOME will look different too.** Dark style, accent, fonts, icons, pointer and title bar buttons are settings the two share.
-- **Files of yours that are in the way are renamed**, to `NAME.pre-digitalis`.
-- **Some services stop starting by themselves, for every account**: hypridle, Waybar, mako, hyprpolkitagent and Ghostty. Digitalis starts the ones it
+- **GNOME will look different too.** It shares the dark style, accent, fonts, icons, pointer and title bar buttons with Digitalis.
+- **Any of your files that are in the way are renamed** to `NAME.pre-digitalis`.
+- **Some services no longer start by themselves, for every account**: hypridle, Waybar, mako, hyprpolkitagent and Ghostty. Digitalis starts the ones it
   needs.
-- **Steam's launch options are edited** if you have an NVIDIA card beside an integrated one. You can
+- **Steam's launch options are edited** if you have both NVIDIA and integrated graphics. You can
   [see the changes first, or leave a game out](docs/guides/games.md#keep-a-game-off-the-nvidia-card).
 
 [Everything it changes](docs/start/what-it-changes.md) · [Optional parts](docs/start/install.md#add-the-optional-parts) ·
@@ -203,15 +203,15 @@ Before you install, you should know that:
 
 ### Remove it
 
-Log out, log in to **Ubuntu**, and run the uninstaller. It has a dry run as well.
+Log out, log in to **Ubuntu**, and run the uninstaller. It has a dry run too.
 
 ```sh
 ~/digitalis/install/uninstall.sh --dry-run
 ~/digitalis/install/uninstall.sh
 ```
 
-It removes the links and themes, puts your renamed files back and restores the GNOME settings you haven't changed since. The packages stay, and it prints
-the command that removes them. [What goes and what stays](docs/start/undo.md)
+It removes the links and themes, puts your renamed files back and restores the GNOME settings you haven't changed since. The packages stay
+installed, and it prints the command to remove them. [What it removes and what it keeps](docs/start/undo.md)
 
 <a id="-keys"></a><a id="-help"></a>
 

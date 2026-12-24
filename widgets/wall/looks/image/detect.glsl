@@ -8,11 +8,11 @@
 //! motion clip
 //! cost medium
 //! group lines
-//! use boxes
+//! use boxes tone
 //! param sensitivity float 0.0 1.0 0.5 "Sensitivity"
 //! param boxes       int   1 16 8      "Box limit"
 //! param edges       bool  on          "Edges"
-//! param react       float 0.0 1.0 0.0 "Music"
+//! param react       float 0.0 1.0 0.3 "Music"
 
 // The motion mask is 96 x 60 cells, drawn only for a new frame. The CPU gets it two frames late,
 // without a stall. There the tracker (media.py Tracker) follows its blobs and sends boxes back. The
@@ -40,11 +40,17 @@ void main() {
 void main() {
     vec2 uv = panelUV(vUV);
     float l = src(uv).a;
-    vec3 col = mix(uBg2, uN9, l * 0.85);
+    vec3 col = slate(deepen(l) * 0.62);
+    // What moves is under a raster of points in the accent: the motion mask that the boxes come from.
+    float moving = smoothstep(0.02, 0.12, texture(uPass_motion, uv).g) * uShow;
+    float grid = 5.0 * uPx;
+    vec2 q = (fract(gl_FragCoord.xy / grid) - 0.5) * grid;
+    float dots = 1.0 - smoothstep(0.5 * uPx, 1.3 * uPx, length(q));
+    col = mix(col, uAcc, dots * moving * (0.25 + 0.6 * l));
     vec2 g = texture(uPass_sobel, uv).xy;
     float k = min(musicRing(length((gl_FragCoord.xy - 0.5 * uScreen) / uScreen.y), 1.2, 0.12, 2.0, uP_react), 1.0);
     float e = smoothstep(0.18 - 0.08 * k, 0.5 - 0.15 * k, length(g)) * max(uP_edges, k);
-    col = mix(col, uN10, e * (0.6 + 0.4 * k));
+    col = mix(col, mix(uN9, uHead, max(0.7 * moving, k)), e * (0.5 + 0.3 * moving + 0.2 * k));
     vec4 b = boxes(gl_FragCoord.xy);
     col = col * (1.0 - b.a) + b.rgb;
     outColor = vec4(finish(col), 1.0);

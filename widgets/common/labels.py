@@ -9,7 +9,6 @@ from __future__ import annotations
 import math
 import sys
 import threading
-import time
 from collections import namedtuple
 from pathlib import Path
 
@@ -43,7 +42,8 @@ MODE_ABOUT = {m.id: m.about for m in MODES}      # a saved mode has none
 # first is the one that a new desktop starts with (common/settings.py). Super+Shift+W takes them in
 # this order.
 SCENES = (("rain", "Rain", "Spectrum"), ("soundbar", "Rain", "Equaliser"), ("lidar", "LiDAR", "City"),
-          ("highway", "LiDAR", "Highway"), ("descent", "LiDAR", "Descent"), ("signal", "Circuit", "Signal"),
+          ("highway", "LiDAR", "Highway"), ("sound-city", "Sound", "City"), ("sound-highway", "Sound", "Highway"),
+          ("descent", "LiDAR", "Descent"), ("signal", "Circuit", "Signal"),
           ("field", "Field", "Solar Wind"))
 # What else a wallpaper can be. state.json and the code keep their IDs (feed, mesh, reel), and also
 # "look" for an effect and "rig" for a camera. Typed words go through the two tables below.
@@ -54,7 +54,8 @@ WALL_ALIASES = {"city": "lidar", "hwy": "highway", "spectrum": "rain", "equalise
                 "equalizer": "soundbar", "eq": "soundbar", "mountain": "descent", "circuit": "signal", "board": "signal",
                 "solarwind": "field", "video": "feed", "clip": "feed", "model": "mesh", "3d": "mesh", "playlist": "reel"}
 # A scene that is gone, and the one that shows in its place. Saved settings and playlists may name it.
-WALL_RETIRED = {"powder": "descent", "track": "descent"}
+WALL_RETIRED = {"powder": "descent", "track": "descent", "lidar-original": "lidar", "lidar-scan": "lidar",
+                "highway-original": "highway", "highway-scan": "highway"}
 # The words after `digitalis wall`, and what the code calls them.
 WALL_WORDS = {"effect": "look", "fx": "look", "effects": "looks", "videos": "feeds", "clips": "feeds",
               "models": "meshes", "playlists": "reels", "cameras": "rigs", "camera": "rig"}
@@ -85,8 +86,10 @@ FX_ANIMATED = {e.id for e in SCREEN_EFFECTS if e.animated}
 SCENE_ABOUT = {
     "rain": "Code rain, bass on the left and treble on the right.",
     "soundbar": "An equaliser made of letters, standing in the rain.",
-    "lidar": "A city of laser points, built ahead of you as you drive.",
-    "highway": "A night drive over land drawn in scan lines.",
+    "lidar": "A city as laser points, lifted by the music.",
+    "highway": "The open road as laser points, lifted by the music.",
+    "sound-city": "Sound waves roll down a lit street.",
+    "sound-highway": "Sound waves roll over a night drive.",
     "descent": "A snowboarder on a mountain drawn in contour lines.",
     "signal": "An endless circuit board, with music in its wires.",
     "field": "The solar wind parts round a planet's magnetic field.",
@@ -355,62 +358,3 @@ def track_length(seconds: float) -> float:
 def discrete_gpu() -> Path | None:
     """Return the discrete GPU's PCI folder in sysfs, or None. common/hw.py decides which it is."""
     return hw.pci_node(hw.discrete_gpu())
-
-
-def _int(path: Path | None) -> int | None:
-    try:
-        return int(path.read_text()) if path else None
-    except (OSError, ValueError):
-        return None
-
-
-class IgpuMeter:
-    """How busy the GPU of the desktop is, from the time that its render engine sleeps in RC6.
-
-    intel_gpu_top shows the same figure. This reads sysfs, so it needs no root and wakes nothing. It
-    knows Intel's i915 and xe. On another GPU, `found` is False and read() returns None.
-    """
-    GAP_S = 10.0
-
-    def __init__(self) -> None:
-        self.idle = self.freq = self.top = None
-        self._last: tuple[float, int] | None = None
-        gpu = hw.display_gpu()                      # the one wired to the panel, else the boot GPU
-        if gpu is None:
-            return
-        card, driver = Path("/sys/class/drm") / gpu["card"], gpu["driver"]
-        if driver == "i915":                # gt0 renders, and gt1 of newer chips only decodes
-            gt = card / "gt" / "gt0"
-            if not gt.is_dir():              # older i915 has one GT, with its counters on the card
-                self.idle, self.freq, self.top = (card / "power" / "rc6_residency_ms",
-                                                  card / "gt_act_freq_mhz", card / "gt_RP0_freq_mhz")
-            else:
-                self.idle, self.freq, self.top = (gt / "rc6_residency_ms", gt / "rps_act_freq_mhz",
-                                                  gt / "rps_RP0_freq_mhz")
-        elif driver == "xe":
-            gt = card / "device" / "tile0" / "gt0"
-            self.idle, self.freq, self.top = (gt / "gtidle" / "idle_residency_ms",
-                                              gt / "freq0" / "act_freq", gt / "freq0" / "rp0_freq")
-        if self.idle is not None and not self.idle.exists():
-            self.idle = None
-
-    @property
-    def found(self) -> bool:
-        return self.idle is not None
-
-    def read(self) -> tuple[int, int | None, int | None] | None:
-        """Return (busy %, clock in MHz, highest clock in MHz) since the last read, or None.
-
-        None is also the first answer, and the first after GAP_S without a read: an average over a
-        night is no reading.
-        """
-        if self.idle is None:
-            return None
-        now, idle = time.monotonic(), _int(self.idle)
-        if idle is None:
-            return None
-        last, self._last = self._last, (now, idle)
-        if last is None or not 0.2 <= now - last[0] < self.GAP_S:
-            return None
-        busy = 100 * (1 - (idle - last[1]) / ((now - last[0]) * 1000))
-        return round(min(100.0, max(0.0, busy))), _int(self.freq), _int(self.top)

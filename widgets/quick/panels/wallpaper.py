@@ -84,6 +84,7 @@ class Lit(Held):
 
 class SceneTiles(Gtk.Grid, Lit):
     """The scenes, four in a row, each a picture in the accent with its variant's name below.
+    Two scenes with the same variant have their family's name too.
 
     A screen reader says "LiDAR · City", not only "CITY". Without its picture, a tile has the name.
     """
@@ -92,10 +93,11 @@ class SceneTiles(Gtk.Grid, Lit):
         super().__init__(column_spacing=6, row_spacing=8, column_homogeneous=True)
         self.add_css_class("quick-scenes")
         self.chips, self.asked = {}, False
+        names = [v for _s, _f, v in labels.SCENES]
         for i, (sid, family, variant) in enumerate(labels.SCENES):
             tile = box(True, 3)
             tile.append(Still(*STILL))
-            tile.append(lbl(variant.upper(), "name", 0.5))
+            tile.append(lbl((variant if names.count(variant) == 1 else f"{family} {variant}").upper(), "name", 0.5))
             b = press(tile, lambda s=sid: pick(s), "quick-scene")
             name_it(b, f"{family}{SEP}{variant}")
             self.chips[sid] = b

@@ -1,4 +1,4 @@
-"""LIGHTING: the keyboard's effects, their brightness and speed."""
+"""KEYBOARD LIGHTING: the layers on the keys, their brightness and speed."""
 from __future__ import annotations
 
 import json

@@ -10,23 +10,18 @@ import time
 
 from .base import RUN, SELF, Fail, usage
 from .proc import (
-    copies, gone, in_session, notify, pids_named, running_pid, sh, signal_proc, single_instance, spawn, stop_all, terminal,
+    copies, gone, in_session, notify, pids_named, running_pid, sh, single_instance, spawn, stop_all, terminal,
 )
 from .services import SERVICES, SUPERVISORS
 from .hypr import dispatch, hypr_alive, hypr_ipc, hyprctl, hyprland_version, windows_now
-from .state import DEFAULT_STATE, DRIFT_MODE, load_state, state_change, theme_lock
+from .state import DRIFT_MODE, load_state, state_change, theme_lock
 from .gpu import app_gpu_env
-from .residents import cmd_hud, cmd_modal, cmd_overview, cmd_quick, cmd_shot, cmd_thaw, cmd_zones
+from .residents import service
 from .looks import apply_font_rendering
 from .render import render_all
 from .switch import drift_start
-from .wall import cmd_wall
-from .kbd import kbd_probe, kbd_run
-from .menus import cmd_menus
 from .bar import bar_strays
 from .closing import CLOSE_WAIT_S, close_windows, end_windows
-
-from common.protocol import BAR_KBD
 
 # The restart or shutdown comes at most this many seconds after it is scheduled.
 SESSION_END_MARGIN = 6
@@ -77,7 +72,7 @@ def confirm_end(how: str, rest: list[dict], timeout: float = 60.0) -> bool:
 
 
 def stop_residents() -> None:
-    """End what the session started, supervisors first, because they would start the rest again.
+    """End what services.py lists, supervisors first, because they would start the rest again.
 
     logind leaves a session's processes running after a logout, and they would keep their locks for
     the next login. The keyboard lighting is left alone: ending it writes to the keyboard, and it
@@ -85,12 +80,12 @@ def stop_residents() -> None:
     """
     for name in SUPERVISORS:
         stop_all(name, 2.0)
-    pids = [p for there in copies(*(s.name for s in SERVICES if s.name not in ("kbd", *SUPERVISORS))).values() for p in there]
-    for f in RUN.glob("*.pid"):
-        if f.stem not in ("kbd", "session-end", *SUPERVISORS) and (pid := running_pid(f.stem)):
-            pids += [pid] if pid not in pids else []
-    found = pids_named("waybar", "hypridle", "mako")
-    pids += [p for ps in found.values() for p in ps if in_session(p)] + bar_strays()
+    rest = [s for s in SERVICES if s.name not in SUPERVISORS and s.name != "kbd"]
+    ours = [s.name for s in rest if s.script]
+    pids = [p for there in copies(*ours).values() for p in there]
+    pids += [p for n in ours if (p := running_pid(n)) and p not in pids]
+    pids += [p for ps in pids_named(*(s.name for s in rest if not s.script)).values() for p in ps
+             if in_session(p)] + bar_strays()
     for pid in pids:
         with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGTERM)
@@ -223,31 +218,14 @@ def cmd_session(args: list[str]) -> None:
         hyprctl("keyword", "env", f"{k},{v}")
     hyprctl("reload")
     begin(check_hyprland)
-    begin(cmd_thaw, ["start"])                   # before the first change of workspace
-    begin(cmd_modal, ["start"])                  # before a menu can take the keyboard
+    begin(apply_font_rendering)                  # before a GTK widget starts
     if st["mode"] == DRIFT_MODE:
         begin(drift_start)
-    if st.get("wall_on", True):
-        begin(cmd_wall, ["start"])
-    begin(apply_font_rendering)                  # before the GTK widgets below start
-    # These stay hidden until a key or the bar asks for them, and then only have to show.
-    begin(cmd_quick, ["start"])
-    begin(cmd_hud, ["start"])
-    begin(cmd_shot, ["start"])
-    begin(cmd_overview, ["start"])
-    begin(cmd_menus, ["start"])
-    if st.get("zones", True):
-        begin(cmd_zones, ["start"])
-    if st.get("kbd_on"):
-        begin(kbd_begin, st)
+    for s in SERVICES:
+        if s.at == "session" and (not s.setting or st[s.setting]):
+            begin(service, s.name)
     if st.get("bootseq", True):
         begin(terminal, SELF, "bootseq", cls="digitalis.boot")
-
-
-def kbd_begin(st: dict) -> None:
-    if kbd_probe().get("writable"):
-        kbd_run(st.get("kbd", DEFAULT_STATE["kbd"]))
-        signal_proc("waybar", signal.SIGRTMIN + BAR_KBD)   # the bar may have asked before it was up
 
 
 def begin(fn, *args, **kw) -> None:
@@ -255,5 +233,5 @@ def begin(fn, *args, **kw) -> None:
     try:
         fn(*args, **kw)
     except Exception as e:  # noqa: BLE001
-        print(f"digitalis: {e}" if isinstance(e, Fail) else f"digitalis: {getattr(fn, '__name__', fn)}: {type(e).__name__}: {e}",
+        print(f"digitalis: {e}" if isinstance(e, Fail) else f"digitalis: {' '.join([getattr(fn, '__name__', str(fn)), *map(str, args)])}: {type(e).__name__}: {e}",
               file=sys.stderr, flush=True)

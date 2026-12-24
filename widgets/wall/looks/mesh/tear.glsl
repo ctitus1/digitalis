@@ -5,8 +5,9 @@
 //! needs gbuffer
 //! scale 0.5
 //! motion always
-//! cost light
+//! cost medium
 //! group glitch
+//! use stage
 //! param rows    float 2.0 8.0 3.2  "Line spacing"
 //! param tear    float 0.0 1.0 0.4  "Tearing"
 //! param ghost   float 0.0 1.0 0.5  "Ghost image"
@@ -17,30 +18,17 @@
 // slices. A second, fainter reading from the other side is the ghost of a badly aligned projector.
 // Music: the spectrum moves the rows too, bass at the floor, and a kick throws slices far out for a
 // moment.
-uniform float uFloor, uTop, uFloorOn;
-uniform vec3 uFH0, uFH1, uFH2;
-uniform vec2 uFoot;
 
 #ifdef FRAGMENT
-bool floorAt(vec2 uv, out vec2 xz) {
-    vec3 q = vec3(uv * 2.0 - 1.0, 1.0);
-    float w = dot(uFH2, q);
-    xz = vec2(dot(uFH0, q), dot(uFH1, q)) / w;
-    return uFloorOn > 0.5 && w > 0.0;
-}
-float gridLine(vec2 g, float spacing) {
-    vec2 c = g / spacing;
-    vec2 w = max(fwidth(c), vec2(1e-4));
-    vec2 a = abs(fract(c - 0.5) - 0.5) / w;
-    return (1.0 - clamp(min(a.x, a.y), 0.0, 1.0)) * (1.0 - smoothstep(0.12, 0.45, max(w.x, w.y)));
-}
 // The model's light at a place: (brightness, 1 where there is model).
 vec2 holo(vec2 uv) {
     if (uv.x < 0.0 || uv.x > 1.0) return vec2(0.0);
     vec4 g = texture(uGbuf, uv);
     if (g.w <= 0.0) return vec2(0.0);
     vec4 a = texture(uGaux, uv);
-    return vec2(0.16 + 0.5 * a.r + 0.75 * a.g * a.g, 1.0);
+    // (its edges glow as far as the surface is round, and not a flat face seen at a slant)
+    float turn = smoothstep(0.0, 0.03, length(texture(uGbuf, uv + vec2(4.0, 0.0) / uScreen).xyz - g.xyz));
+    return vec2(0.1 + 0.62 * a.r * a.r + 0.9 * a.g * a.g * turn + 0.12 * a.g, 1.0);
 }
 #endif
 
@@ -69,14 +57,15 @@ void main() {
     // The vertical roll: a brighter band that climbs the picture every five seconds.
     float roll = fract(uv.y - t * 0.2);
     float lit = h.x * (1.0 + 0.6 * smoothstep(0.9, 1.0, roll)) + gh.x * 0.3;
-    float line = smoothstep(0.0, 0.15, inRow) * smoothstep(0.78, 0.6, inRow);       // lit rows, dark gaps
-    line = mix(0.62, line, smoothstep(1.2, 2.5, pitch));    // (rows finer than the pixels: their mean, not a moire)
+    // A lit row is as thick as it is bright, as a beam's is, and the gaps stay dark.
+    float wide = 0.13 + 0.27 * clamp(lit, 0.0, 1.0), soft = max(0.6 / max(pitch, 1.0), 0.08);
+    float line = smoothstep(wide + soft, wide - soft, abs(inRow - 0.5));
+    line = mix(2.0 * wide, line, smoothstep(1.2, 2.5, pitch));    // (rows finer than the pixels: their mean, not a moire)
     float flick = 0.92 + 0.08 * sin(t * 61.0 + row);
-    vec3 col = mix(uBg, uBg2, uv.y * 0.5);
+    vec3 col = stage(uv, uP_react);
     vec2 p;
     if (floorAt(uv, p)) {
         float fade = exp(-length(p) * 0.3);
-        col = mix(col, uN4, gridLine(p, 0.25) * 0.3 * fade);
         // The emitter: two rings on the floor under the model; the inner one pulses.
         float r = length(p), rw = max(fwidth(r), 1e-4);
         float foot = max(uFoot.x, uFoot.y);
@@ -85,8 +74,8 @@ void main() {
         col = mix(col, uAcc, (1.0 - clamp(abs(r - foot * (0.55 + 0.1 * sin(t * 2.0))) / rw, 0.0, 1.0)) * 0.6 * near);
     }
     float on = max(h.y, gh.y * 0.5);
-    vec3 beam = mix(uA7, uAcc, clamp(lit * 1.2, 0.0, 1.0));
-    beam = mix(beam, uHead, clamp(lit - 0.75, 0.0, 1.0) * 1.6);
-    col = mix(col, beam, on * clamp(lit * 1.5, 0.0, 1.0) * line * flick);
+    vec3 beam = lightInk(0.08 + 0.8 * lit);
+    col = mix(col, uBg * 0.7, h.y * 0.8);
+    col = mix(col, beam, on * clamp(0.25 + lit * 1.3, 0.0, 1.0) * line * flick);
     outColor = vec4(finish(col), 1.0);
 }

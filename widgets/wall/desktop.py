@@ -29,7 +29,6 @@ class Desktop:
     def _hyprland() -> bool:
         return bool(os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"))
 
-    VEIL = 0.75                             # the part of a screen under windows that makes it veiled
     # Classes of fullscreen windows that are clear glass over the wallpaper: the start-up sequence
     # (digitalis bootseq, unblurred by its rule in hypr/rules.conf). Behind such a window the
     # wallpaper must not drop to 2 fps.
@@ -39,28 +38,12 @@ class Desktop:
     # Keep in step with TERM in widgets/common/tabs.py, plus Terminator.
     SEE_THROUGH = re.compile(r".*ghostty.*|kitty|[Tt]erminator|digitalis\..*")
 
-    @staticmethod
-    def _covered(mon: dict, wins: list[dict]) -> float:
-        """Return how much of a monitor its windows cover (0-1), counted on a 32 x 20 grid."""
-        scale = mon.get("scale") or 1
-        w, h = mon["width"] / scale, mon["height"] / scale
-        if int(mon.get("transform") or 0) % 2:
-            w, h = h, w
-        cells = set()
-        for k in wins:
-            x0, y0 = (k["at"][0] - mon["x"]) / w * 32, (k["at"][1] - mon["y"]) / h * 20
-            x1, y1 = x0 + k["size"][0] / w * 32, y0 + k["size"][1] / h * 20
-            cells.update((x, y) for x in range(max(0, round(x0)), min(32, round(x1)))
-                         for y in range(max(0, round(y0)), min(20, round(y1))))
-        return len(cells) / 640
-
     def _windows_now(self) -> dict[str, dict]:
         """Return what each monitor shows, by Hyprland's name for it (GDK's connector).
 
         - full: a fullscreen window (a game, a video) hides the wallpaper, which then idles.
           Not a maximized one (Hyprland's hasfullscreen counts those), nor SHOWS_WALL or
           SEE_THROUGH.
-        - veiled: windows cover most of it.
         - glass: a SHOWS_WALL window is visible.
         - special: a scratchpad or the drop-down terminal is open.
         - off: the screen is off (DPMS).
@@ -77,8 +60,7 @@ class Desktop:
         for m in mons:
             special = (m.get("specialWorkspace") or {}).get("id") or None
             ws = {m["activeWorkspace"]["id"], special}
-            mine = [k for k in clients if k["workspace"]["id"] in ws and k.get("monitor") == m["id"]]
-            shown[m["name"]] = {"full": bool(ws & full), "veiled": self._covered(m, mine) >= self.VEIL,
+            shown[m["name"]] = {"full": bool(ws & full),
                                 "glass": bool(ws & glass) and not ws & full, "special": bool(special),
                                 "off": not m.get("dpmsStatus", True)}
         return shown
@@ -107,7 +89,7 @@ class Desktop:
             self.mons = env["mons"]
         ms = list(self.mons.values())
         self.all_full = bool(ms) and all(m["full"] for m in ms)
-        self.whole = {"full": self.all_full, "veiled": bool(ms) and all(m["veiled"] for m in ms),
+        self.whole = {"full": self.all_full,
                       "glass": any(m["glass"] for m in ms), "special": any(m["special"] for m in ms),
                       "off": bool(ms) and all(m["off"] for m in ms)}
 

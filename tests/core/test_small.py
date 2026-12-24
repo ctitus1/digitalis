@@ -170,6 +170,9 @@ def test_iridium_ends_with_its_hyprland() -> None:
         dg.STATE_FILE.unlink()
 
 
+ON = ["thaw", "modal", "wall", "quick", "hud", "snap", "overview", "menu", "zones"]      # with the settings as they come
+
+
 def test_login_goes_on() -> None:
     """A part that can't start costs only itself, not the menus and panels after it.
 
@@ -183,12 +186,16 @@ def test_login_goes_on() -> None:
             if err:
                 raise err
         return fn
-    names = {f"cmd_{n}": begin(n) for n in ("thaw", "modal", "quick", "hud", "shot", "overview", "menus", "zones")}
-    with patched(**names, cmd_wall=begin("wall", KeyError("clips")), render_all=begin("render", OSError(28, "No space left on device")),
+
+    def service(name) -> None:
+        began.append(name)
+        if name == "wall":
+            raise KeyError("clips")
+    with patched(service=service, render_all=begin("render", OSError(28, "No space left on device")),
                  terminal=begin("bootseq"), apply_font_rendering=begin("fonts"), check_hyprland=lambda: None) as out:
         dg.cmd_session([])
-    assert began == ["render", "thaw", "modal", "wall", "fonts", "quick", "hud", "shot", "overview", "menus", "zones", "bootseq"], began
-    assert "KeyError" in out.getvalue() and "No space left" in out.getvalue(), out.getvalue()
+    assert began == ["render", "fonts", *ON, "bootseq"], began
+    assert "service wall: KeyError" in out.getvalue() and "No space left" in out.getvalue(), out.getvalue()
 
 
 def test_login_goes_on_with_a_full_disk() -> None:
@@ -197,11 +204,10 @@ def test_login_goes_on_with_a_full_disk() -> None:
 
     def full(*_a) -> None:
         raise OSError(28, "No space left on device")
-    names = {f"cmd_{n}": (lambda *_a, n=n: began.append(n)) for n in ("thaw", "modal", "quick", "hud", "shot", "overview", "menus", "zones", "wall")}
-    with patched(**names, save_state=full, render_all=lambda *a, **k: None, terminal=lambda *a, **k: None,
+    with patched(service=began.append, save_state=full, render_all=lambda *a, **k: None, terminal=lambda *a, **k: None,
                  apply_font_rendering=lambda: None, check_hyprland=lambda: None):
         dg.cmd_session([])
-    assert len(began) == len(names), began
+    assert began == ON, began
 
 
 def during_a_switch(command, *args) -> None:
@@ -237,8 +243,7 @@ def test_a_render_takes_the_mode_a_switch_has_just_set() -> None:
 def test_login_takes_the_mode_a_switch_has_just_set() -> None:
     """A mode switch runs as the session starts. The login waits for it and renders its mode."""
     drawn = []
-    names = {f"cmd_{n}": lambda *_a: None for n in ("thaw", "modal", "quick", "hud", "shot", "overview", "menus", "zones", "wall")}
-    with patched(**names, render_all=lambda mode, **k: drawn.append(mode), terminal=lambda *a, **k: None,
+    with patched(service=lambda _name: None, render_all=lambda mode, **k: drawn.append(mode), terminal=lambda *a, **k: None,
                  apply_font_rendering=lambda: None, check_hyprland=lambda: None):
         during_a_switch(dg.cmd_session, [])
     assert drawn == ["purple"], drawn
@@ -250,14 +255,13 @@ def test_login_with_the_state_unread() -> None:
     They aren't drawn again in the default one.
     """
     drawn, began = [], []
-    names = {f"cmd_{n}": (lambda *_a, n=n: began.append(n)) for n in ("thaw", "modal", "quick", "hud", "shot", "overview", "menus", "zones", "wall")}
     dg.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     dg.STATE_FILE.write_text('{"mode": "purple"}')
-    with patched(**names, READ_AGAIN_S=0.1, render_all=lambda mode, **k: drawn.append(mode), terminal=lambda *a, **k: None,
+    with patched(service=began.append, READ_AGAIN_S=0.1, render_all=lambda mode, **k: drawn.append(mode), terminal=lambda *a, **k: None,
                  apply_font_rendering=lambda: None, check_hyprland=lambda: None), unreadable(dg.STATE_FILE):
         dg.cmd_session([])
     dg.STATE_FILE.unlink()
-    assert not drawn and len(began) == len(names), (drawn, began)
+    assert not drawn and began == ON, (drawn, began)
 
 
 def test_the_interface_of_the_default_route() -> None:

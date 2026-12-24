@@ -25,7 +25,7 @@ This page has become many. [All pages](README.md) lists them, and links to its o
 | <a id="supported"></a>Supported | [Supported versions](reference/hardware.md#supported-versions) |
 | <a id="hardware"></a>Hardware | [What it detects](reference/hardware.md#what-it-detects) |
 | <a id="keys"></a>Keys | [Shortcuts](reference/keys.md) |
-| <a id="keyboard-lighting-experimental"></a>Keyboard lighting (experimental) | [Light up an MSI keyboard](guides/keyboard-lights.md) |
+| <a id="keyboard-lighting-experimental"></a>Keyboard lighting (experimental) | [Keyboard lighting on an MSI laptop](guides/keyboard-lights.md) |
 | <a id="games-sims-gpus"></a>Games, sims, GPUs | [Run games on the fast graphics card](guides/games.md) |
 | <a id="how-theming-works"></a>How theming works | [Make another app follow the colour](guides/theme-an-app.md) |
 | <a id="undo"></a>Undo | [Take Digitalis off again](start/undo.md) |

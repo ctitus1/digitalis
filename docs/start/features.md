@@ -2,12 +2,12 @@
 
 What Digitalis can do, the key for it, and the page that says how. `Super+/` lists every shortcut on the desktop itself.
 
-## Colour
+## Mode and colour
 
 | What you get | With | More |
 |---|---|---|
 | One accent for the whole desktop, <!--n:modes-->6<!--/n--> built in | `Super+T` | [Change the colour](../guides/colour.md) |
-| Any other hue, from a slider the desktop keeps up with | **CUSTOM**, under the mode on the bar | [A colour of your own](../guides/colour.md#mix-a-colour-of-your-own) |
+| Any other hue, from a slider the desktop keeps up with | **CUSTOM** in the **DISPLAY** panel, from the mode's name on the bar | [A colour of your own](../guides/colour.md#mix-a-colour-of-your-own) |
 | A CRT, a glow or a glitch over everything | `Super+X` | [Screen effects](../guides/colour.md#put-an-effect-over-the-screen) |
 | Any other app in the same colours | A template | [Make another app follow](../guides/theme-an-app.md) |
 
@@ -15,7 +15,7 @@ What Digitalis can do, the key for it, and the page that says how. `Super+/` lis
 
 | What you get | With | More |
 |---|---|---|
-| <!--n:scenes-->7<!--/n--> scenes drawn as you watch, moving with your music | `Super+Shift+W` | [Scenes](../reference/wallpapers.md#scenes) |
+| <!--n:scenes-->9<!--/n--> scenes drawn as you watch, moving with your music | `Super+Shift+W` | [Scenes](../reference/wallpapers.md#scenes) |
 | Your own videos and 3D models, drawn in <!--n:effects-->54<!--/n--> effects and layers | `Super+Alt+W` | [Use your own video or model](../guides/wallpapers.md) |
 | Playlists that change on the beat | **PLAYLISTS** in the manager | [Make a playlist](../guides/wallpapers.md#make-a-playlist) |
 
@@ -24,7 +24,7 @@ What Digitalis can do, the key for it, and the page that says how. `Super+/` lis
 | What you get | With | More |
 |---|---|---|
 | A tile split where you drop a window | `Super+left drag` | [Arrange your windows](../guides/windows.md) |
-| Halves, thirds and quarters | The strip under the bar while you drag | [The layout strip](../guides/windows.md#pick-a-layout-while-you-drag) |
+| Halves, thirds and quarters | **LAYOUTS**, under the bar while you drag | [The layout strip](../guides/windows.md#pick-a-layout-while-you-drag) |
 | Every window on one screen, and a search through the rest | `Super+Tab` | [Find a window](../guides/windows.md#find-a-window-and-move-it-elsewhere) |
 | Several windows as tabs in one tile | `Super+Ctrl+G` | [Tab groups](../guides/windows.md#put-several-windows-in-one-tile) |
 | A terminal and a hidden workspace over everything | `` Super+` ``, `Super+S` | [Keep something at hand](../guides/find-things.md#keep-a-terminal-or-a-window-at-hand) |
@@ -53,9 +53,16 @@ What Digitalis can do, the key for it, and the page that says how. `Super+/` lis
 
 | What you get | With | More |
 |---|---|---|
-| A lock screen in your mode's colour | `Super+L` | [Lock and sleep](../guides/lock-and-sleep.md) |
+| A lock screen in the mode's colour | `Super+L` | [Lock and sleep](../guides/lock-and-sleep.md) |
 | The rain from the boot menu to the login | An optional script | [Boot and login screens](../guides/boot-screens.md) |
 | A short check of the computer after login | By itself | [Start-up check](../reference/menus.md#start-up-check) |
-| Keys that ripple and follow the music, on some MSI keyboards | An optional script | [Keyboard lights](../guides/keyboard-lights.md) |
+
+## Keyboard lighting
+
+Only on one family of MSI keyboards, after an optional script.
+
+| What you get | With | More |
+|---|---|---|
+| Keys that glow, follow the music and ripple as you type | The **KEYBOARD LIGHTING** panel, from **KBD** on the bar | [Keyboard lighting](../guides/keyboard-lights.md) |
 
 [All pages](../README.md)

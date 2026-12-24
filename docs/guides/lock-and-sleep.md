@@ -17,7 +17,7 @@ To unlock, type your login password and press `Enter`. You can begin on one scre
 
 ## Put it to sleep
 
-Pick **Sleep** in the Power menu (`Super+Esc`), or run `digitalis sleep`. The screen locks first, and without a certain
+Pick *Sleep* in the Power menu (`Super+Esc`), or run `digitalis sleep`. The screen locks first, and without a certain
 lock the computer doesn't sleep: a notification says **The computer is still awake**. Press `Super+L` then, and see the lock screen before you leave.
 
 **Closing the lid can put the laptop to sleep unlocked**, because the system doesn't wait for long. To be certain, lock it before you close it.
@@ -36,7 +36,7 @@ Leave the laptop alone on battery, and this happens:
 
 Plugged in, a laptop does none of it. A computer without a battery always does.
 
-To change that, rest on **BAT** in the bar and look under **WHEN IDLE**, or go to **Lock and sleep times…** in the Power menu.
+To change that, rest on **BAT** in the bar and look under **WHEN IDLE**, or go to *Lock and sleep times…* in the Power menu.
 
 - *Lock after* moves the first three together: the screen dims a minute before, and goes off a minute after. **NEVER** switches off all three.
 - *Sleep after* stands on its own, and still locks first. It never comes less than a minute after the screens have gone off.
@@ -62,7 +62,7 @@ does while a film runs.
 
 ## Leave for the day
 
-`Super+Esc` has **Log out**, **Restart** and **Shut down**. Each asks once more before it closes anything. Save first, because not every app
+`Super+Esc` has *Log out*, *Restart* and *Shut down*. Each asks once more before it closes anything. Save first, because not every app
 reminds you. [What happens to open apps](../reference/lock.md#log-out-restart-or-shut-down)
 
 [All pages](../README.md)

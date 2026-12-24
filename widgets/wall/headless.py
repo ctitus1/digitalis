@@ -106,7 +106,7 @@ def render(args, WallApp) -> int:
                     app.t += dt
                     app.flow += dt * 9.0
                     app.sweep = (app.sweep + dt * 2.2) % math.tau
-                    app.speed = {"highway": 34.0, "signal": board.SPEED}.get(app.view(), 8.0)
+                    app.speed = {"highway": 34.0, "signal": board.SPEED}.get(app.view().removeprefix("sound-"), 8.0)
                     app.ego_z += dt * app.speed
                     if (world := app.worlds.get(app.view())) is not None:
                         world.step(dt, app.audio_frame, 0.0)

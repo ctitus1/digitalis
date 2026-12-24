@@ -460,6 +460,8 @@ def login() -> list[Step]:
                 begun(n.body, next((c.value for c in ast.walk(n.test) if isinstance(c, ast.Constant) and isinstance(c.value, str)), ""))
             elif isinstance(n, ast.With):
                 begun(n.body, setting)
+            elif isinstance(n, ast.For) and ast.unparse(n.iter) == "SERVICES":
+                found.extend(Step(f"digitalis {s.command}", f"session {s.name}", "session", s.setting) for s in services() if s.at == "session")
             elif isinstance(n, ast.Expr) and isinstance(n.value, ast.Call) and ast.unparse(n.value.func) == "begin":
                 what, *args = n.value.args
                 name = next(c.func.id for c in ast.walk(what) if isinstance(c, ast.Call)) if isinstance(what, ast.Lambda) else what.id
@@ -524,6 +526,29 @@ def comments() -> dict[str, str]:
         except UnicodeDecodeError:
             continue                            # a picture or a font
     return found
+
+
+@cache
+def shown() -> set[str]:
+    """Return every text that a widget, the bar, a menu or a boot screen may show, also in capitals.
+
+    These are the string constants of the programs. One that begins small, as an ID does, counts in
+    capitals only from a widget, and never if it's what a panel is called in commands.
+    """
+    found = {k.action for k in keys()} | {k.section.upper() for k in keys()}
+    found |= {n.name for n in (*modes(), *scenes(), *screen_effects(), *lighting())}
+    for e in effects():
+        found |= {e.name, *(p.label for p in e.params), *(str(c) for p in e.params for c in p.choices)}
+    for name, source in comments().items():
+        if name.startswith("templates/waybar"):
+            found |= set(re.findall(r"[>\"]([A-Z]{2,})[<\"]", source))
+        elif name.endswith(".py") and name.startswith(("widgets/", "lib/digitalis/", "boot/", "templates/")):
+            for node in ast.walk(ast.parse(re.sub(r"\{\{.*?\}\}", "", source) if name.startswith("templates/") else source)):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    said = [line.strip() for line in node.value.split("\n")]
+                    found.update(said)
+                    found.update(s.upper() for s in said if s[:1].isupper() or name.startswith("widgets/") and s not in {p.name for p in panels()})
+    return {s.rstrip(".:") for s in found if s}
 
 
 @cache

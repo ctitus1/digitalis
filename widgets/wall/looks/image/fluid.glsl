@@ -8,6 +8,7 @@
 //! motion always
 //! cost heavy
 //! group flow
+//! use tone
 //! param hold   float 0.0 1.0 0.25 "Hold"
 //! param stir   float 0.0 2.0 1.0 "Stir"
 //! param react  float 0.0 1.0 0.6 "Music"
@@ -118,6 +119,12 @@ void main() {
     vec4 d = texture(uPass_dye, uv);
     float sp = texture(uPass_proj, uv).z;
     float moved = clamp(d.g * 1.6 + smoothstep(0.1, 1.2, sp) * 0.5, 0.0, 1.0);
-    vec3 col = mix(mix(uBg, uFg, 0.05 + 0.82 * d.r), cmap(0.08 + 0.92 * d.r), 0.15 + 0.85 * moved);
+    // The ink has a surface: lit from the upper left, it shows every fold.
+    vec2 t = 1.5 / uSrcSize;
+    vec2 g = vec2(texture(uPass_dye, uv + vec2(t.x, 0.0)).r, texture(uPass_dye, uv + vec2(0.0, t.y)).r) - d.r;
+    float lit = clamp(dot(g, vec2(-1.0, 1.0)) * 5.0, -0.5, 1.0);
+    float x = deepen(d.r);
+    x = clamp(x * (1.0 + 0.7 * lit) + 0.25 * max(lit, 0.0) * smoothstep(0.03, 0.3, x), 0.0, 1.0);
+    vec3 col = mix(slate(x), tone(0.05 + x), 0.35 + 0.65 * moved);
     outColor = vec4(finish(col), 1.0);
 }

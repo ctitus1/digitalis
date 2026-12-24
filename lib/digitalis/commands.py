@@ -151,6 +151,8 @@ USES = (
         Rain · Equaliser   soundbar|equaliser|equalizer|eq
         LiDAR · City       lidar|city
         LiDAR · Highway    highway|hwy
+        Sound · City       sound-city
+        Sound · Highway    sound-highway
         LiDAR · Descent    descent|mountain
         Circuit · Signal   signal|circuit|board
         Field · Solar Wind field|solarwind
@@ -247,7 +249,7 @@ USES = (
 
     # Keyboard lighting
     use("kbd", "[status]", "Keyboard lighting", "nothing",
-        "What the keyboard's lights are doing, as JSON."),
+        "What the keyboard lighting is doing, as JSON."),
     use("kbd", "LAYER[+LAYER…]", "Keyboard lighting", "state",
         "Light the keys of an MSI MysticLight keyboard (USB 0db0:1605).", """
         flow, solid, breathe, rainbow and heat (CPU load) fill the board. wave, music and keys go
@@ -306,7 +308,7 @@ USES = (
     use("quick", "[PANEL]", "Panels and menus", "screen",
         "Open or close one of the bar's panels.", """
         It's the sound panel unless you name another: audio, display, network, bluetooth, power,
-        lighting, system, ai, media, or calendar for the time.
+        lighting for the keyboard, system, ai, media, or calendar for the time.
 
         A panel that dropped because the pointer rests there stays open.
         """),

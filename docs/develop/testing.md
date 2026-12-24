@@ -33,7 +33,7 @@ A rig is the made-up world a test runs in. Take the smallest one that has what y
 |---|---|
 | `core` | Commands, state, rendering, processes, locking, the shell and the end of a session |
 | `quick` | The bar's readings and panels |
-| `surfaces` | Menus, system console, volume card, prompts, the lock screen's window, lighting and the installers |
+| `surfaces` | Menus, system console, volume card, prompts, the lock screen's window, keyboard lighting and the installers |
 | `windows` | Overview, drag zones, capture, idle rules, focus and `thaw` |
 | [`session`](../../tests/session/README.md) | Whole logins, sleep, logout, screens, recovery and random keys |
 | `wall`, `wall-manager` | Wallpaper playback, the library and its manager |

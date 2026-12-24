@@ -20,7 +20,7 @@ import facts  # noqa: E402
 import views  # noqa: E402
 
 PAGE = "docs/develop/filled.md"
-PICTURES = (".webp", ".png", ".jpg", ".otf", ".ttf", ".bin")
+PICTURES = (".avif", ".webp", ".png", ".jpg", ".otf", ".ttf", ".bin")
 failed: list[str] = []
 
 
@@ -96,6 +96,9 @@ def mistakes(page: str) -> list[tuple]:
         ("an example that can't be right", PAGE, "", "\n```toml\na = = 1\n```\n", [f"{PAGE}:", "toml example"]),
         ("a command that doesn't exist", PAGE, "", "\nRun `digitalis thme next`.\n", [f"{PAGE}:", "digitalis thme next"]),
         ("a shortcut that doesn't exist", PAGE, "", "\nPress `Super+Alt+F9`.\n", [f"{PAGE}:", "Super+Alt+F9"]),
+        ("a panel that doesn't exist", "docs/guides/new.md", "", "# New\n\nIt's in the **LIGHTING** panel.\n", ["docs/guides/new.md:3: ", "LIGHTING"]),
+        ("a button that doesn't exist", "docs/guides/new.md", "", "# New\n\nClick **PAINT IT**.\n", ["docs/guides/new.md:3: ", "PAINT IT"]),
+        ("a row that doesn't exist", "docs/guides/new.md", "", "# New\n\nPick *Keyboard lights*.\n", ["docs/guides/new.md:3: ", "Keyboard lights"]),
         ("an installer's option reworded", "install/install.sh", "and do none of it.", "and do nothing.", [here.format(line_of(page, "and do none of it.")), "do nothing."]),
         ("a form with a new word", "lib/digitalis/commands.py", "", "\nUSES = (*USES, use('gaps', 'wider', 'nothing', 'More space.'))\n", ["config/zsh/_digitalis"]),
         ("a comment that names no page", "lib/digitalis/state.py", "", "\n# Why: docs/decisions/9999-gone.md\n", ["lib/digitalis/state.py", "9999-gone.md: no such page"]),

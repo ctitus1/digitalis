@@ -23,7 +23,9 @@ WALL = Path(__file__).resolve().parents[1] / "widgets" / "wall"
 SIZE, KEEP = (1280, 800), (640, 400)
 # Each scene's moment in s, and how many screen pixels a logical one takes. The code rain is drawn
 # larger than on the screen, so that its glyphs still show in a tile.
-SCENES = {"lidar": (24.0, 0.8), "highway": (70.0, 0.8), "rain": (12.0, 1.7), "soundbar": (12.0, 1.7),
+# The LiDAR scenes show the last 4 s of the music, so they get that much of it before the picture.
+SCENES = {**{s: (23.8, 0.8) for s in ("lidar", "sound-city")},
+          **{s: (61.0, 0.8) for s in ("highway", "sound-highway")}, "rain": (12.0, 1.7), "soundbar": (12.0, 1.7),
           "descent": (5000.0, 0.8), "signal": (24.5, 0.8), "field": (9.0, 0.8)}
 
 
@@ -32,8 +34,8 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="digitalis-stills-") as tmp:
         jobs = [{"item": {"kind": "scene", "scene": s}, "scene": s, "out": f"{tmp}/{s}.png", "size": "{}x{}".format(*SIZE),
-                 "mode": "orange", "fake_audio": "song" if s == "soundbar" else "kicks", "time": t, "px": px,
-                 "warm": 40} for s, (t, px) in SCENES.items()]
+                 "mode": "orange", "fake_audio": "song" if s.startswith(("lidar", "highway", "sound")) else "kicks", "time": t, "px": px,
+                 "warm": 130 if s.startswith(("lidar", "highway", "sound-")) else 40} for s, (t, px) in SCENES.items()]
         batch = Path(tmp) / "jobs.json"
         batch.write_text(json.dumps(jobs))
         r = subprocess.run([sys.executable, str(WALL / "wall.py"), "--render-batch", str(batch)], stdout=subprocess.DEVNULL)

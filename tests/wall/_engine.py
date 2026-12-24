@@ -82,7 +82,7 @@ def context():
 def app(**kw):
     import wall
     a = dict(window=False, snapshot=None, size="320x200", time=None, mode="orange", scene=None, palette=str(wall.PALETTE),
-             fps=30, fps_battery=30, fps_audio=60, fps_veiled=30, no_audio=True, no_tag=True, item=None, render=None,
+             fps=30, fps_battery=30, fps_audio=60, no_audio=True, no_tag=True, item=None, render=None,
              render_batch=None, frames=1, px=None, fake_audio=None)
     return wall.WallApp(argparse.Namespace(**{**a, **kw}))
 

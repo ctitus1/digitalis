@@ -114,19 +114,8 @@ tooltip label { color: @fg; padding: 5px 8px; }
 #custom-media:hover, #custom-claude:hover, #custom-ollama:hover, #custom-system:hover, #custom-net:hover, #bluetooth:hover, #pulseaudio:hover,
 #custom-brt:hover, #battery:hover, #custom-kbd:hover, #custom-local:hover, #clock:hover { background-color: @overlay; }
 
-/* The charger's mark: a bolt while it charges, a plug while the battery is full or held at a
-   limit, nothing on battery. The mark has the accent, and the value only while it charges. */
-#battery.charging, #battery.plugged, #battery.full, #battery.not-charging {
-  padding-right: 18px;
-  border-right: 5px solid transparent;      /* (GTK 3 knows no "right 5px") */
-  background-image: -gtk-recolor(url("file://{{repo}}/assets/marks/plugged-symbolic.svg"));
-  background-size: 16px 16px;
-  background-position: right center;
-  background-origin: padding-box;
-  background-repeat: no-repeat;
-  -gtk-icon-palette: success @primary_text;
-}
-#battery.charging { background-image: -gtk-recolor(url("file://{{repo}}/assets/marks/charging-symbolic.svg")); color: @primary_text; }
+/* The charger's mark is a character in the config. It has the accent, and the value only while it charges. */
+#battery.charging, #battery.plugged, #battery.full, #battery.not-charging { color: @primary_text; }
 
 /* Colour is state: dim for off or idle, warn and error for attention, the accent only while
    charging. */
@@ -221,9 +210,9 @@ menu > arrow:hover { color: @fg; background: @overlay; }
   font-size: 12.5px;
   letter-spacing: 2px;
   color: @primary_text;
-  padding: 0 8px 2px 8px;       /* its capitals on the readouts' line: this font sits lower in its box */
+  padding: 0 10px 2px 16px;     /* room on the left for the whole cut; its capitals on the readouts' line: this font sits lower in its box */
 }
-#custom-mode:hover { color: @on_primary; background-image: linear-gradient(@border, @border), linear-gradient(110deg, transparent 4px, @primary_fill 4px); }
+#custom-mode:hover { color: @on_primary; background-image: linear-gradient(@border, @border), linear-gradient(110deg, transparent 11px, @primary_fill 11px); }
 
 #custom-power { color: @fg_dim; padding: 0 16px 0 10px; font-size: 13px; }
 #custom-power:hover { color: @on_primary; background: @primary_fill; }

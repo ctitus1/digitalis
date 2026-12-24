@@ -1251,9 +1251,9 @@ class VideoSource:
             self.request(-1, self.geometry(w, h, look, battery)[3], self.decode_fps(look, battery))
 
     def decode_fps(self, look: lookmeta.LookMeta, battery: bool) -> float:
-        """Return the rate to decode at: 60 at most, or 30 on battery, for a still or large look."""
+        """Return the rate to decode at: 60 at most, or 30 on battery and for a still look."""
         clip = self.clip_fps() or 30.0
-        cap = 30.0 if (battery or look.scale >= 0.75 or look.motion == "none") else 60.0
+        cap = 30.0 if (battery or look.motion == "none") else 60.0
         f = min(clip, cap)
         return round(f, 3)
 

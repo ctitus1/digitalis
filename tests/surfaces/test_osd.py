@@ -125,7 +125,7 @@ gone()
 answer["screens"] = [SCREENS[0], {**SCREENS[1], "model": "LG TV SSCR2"}]
 press()
 check("the screen by its model, and its resolution", spin(1, lambda: app.shown) and app.model.get_visible() and app.model.get_label() == "LG TV SSCR2"
-      and app.value.get_label() == "3840 × 2160")
+      and (app.tab.get_label(), app.value.get_label()) == ("SCREENS", "3840 × 2160"))
 check("(or its port, where it has none)", osd.screen_name(SCREENS[1]) == "HDMI-A-1" and osd.screen_name({**SCREENS[1], "model": "0x0101"}) == "HDMI-A-1")
 width = lambda: app.card.measure(osd.Gtk.Orientation.HORIZONTAL, -1)[1] - 2 * osd.SHADOW  # noqa: E731
 check(f"the card keeps its width with both ({width()})", width() == osd.CARD_W)

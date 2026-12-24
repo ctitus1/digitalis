@@ -19,7 +19,9 @@ The header is a block of `//!` lines:
     //! motion always                   none | clip | always (react > 0 with music makes it always)
     //! cost light                      light | medium | heavy
     //! group code                      its family in a picker (GROUPS)
-    //! use boxes                       a library from looks/lib (boxes: the perception overlay)
+    //! use boxes tone                  libraries from looks/lib, all in one line: boxes (the perception
+    //!                                 overlay), rain and letters (the code rain), tone (dark ramps),
+    //!                                 stage (a model's ground, outline and ink)
     //! param density float 0.2 1.0 0.6 "Density"
     //! param steps   int   4 12 8      "Steps"
     //! param ink     enum  accent,fg accent "Ink"

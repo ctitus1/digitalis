@@ -5,6 +5,8 @@ models are in looks/.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 EGO_X = -1.75          # right-hand traffic: facing +z, -x is the driver's right
 GLYPHS = [chr(c) for c in range(0xFF66, 0xFF9E)] + list("0123456789:.=*+-<>|")
 ATLAS_COLS, CELL_PX = 10, 64
@@ -84,6 +86,66 @@ float kickRing(float d, float v, float width, float fade) {
 }
 """
 
+# The waves of the Sound scenes. Each line is the spectrum of one moment, laid round the car (bass ahead,
+# treble behind). It keeps that shape while it rolls outwards, so nothing in it flickers. One leaves
+# every 16 rows of the history, which has 256 of them, so a line always reads the same row.
+# The scene says where things are: S_HEAD (the history's newest row), S_MUSIC, S_PX, S_DIM, S_RES,
+# S_CMAP(i), S_ACC, S_PALE and vec4 spot(vec2 from the car, height, out float seen).
+WAVES, WAVE_STEPS = 15, 400             # lines, and pieces in each
+WAVES_VS = f"const float STEPS = {WAVE_STEPS}.0;\n" + """
+uniform bool uSheet;                    // the light that hangs from a line, or the line itself
+out vec4 vCol;
+out float vAcross;                      // the line: -1 to 1. The sheet: 0 at the ground to 1
+vec2 moment(float turn, float row) {    // the level and the kick at a place of the round (0 to 1), eased between the bands
+    float b = turn * 40.0 - 0.5, i = floor(b), u = b - i;
+    float x = (i + u * u * (3.0 - 2.0 * u) + 0.5) / 40.0;
+    vec2 v = vec2(0.0);
+    for (int k = 0; k < 3; k++) v += textureLod(uHist, vec2(fract(x), (row - float(k) + 0.5) / 256.0), 0.0).rg;
+    return v / 3.0;
+}
+void main() {
+    float rows = mod(S_HEAD, 16.0) + 16.0 * float(gl_InstanceID), row = floor(S_HEAD - rows + 0.5), d = 3.5 + rows * 0.2;
+    // It swells as it leaves the car, and lies down again before it is gone.
+    float tall = 3.3 * smoothstep(3.0, 11.0, d) * mix(1.0, 0.18, smoothstep(14.0, 44.0, d));
+    float show = smoothstep(3.6, 6.5, d) * smoothstep(48.0, 16.0, d) * S_MUSIC;
+    float turn = float(gl_VertexID >> 1) / STEPS, seen, seen2, side = float(gl_VertexID & 1);
+    float a = (0.5 - turn) * 6.2831853, a2 = a - 6.2831853 / STEPS;
+    vec2 v = moment(turn, row), v2 = moment(turn + 1.0 / STEPS, row);
+    float level = pow(v.r, 0.75), level2 = pow(v2.r, 0.75);
+    vec4 p = spot(d * vec2(sin(a), cos(a)), 0.05 + tall * level, seen), q = spot(d * vec2(sin(a2), cos(a2)), 0.05 + tall * level2, seen2);
+    vec3 lit = mix(S_ACC, S_PALE, 0.35);
+    vec3 c = mix(mix(S_CMAP(5), lit, smoothstep(0.02, 0.40, level)), S_PALE, 0.75 * smoothstep(0.5, 0.95, level) + 0.25 * v.g);
+    show *= seen * S_DIM;
+    if (show < 0.004 || p.w < 0.6 || q.w < 0.6) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vCol = vec4(0.0); vAcross = 0.0; return; }
+    if (uSheet) {
+        vCol = vec4(lit, show * (0.02 + 0.17 * level) * mix(0.25, 1.0, smoothstep(9.0, 22.0, p.w))); vAcross = side;
+        gl_Position = side > 0.5 ? p : spot(d * vec2(sin(a), cos(a)), 0.03, seen);
+        return;
+    }
+    vec2 way = q.xy / q.w * S_RES - p.xy / p.w * S_RES;
+    way = dot(way, way) > 1e-6 ? normalize(way) : vec2(1.0, 0.0);
+    vAcross = side * 2.0 - 1.0;
+    float wide = clamp(46.0 / p.w, 1.2, 2.6) * S_PX * (0.8 + 0.6 * level + 0.3 * v.g);     // half of it, with its glow, is 2.5 times this
+    p.xy += vec2(-way.y, way.x) * vAcross * 2.5 * wide / S_RES * p.w;
+    vCol = vec4(c, show * (0.34 + 0.66 * smoothstep(0.0, 0.35, level)));
+    gl_Position = p;
+}
+"""
+# `HIDDEN` is the scene's own test for what stands before the line.
+WAVES_FS = """
+in vec4 vCol;
+in float vAcross;
+out vec4 outColor;
+uniform bool uSheet;
+void main() {
+    if (HIDDEN) discard;
+    float x = abs(vAcross) * 2.5;
+    float a = uSheet ? vAcross * vAcross : smoothstep(1.0, 0.35, x) + 0.20 * exp(-x * x * 0.7) * (1.0 - abs(vAcross));
+    a = min(a, 1.0) * vCol.a;
+    outColor = vec4(vCol.rgb * a, a);
+}
+"""
+
 # ------------------------------------------------------------- the two glyph scenes, in two passes
 # Apart from the glyph's own pixels, all is the same for a whole glyph cell. A first pass works it out
 # into a texture of one texel a cell: the near rain's from row 0, the far rain's from uFarRow. The
@@ -95,14 +157,13 @@ uniform float uPx;
 uniform vec2 uCell, uFar;            // a cell of the near rain and of the far one (whole px)
 uniform float uFarRow;
 """
-GLYPH_INDEX = """
-uniform float uTime, uGlyphs;
-// which glyph a cell shows; it changes now and then (at most about once a second), never every frame
-float glyphIndex(vec2 id, float t) {
-    float rate = mix(0.08, 1.1, h21(id * 1.71));
-    return floor(h21(id + floor(t * rate + h21(id) * 10.0)) * uGlyphs);
-}
-"""
+# The letters and the streams are in a library of the effects, so that a video written in code has the
+# same rain as the scenes.
+GLYPH_LIB = """
+uniform float uGlyphs;
+uniform sampler2D uAtlas;
+uniform vec2 uAtlasGrid;
+""" + (Path(__file__).parent / "looks" / "lib" / "rain.glsl").read_text()
 CELLS_MAIN = """
 out vec4 outCell;
 void main() { outCell = cellAt(floor(gl_FragCoord.xy)); }
@@ -112,21 +173,7 @@ in vec2 vUV;
 out vec4 outColor;
 uniform float uDim;
 uniform float uShow;                 // the glyphs: faded out and in for a clock restart (FADE)
-uniform sampler2D uAtlas;
-uniform vec2 uGrid;
 uniform vec3 uBg, uBg2, uGlyph, uHead;
-// A glyph at `local` (0..1, y down) of a cell of `cell` px. `soft` is 1 for a sharp one, more for a
-// blurred one.
-// The slope is given by hand. Left to the GPU it is the difference to the next pixel, which across a
-// cell's edge lies in another glyph: a thin box round every lit cell.
-// A cell is narrower than the atlas's square, so one sample would have to blur the height as much as
-// the width. Two samples side by side keep both sharp.
-float glyphAt(float g, vec2 local, vec2 cell, float soft) {
-    vec2 a = vec2(mod(g, uGrid.x), floor(g / uGrid.x));
-    vec2 d = soft / (cell * uGrid), at = (a + clamp(local, 0.04, 0.96)) / uGrid;
-    vec2 dx = vec2(d.x * 0.5, 0.0), dy = vec2(0.0, d.y * 0.8);
-    return 0.5 * (textureGrad(uAtlas, at - dx * 0.5, dx, dy).r + textureGrad(uAtlas, at + dx * 0.5, dx, dy).r);
-}
 """
 CELL_LOOKUP = """
 uniform highp sampler2D uCells;
@@ -251,13 +298,6 @@ vec2 rainAt(vec2 p, vec2 cell, float row0, float mirror) {
     return glyphAt(c.x, vec2(local.x, 1.0 - local.y), cell, k < 1.0 ? 1.6 : 1.0) * k * c.yz;
 }
 
-// One of the bars' letters. In the atlas a letter fills less than half of its cell; here it fills most
-// of it, and is a little bolder.
-float block(float g, vec2 local, float soft) {
-    vec2 at = (local - 0.5) * vec2(0.62, 0.8);
-    return smoothstep(0.10, 0.60, glyphAt(g, vec2(0.5 + at.x, 0.5 - at.y), uBars.zw / vec2(0.62, 0.8), soft));
-}
-
 // The bars at a height y over the ground: how much letter (x), how near its colour is to the head's
 // (y), and how much of the rain it hides (z).
 vec3 barAt(float x, float y, float soft) {
@@ -275,7 +315,7 @@ vec3 barAt(float x, float y, float soft) {
         float near = exp(-from / 2.8);
         float hit = uSplash[i].y * exp(-uSplash[i].x * 6.0) * exp(-from / 1.2);
         float lit = awake * (0.11 + 0.12 * y / full + 0.32 * c.y + 0.6 * near) + 0.3 * hit;
-        return vec3(block(c.x, vec2(lx, 1.0 - fract(from)), soft) * min(lit, 1.0) * smoothstep(0.0, 1.8 * uBars.w, y),
+        return vec3(block(c.x, vec2(lx, fract(from)), uBars.zw, soft) * min(lit, 1.0) * smoothstep(0.0, 1.8 * uBars.w, y),
                     clamp(warm * (0.05 + 0.75 * near + 0.25 * c.y) + hit, 0.0, 1.0), 1.0);
     }
     // The peak: a row of letters on the bar. Let go, each falls on its own, with a short trail.
@@ -285,7 +325,7 @@ vec3 barAt(float x, float y, float soft) {
     if (n < 0.0 || n >= PEAK || at < top - 0.6 * uBars.w) return vec3(0.0);
     float k = awake * (n < 1.0 ? 1.0 : v * 0.5 * pow(0.5, n - 1.0));
     if (k < 0.01) return vec3(0.0);
-    return vec3(block(CELL(vec2(col, peak + n)).x, vec2(lx, fract((y - at) / uBars.w)), soft) * k, warm * (1.0 - 0.3 * n), min(1.0, 4.0 * k));
+    return vec3(block(CELL(vec2(col, peak + n)).x, vec2(lx, 1.0 - fract((y - at) / uBars.w)), uBars.zw, soft) * k, warm * (1.0 - 0.3 * n), min(1.0, 4.0 * k));
 }
 
 void main() {
@@ -361,19 +401,6 @@ float vnoise(vec2 p) {
     f = f * f * (3.0 - 2.0 * f);
     return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
-// one stream in a column: its trail at this row (0..1, brightest at the head) and whether this is the head
-float stream(float col, float layer, float row, float rows, float flow, float lv, out float head) {
-    float s = col * 1.7 + layer * 31.7;
-    float sp = mix(0.55, 1.35, h11(s));
-    float len = mix(7.0, 22.0, h11(s + 3.1)) * mix(0.85, 1.7, lv);      // loud bands trail longer
-    float span = rows + 30.0 + 70.0 * h11(s + 7.7);
-    float d = mod(flow * sp + h11(s + 5.3) * span, span) - row;
-    head = 0.0;
-    if (d < 0.0 || d >= len) return 0.0;
-    float lit = smoothstep(0.0, 0.3, d);                                // a new letter comes up, quickly
-    head = lit * (1.0 - smoothstep(0.92, 1.2, d));
-    return lit * pow(1.0 - d / len, 2.0);
-}
 // a column's place in the bands: how loud there (x), how far fallen (y), its band (z), how far to the next (w)
 vec4 bandAt(float col, float cols) {
     float bx = clamp((col + 0.5) / cols * (BANDS - 1.0), 0.0, BANDS - 1.0);
@@ -381,22 +408,6 @@ vec4 bandAt(float col, float cols) {
     float f = bx - float(k);
     f = f * f * (3.0 - 2.0 * f);
     return vec4(mix(uLv[k], uLv[k + 1], f), mix(uRF[k], uRF[k + 1], f), float(k), f);
-}
-// The near rain at a cell: its trail and its head. Every column has a stream; two more fade in as its
-// band gets loud (never popping in).
-vec2 nearAt(float col, float row, float rows, float flow, float lv) {
-    float hd = 0.0;
-    float inten = stream(col, 0.0, row, rows, flow, lv, hd) * (0.7 + 0.3 * lv);
-    float head = hd;
-    for (int L = 1; L < 3; L++) {
-        float th = mix(0.12, 0.5, h11(col * 2.3 + float(L) * 9.1)) + 0.22 * float(L - 1);
-        float on = smoothstep(th - 0.12, th + 0.08, lv);
-        if (on > 0.001) {
-            inten = max(inten, stream(col, float(L), row, rows, flow, lv, hd) * on);
-            head = max(head, hd * on);
-        }
-    }
-    return vec2(inten, head);
 }
 // a cell. x: its glyph; y: how bright its trail is; z: its head; w: how far its tint leans to the
 // head's colour (the mode's tint, warmer when loud)
@@ -412,17 +423,17 @@ vec4 cellAt(vec2 id) {
 
     if (far) {                      // one stream in two columns of three, small and slow, and the same music
         if (h11(id.x * 3.7 + 0.9) > 0.66) return vec4(0.0);
-        float hd = 0.0, inten = stream(id.x + 0.37, 5.0, row, rows, flow * 0.85, lv, hd);
+        float hd = 0.0, inten = stream(id.x + 0.37, 5.0, row, rows, flow * 0.85, mix(0.85, 1.7, lv), hd);
         if (inten <= 0.0) return vec4(0.0);
         // Two letters on top of each other are a smudge: it leaves out what a near stream covers.
         vec2 over = floor((id + 0.5) * uFar / uCell);
         float r = uRes.y / uCell.y;
         vec4 b = bandAt(over.x, uRes.x / uCell.x);
-        float free = 1.0 - smoothstep(0.01, 0.12, nearAt(over.x, r - over.y, r, b.y, b.x).x);
+        float free = 1.0 - smoothstep(0.01, 0.12, nearAt(over.x, r - over.y, r, b.y, b.x, 1.0).x);
         return vec4(glyphIndex(id + 503.0, uTime), inten * (0.24 + 0.3 * lv) * free, hd * (0.3 + 0.25 * lv) * free, 0.1 + 0.2 * lv);
     }
 
-    vec2 lit = nearAt(id.x, row, rows, flow, lv);
+    vec2 lit = nearAt(id.x, row, rows, flow, lv, 1.0);
     float inten = lit.x, head = lit.y;
     // pulse: a band's onsets brighten the glyphs already falling there, in soft patches that drift
     // with the rain and slide into a new shape on every kick: never a line, never a whole column
@@ -463,6 +474,7 @@ GLYPH_SCENES = {"rain": (RAIN_CELLS, RAIN_SHOW), "soundbar": (SOUNDBAR_CELLS, SO
 
 def glyph_scene(cells: str, show: str) -> tuple[str, str, str]:
     """Return a glyph scene's fragment shaders: per cell, full-screen, and both as one pass."""
-    return (HASH + AUDIO + GLYPH_GRID + GLYPH_INDEX + cells + CELLS_MAIN,
-            GLYPH_GRID + SHOW_HEAD + CELL_LOOKUP + show,
-            HASH + AUDIO + GLYPH_GRID + GLYPH_INDEX + cells + SHOW_HEAD + CELL_INLINE + show)
+    time = "uniform float uTime;\n"
+    return (HASH + AUDIO + GLYPH_GRID + GLYPH_LIB + time + cells + CELLS_MAIN,
+            HASH + GLYPH_GRID + GLYPH_LIB + SHOW_HEAD + CELL_LOOKUP + show,
+            HASH + AUDIO + GLYPH_GRID + GLYPH_LIB + time + cells + SHOW_HEAD + CELL_INLINE + show)

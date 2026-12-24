@@ -39,7 +39,7 @@ desktop runs, change these through the menus or the [commands](commands.md), not
 <!-- facts: files place="kept" -->
 | File | What it is |
 |---|---|
-| `~/.config/digitalis/state.json` | The settings: mode, wallpaper, effects, gaps, lighting, idle times, screens, GPUs |
+| `~/.config/digitalis/state.json` | The settings: mode, wallpaper, effects, gaps, keyboard lighting, idle times, screens, GPUs |
 | `~/.config/digitalis/themes.json` | The custom hue, IRIDIUM's hue and your saved modes |
 | `~/.config/digitalis/games.json` | Steam games kept off the discrete GPU, and those already dealt with on each account |
 | `~/.config/digitalis/boots` | How many start-up checks have named the first three keys |

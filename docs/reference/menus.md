@@ -8,7 +8,7 @@ To find an app, a window or a shortcut with them, see [the guide](../guides/find
 
 | Menu | Is for | Opens with |
 |---|---|---|
-| [Digitalis menu](#digitalis-menu) | Mode, wallpaper, screen effect, lighting, windows | `Super+Shift+T`, or click **DIGITALIS** on the bar |
+| [Digitalis menu](#digitalis-menu) | Mode, wallpaper, screen effect, keyboard lighting, windows | `Super+Shift+T`, or click **DIGITALIS** on the bar |
 | [Launcher](../guides/find-things.md#open-an-app) | Apps, commands and open windows | `Super` |
 | [Window options](#window-options) | The window in front | `Super+M`, or the menu button on its title bar |
 | [Power menu](#power-menu) | Lock, sleep, log out, restart, shut down | `Super+Esc`, or right-click the power button |
@@ -20,7 +20,7 @@ To find an app, a window or a shortcut with them, see [the guide](../guides/find
 [Each has a command too](commands.md#panels-and-menus).
 
 The foot of the card says what the row you're on means, where its name doesn't. A chevron leads to another menu on the same card, and `Backspace` in an
-empty search field, or a click on **BKSP BACK**, returns from it. `Esc`, a click outside, or the menu's own shortcut again closes it.
+empty search field, or a click on **BACK** at the foot, returns from it. `Esc`, a click outside, or the menu's own shortcut again closes it.
 [All keys](keys.md#in-a-menu)
 
 The pointer picks a row only when it moves, so one that happens to lie there doesn't get in the way. To call off a click, slide off the row before you

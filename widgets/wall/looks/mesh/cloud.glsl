@@ -7,85 +7,59 @@
 //! motion always
 //! cost heavy
 //! group points
+//! use stage
 //! param points  float 50000 300000 200000 "Points"
 //! param breath  float 6.0 30.0 14.0       "Cycle (s)"
 //! param scatter float 0.0 1.0 0.6         "Scatter"
 //! param react   float 0.0 1.0 0.6         "Music"
 
 // The model as surface samples. meshbake shuffles them so that any first N are an even subset, and
-// mesh.py draws `points` of them. In each breath the model holds, loosens from the floor up into a
-// slow swirl (three crossed sine fields), and settles again. A point is lit by the key light on its
-// own normal. Music: a kick pushes every point out along its normal. With CINEMA's depth of field,
-// points out of focus grow into bokeh of the same light.
-uniform float uFloor, uTop, uFloorOn;
-uniform vec3 uFH0, uFH1, uFH2;
-uniform vec2 uFoot;
-
-#ifdef FRAGMENT
-bool floorAt(vec2 uv, out vec2 xz) {
-    vec3 q = vec3(uv * 2.0 - 1.0, 1.0);
-    float w = dot(uFH2, q);
-    xz = vec2(dot(uFH0, q), dot(uFH1, q)) / w;
-    return uFloorOn > 0.5 && w > 0.0;
-}
-float gridLine(vec2 g, float spacing) {
-    vec2 c = g / spacing;
-    vec2 w = max(fwidth(c), vec2(1e-4));
-    vec2 a = abs(fract(c - 0.5) - 0.5) / w;
-    return (1.0 - clamp(min(a.x, a.y), 0.0, 1.0)) * (1.0 - smoothstep(0.12, 0.45, max(w.x, w.y)));
-}
-#endif
+// mesh.py draws `points` of them. In each breath the model holds, loosens from the floor up, and
+// settles again. The skin comes off in folds, because neighbours take the same way (three crossed
+// sine fields); one point in five flies further, as sparks. A held point is grey, lit by the key
+// light; a loose one is in the accent. Music: a kick runs up the model as a wave that lifts the
+// points and lights them. With CINEMA's depth of field, points out of focus grow into bokeh.
 
 //! pass bg screen clear
-void main() {
-    vec2 uv = vUV;
-    vec3 col = mix(uBg, uBg2, uv.y * 0.55);
-    vec2 p;
-    if (floorAt(uv, p)) {
-        float fade = exp(-length(p) * 0.28);
-        col = mix(col, uN4, gridLine(p, 0.25) * 0.35 * fade);
-        col = mix(col, uN6, gridLine(p, 1.0) * 0.45 * fade);
-    }
-    outColor = vec4(finish(col), 1.0);
-}
+void main() { outColor = vec4(finish(stage(vUV, uP_react)), 1.0); }
 
 //! pass dust screen samples blend=over
 //! vertex
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aNrm;
 out vec4 vCol;
-const vec3 KEY = vec3(-0.6804, 0.6203, 0.3902);      // mesh.py's key light (view space)
+vec3 swirl(vec3 q, float t) {
+    return vec3(sin(q.y * 1.7 + t + cos(q.z * 1.3)), sin(q.z * 1.9 - t * 0.8 + cos(q.x * 1.1)),
+                sin(q.x * 1.5 + t * 1.1 + cos(q.y * 1.7)));
+}
 void main() {
     float id = float(gl_VertexID);
-    vec3 n = octDecode(aNrm);
-    vec3 p = aPos;
-    float h = clamp((p.y - uFloor) / max(uTop - uFloor, 1e-3), 0.0, 1.0);
+    vec3 n = octDecode(aNrm), p = aPos;
+    float h = heightOf(p.y);
+    float spark = step(0.8, h11(id * 2.13)), own = h11(id * 0.731);
     // The breath: held, then a wave from the floor up that loosens the points and lets them settle.
-    // The shape stays readable: dust, not an explosion.
     float u = fract(uTime / uP_breath + 0.15);
-    float delay = 0.16 * h + 0.05 * h11(id * 0.731);
-    float d = smoothstep(0.5 + delay, 0.68 + delay, u) * (1.0 - smoothstep(0.8 + delay * 0.6, 0.99, u));
-    float loose = d * uP_scatter * (0.35 + 0.65 * h11(id * 2.13));   // some drift far, most stay near
+    float delay = 0.16 * h + 0.03 * own * spark;
+    float d = smoothstep(0.48 + delay, 0.7 + delay, u) * (1.0 - smoothstep(0.8 + delay * 0.6, 0.99, u));
     float t = uTime * 0.35;
-    vec3 q = p * 2.3 + vec3(h11(id * 0.13), h11(id * 0.29), h11(id * 0.47)) * 0.8;
-    vec3 flow = vec3(sin(q.y * 1.7 + t + cos(q.z * 1.3)), sin(q.z * 1.9 - t * 0.8 + cos(q.x * 1.1)),
-                     sin(q.x * 1.5 + t * 1.1 + cos(q.y * 1.7)));
-    vec3 off = (flow * 0.32 + n * 0.12 + vec3(0.0, 0.3 * h11(id * 0.91), 0.0)) * loose;
-    float k = musicKick(uP_react);
-    off += n * k * 0.06 * (0.5 + h11(id * 1.7));
-    vec4 v = uView * vec4(p + off, 1.0);
-    vec4 cp = uProj * v;
+    vec3 way = swirl(p * 3.1, t) + 0.5 * swirl(p.zxy * 6.3 + 4.0, t * 1.3);
+    // How loose the skin is here: it opens in patches, not everywhere at once.
+    float loose = d * uP_scatter * (0.25 + 0.75 * smoothstep(-0.9, 0.9, way.x + way.z));
+    vec3 off = (way * 0.125 + n * 0.12 + vec3(0.0, 0.10, 0.0)) * loose;
+    off += spark * loose * (vec3(h11(id * 0.13), 1.2 * h11(id * 0.29), h11(id * 0.47)) - vec3(0.5, 0.2, 0.5)) * 0.55;
+    vec2 was = musicHeard(0.0, h * (uTop - uFloor) / WAVE, uP_react);
+    off += n * was.g * 0.06 * (0.4 + 0.6 * own);
+    vec4 cp = uProj * (uView * vec4(p + off, 1.0));
     gl_Position = cp;
     vec3 nv = mat3(uView) * n;
-    float lit = 0.18 + 0.82 * max(dot(nv, KEY), 0.0);
-    // Straight off the colormap. Brightened by scaling, the accent's red would clip first and the
-    // light turn yellow.
-    float x = mix(0.35 + 0.65 * lit, 0.2 + 0.3 * lit, loose);
-    vec3 col = cmap(x);
-    float a = (1.0 - 0.4 * loose) * uDim * uShow;
-    // A kick makes the points a quarter larger. At 60 % the whole cloud flashed twice as bright on
-    // every beat.
-    float size = clamp(uPx * 5.5 / cp.w, 1.1 * uPx, 3.0 * uPx) * (1.0 + 0.25 * k);
+    float lt = max(dot(nv, KEY), 0.0), rim = pow(1.0 - abs(nv.z), 3.0);
+    float hot = clamp(loose * 1.5 + was.g * 0.9, 0.0, 1.0);
+    vec3 col = mix(uN5, uN10, clamp(0.1 + lt * 0.9, 0.0, 1.0));
+    col = mix(col, uAcc, rim * 0.35);
+    col = mix(col, lightInk(0.3 + 0.35 * lt + 0.35 * spark * loose + 0.3 * was.g), hot);
+    // The far side shows through, faint.
+    float a = mix(0.16, 0.95, smoothstep(-0.15, 0.25, nv.z)) * mix(1.0, 0.75, loose) * uDim * uShow;
+    float size = clamp(uPx * 4.4 / cp.w, 1.1 * uPx, 2.4 * uPx) * (1.0 + 0.25 * was.g + 0.4 * spark * loose);
     if (uFocus.y > 0.0) {
         float coc = uFocus.y * abs(1.0 - uFocus.x / cp.w) * uScreen.y;
         float big = max(size, min(coc, 40.0 * uPx));
@@ -101,5 +75,5 @@ void main() {
     vec2 c = gl_PointCoord * 2.0 - 1.0;
     float r2 = dot(c, c);
     if (r2 > 1.0) discard;
-    outColor = vCol * smoothstep(1.0, 0.35, r2);
+    outColor = vCol * smoothstep(1.0, 0.45, r2);
 }

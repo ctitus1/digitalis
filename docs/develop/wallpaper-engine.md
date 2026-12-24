@@ -11,9 +11,9 @@ One process draws the wallpaper of every screen with OpenGL, in a layer below al
 | `pace.py` | When to begin a frame, in step with the screen's refreshes |
 | `desktop.py` | What each screen shows over the wallpaper, power, the lock and the players |
 | `scenes.py` | `Scenes`: the programs and textures of one screen, and a frame of any scene |
-| `shaders.py`, `city.py`, `highway.py`, `descent.py`, `board.py`, `field.py` | The scenes' worlds and their GLSL |
+| `shaders.py`, `city.py`, `highway.py`, `scan.py`, `descent.py`, `board.py`, `field.py` | The scenes' worlds and their GLSL |
 | `gl.py` | What all of them need of OpenGL: a program from its source, and arrays for uniforms |
-| `citycar.py` | The shape of the car in the LiDAR scenes, from a few cross-sections |
+| `citycar.py` | The shape of the car in the city and highway scenes, from a few cross-sections |
 | `music.py` | The sound as numbers, from `cava` |
 | `media.py` | Videos and models: a source, drawn through an effect |
 | `video.py`, `mesh.py`, `rigs.py` | A video decoded on the GPU, a model, and its camera |
@@ -47,6 +47,8 @@ item -> Source (VideoSource, MeshSource)  ------->  SourceGL.prepare() -> Frame
 
 A `Frame` is a working image and, for a model, its normals, depth and camera. An effect sees nothing else, so most effects run on both.
 The uniforms an effect can read are in `looks/lib/uniforms.glsl`, and the functions in `looks/lib/common.glsl`.
+An effect asks for more with `//! use`: `rain` and `letters` have the code rain, which the Rain scenes read too, and `tone` has two dark colour ramps.
+An effect on models that says `//! use stage` also gets the ground, the outline and the ink of the built-in ones, from `looks/lib/stage.glsl`.
 Change `Frame`, `mesh.py` and `uniforms.glsl` together.
 
 An effect is one GLSL file. A layer is one too, and is compiled into the effect it lies over, with its names changed so that two layers can't collide.

@@ -11,8 +11,10 @@ To put your own video or model there, start with [the guide](../guides/wallpaper
 |---|---|---|
 | **Rain · Spectrum** | Code rain, bass on the left and treble on the right. | `rain`, `spectrum` |
 | **Rain · Equaliser** | An equaliser made of letters, standing in the rain. | `soundbar`, `equaliser`, `equalizer`, `eq` |
-| **LiDAR · City** | A city of laser points, built ahead of you as you drive. | `lidar`, `city` |
-| **LiDAR · Highway** | A night drive over land drawn in scan lines. | `highway`, `hwy` |
+| **LiDAR · City** | A city as laser points, lifted by the music. | `lidar`, `city` |
+| **LiDAR · Highway** | The open road as laser points, lifted by the music. | `highway`, `hwy` |
+| **Sound · City** | Sound waves roll down a lit street. | `sound-city` |
+| **Sound · Highway** | Sound waves roll over a night drive. | `sound-highway` |
 | **LiDAR · Descent** | A snowboarder on a mountain drawn in contour lines. | `descent`, `mountain` |
 | **Circuit · Signal** | An endless circuit board, with music in its wires. | `signal`, `circuit`, `board` |
 | **Field · Solar Wind** | The solar wind parts round a planet's magnetic field. | `field`, `solarwind` |
@@ -20,11 +22,15 @@ To put your own video or model there, start with [the guide](../guides/wallpaper
 
 A new installation starts with Rain · Spectrum. Music, and to a lesser degree the load on the CPU, sets the pace of the driving and the riding.
 
-LiDAR · City draws about 350,000 points a frame. When you switch to it, the scan spreads from the car and finds the street. Buildings go up floor by
-floor where it reaches them, and the beam goes round once in 3 seconds. In the city, bass lifts
-the road ahead, each stereo channel sends its ripples down its own side, and every building shows the level of its own band.
-LiDAR · Highway draws the land beside the road with 100,000 points, in scan lines that stay where they were measured while the car passes them.
-Music rolls away from the car as a wave in the land, bass on the left and treble on the right.
+The city and the highway come in two versions.
+
+**LiDAR** shows only what the laser scanner on the car measures: 64 beams, 115,200 points a frame. A car, a post or a wall
+catches the beam and leaves a gap behind it. Music lifts the points on the ground: each ring rises with the spectrum, bass ahead and treble behind,
+the left channel on the left and the right one on the right. The wave rolls outwards at 12 m/s and lies down again before it fades.
+
+**Sound** shows the whole street or road, with lit windows, traffic and signs. Music leaves the car as lines of sound,
+about four a second. Each line is the spectrum of one moment and keeps its shape as it rolls away.
+Cars, people and paint light up as it passes, and every building shows the level of its own band. Nothing else moves with the music.
 
 ## Cameras
 
@@ -107,21 +113,19 @@ goes to the next of the three.
 
 ## Frame rate and power
 
-It draws less when you see less of it. Each screen counts for itself:
+Plugged in, it always runs at 60 where you can see it: in the open, behind windows and behind a fullscreen terminal (Ghostty, kitty, Terminator). Each
+screen counts for itself:
 
 | The screen is | Frames a second |
 |---|---|
 | In view, plugged in | 60 |
 | In view, on battery | 30 |
-| At least 75% under windows, also a maximised one | 30 |
-| Showing the start-up check | 30 |
-| Behind a fullscreen terminal (Ghostty, kitty, Terminator) | 30 |
-| Behind any other fullscreen window | 2 |
+| Behind another fullscreen window, which hides it | 2 |
 | Off, or locked | 0 |
 | In performance mode | A dimmed still |
 
-A model that stands still, with nothing moving over it, isn't drawn again. A video is decoded at up to 60 fps, or 30 on battery and with *Grade*,
-*Glass* or *Thermal*. Videos, cameras and playlists stop while no screen gets 10. When you lock or the screens go off, listening to the sound stops as
+A model that stands still, with nothing moving over it, isn't drawn again. A video is decoded at up to 60 fps, or 30 on battery.
+Videos, cameras and playlists stop while no screen gets 10. When you lock or the screens go off, listening to the sound stops as
 well, and after 60 seconds the decoder is closed.
 
 `digitalis wall bench` measures 20 seconds: frame rate, GPU time, memory, processor. To compare two, keep the resolution, the windows, the music and

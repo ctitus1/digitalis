@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import tempfile
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -37,7 +38,7 @@ except ImportError as e:
 HERE = Path(__file__).resolve().parent / "site"
 OUT = REPO / "build/docs"
 ABOUT = ("CHANGELOG.md", "docs/style/index.html", "palette/report.md", "THIRD_PARTY.md", "AGENTS.md", "tests/session/README.md")
-PICTURES = (".png", ".webp", ".jpg", ".svg")
+PICTURES = (".png", ".webp", ".avif", ".jpg", ".svg")
 LONG_TITLE = 34                                 # letters. A longer one is cut at its bracket
 MOST_SOURCE = 400_000                           # bytes of a source file that gets a page
 
@@ -254,10 +255,14 @@ class Links:
 def size(picture: Path) -> str:
     """Return a picture's size as attributes, so that the text below it doesn't jump."""
     try:
-        from PIL import Image
-        with Image.open(picture) as i:
-            return f' data-size="{i.width}x{i.height}" style="aspect-ratio:{i.width}/{i.height}" loading="lazy" decoding="async"'
-    except (ImportError, OSError):
+        if picture.suffix == ".avif":               # Pillow often can't read these. Its ispe box has the size.
+            w, h = struct.unpack(">4xII", picture.read_bytes().partition(b"ispe")[2][:12])
+        else:
+            from PIL import Image
+            with Image.open(picture) as i:
+                w, h = i.size
+        return f' data-size="{w}x{h}" style="aspect-ratio:{w}/{h}" loading="lazy" decoding="async"'
+    except (ImportError, OSError, struct.error):
         return ' loading="lazy" decoding="async"'
 
 

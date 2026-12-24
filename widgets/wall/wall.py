@@ -107,6 +107,7 @@ import city  # noqa: E402
 import descent  # noqa: E402
 import field  # noqa: E402
 import highway  # noqa: E402
+import scan  # noqa: E402
 
 # Return ctypes arrays. PyOpenGL's default is numpy, with 23 threads and 77 ms at the start.
 arraydatatype.GLOBAL_REGISTRY.registerReturn("ctypesarrays")
@@ -150,13 +151,13 @@ def bezier(x: float, p1x: float, p1y: float, p2x: float, p2y: float) -> float:
     return 3 * (1 - t) ** 2 * t * p1y + 3 * (1 - t) * t * t * p2y + t ** 3
 # The scenes that don't fade when the clocks restart. On the highway only the sparkle changes, and the
 # circuit and the field have clocks of their own.
-CUTS = ("highway", "signal", "field")
+CUTS = ("highway", "sound-highway", "signal", "field")
 
 # ════════════════════════════════════════════════════════════════════ app
 class WallApp(Gtk.Application, Desktop, Control):
     COLOR_KEYS = ("uBg", "uBg2", "uGrid", "uGrid2", "uBody", "uBody2", "uAcc", "uGlyph", "uHead",
                   *(k for k in COLOURS if k not in ("uBg", "uBg2", "uAcc", "uHead")))
-    NOTHING = {"full": False, "veiled": False, "glass": False, "special": False, "off": False}
+    NOTHING = {"full": False, "glass": False, "special": False, "off": False}
 
     def __init__(self, args):
         super().__init__(application_id=None, flags=Gio.ApplicationFlags.NON_UNIQUE)
@@ -737,7 +738,11 @@ class WallApp(Gtk.Application, Desktop, Control):
             if self.audio_frame["music"] > 0.5:
                 val += f" · /audio/spectrum {Audio.BINS} bands"
             return "BUS", val
-        points = highway.DOTS if shown == "highway" else city.POINTS
+        if shown.startswith("sound-"):
+            what = f"{highway.ROWS} contours" if shown == "sound-highway" else f"{city.POINTS:,} points"
+            val = f"{what} · {self.speed:.1f} m/s · {rate}"
+            return "SOUND", f"/audio/spectrum {Audio.BINS} bands · {val}" if self.audio_frame["music"] > 0.5 else val
+        points = scan.POINTS
         val = f"PointCloud2 · {points:,} points · {self.speed:.1f} m/s · {rate} · frame map"
         if self.audio_frame["music"] > 0.5:
             val += f" · /audio/spectrum {Audio.BINS} bands"
@@ -812,7 +817,7 @@ class WallApp(Gtk.Application, Desktop, Control):
         return self.view(), self.media_motion(), self.redraws, self.fade, area.dim
 
     def base_fps(self) -> float:
-        """Return the rate in open view, 60 on AC and 30 on battery, with or without music.
+        """Return the rate wherever the wallpaper shows, 60 on AC and 30 on battery, with or without music.
 
         At 15 the rain visibly steps. A frame takes 1 to 4 ms of the iGPU.
         """
@@ -825,14 +830,9 @@ class WallApp(Gtk.Application, Desktop, Control):
             return 0.0
         if st["full"]:
             return 2.0
-        if st["glass"]:                     # for a few seconds only, so on battery too
-            return min(self.args.fps, self.args.fps_veiled)
-        fps = self.base_fps()
-        if self.media_motion() is not None:     # a clip under a still look needs no more than its own rate
-            fps = self.media.rate_cap(fps)
-        # Under windows each frame costs most: Hyprland blurs the whole screen again for it. The
-        # wallpaper shows there only through glass and in the gaps, so fps_veiled is enough.
-        return min(fps, self.args.fps_veiled) if st["veiled"] else fps
+        fps = self.base_fps()                   # under windows too: a change of rate shows
+        # a clip under a still look needs no more than its own rate
+        return fps if self.media_motion() is None else self.media.rate_cap(fps)
 
     def area_rate(self, area: WallArea) -> float:
         """Return the rate this screen is drawn at now, 0 for none."""
@@ -901,7 +901,7 @@ class WallApp(Gtk.Application, Desktop, Control):
         self.t += dt
         shown = self.view()
         # The music sets the car's speed in m/s. On the highway it is faster than the traffic.
-        self.speed = {"highway": 30.0 + 18.0 * e, "signal": board.SPEED * (1.0 + 1.4 * e)}.get(shown, 8.0 + 7.0 * e)
+        self.speed = {"highway": 30.0 + 18.0 * e, "signal": board.SPEED * (1.0 + 1.4 * e)}.get(shown.removeprefix("sound-"), 8.0 + 7.0 * e)
         self.ego_z += dt * self.speed
         self.sweep = (self.sweep + dt * (2.2 + 2.0 * e)) % math.tau
         self.flow += dt * 9.0 * (1.0 + 0.8 * e)
@@ -1185,11 +1185,9 @@ def main() -> None:
     ap.add_argument("--item", help="a feed, mesh, reel or scene item as JSON (tests, snapshots): state.json aside")
     ap.add_argument("--palette", default=str(PALETTE))
     ap.add_argument("--fps", type=float, default=30)
-    ap.add_argument("--fps-battery", type=float, default=30, help="in open view, on battery")
+    ap.add_argument("--fps-battery", type=float, default=30, help="on battery")
     ap.add_argument("--fps-audio", type=float, default=60,
-                    help="in open view, on AC: the music rate, kept in silence too")
-    ap.add_argument("--fps-veiled", type=float, default=30,
-                    help="the most while windows cover the wallpaper (the blur behind them runs at this rate)")
+                    help="on AC: the music rate, kept in silence too")
     ap.add_argument("--no-audio", action="store_true")
     ap.add_argument("--no-tag", action="store_true", help="hide the corner telemetry tag")
     ap.add_argument("--render", help="render --frames frames of --item (or --scene) side by side into this PNG, "

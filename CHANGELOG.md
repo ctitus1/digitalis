@@ -5,6 +5,45 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-24
+
+**Updating from 0.2.0**
+
+Run `git pull` in your Digitalis folder and then `install/install.sh`. Log out and back in to start the updated desktop.
+
+### Changed
+
+- The panel behind **KBD** is called **KEYBOARD LIGHTING**, as its row in the Digitalis menu is. It was **LIGHTING**.
+- The cheat sheet calls `Super+M` *Window options*, and the card of `Super+P` is headed **SCREENS**, because **DISPLAY** is a panel.
+- The README and the docs use the desktop's own names, and `tools/docs check` finds a name that isn't on the screen.
+- The city and the highway come in two versions, four scenes in all.
+  **LiDAR · City** and **LiDAR · Highway** show only what the car's laser scanner measures, with a shadow behind everything, as in 0.1.0.
+  **Sound · City** and **Sound · Highway** show the whole scene, and music rolls away from the car as lines of the spectrum.
+- The highway's hills are smooth, without trees, and their dots no longer shimmer. Its background is as dark as the city's. Everything on the road fades in out of the haze, at one level of detail.
+- Tail lights and headlights on the highway leave trails that follow the bends, with a steady length.
+- Plugged in, the wallpaper runs at 60 fps behind windows and a fullscreen terminal too. It dropped to 30 there.
+- The effects for videos have the look of the new wallpapers: a dark ground, one accent and fine detail.
+  - **Glyph** and the **Code rain** layer use the letters and the rain of **Rain · Spectrum**, near and far.
+  - 19 more are redrawn, among them **Paint**, **Mosh**, **Blocks**, **Cells** and **Kaleido**. Your settings stay as they are.
+  - **Dither**, **Halftone**, **Thermal**, **Slit** and **Detect** now answer to music, unless you set **Music** yourself.
+- The [effects](docs/reference/effects.md) on 3D models are redrawn after the new wallpapers: dark, with crisp lines and points and one accent.
+  **Scan** looks like LiDAR · City and **Circuit** like Circuit · Signal. The model stands on a scanner's rings, and the music runs out over them.
+  Your sliders keep their settings.
+- The **Equaliser**, **Pulse rings** and **HUD frame** layers are drawn in cells and dots.
+  The equaliser darkens the picture behind it a little, so that it shows on a bright video.
+- The README shows all nine scenes. Its animated pictures run at 30 frames a second, and there is a new film.
+
+### Fixed
+
+- `Super+Shift+arrow` and a drop on a zone put the wallpaper manager exactly on its half. It sat a title bar's height too low, and so did its resize edges.
+- **IGPU** on the bar and in SYSTEM shows how much of the integrated GPU is used. It showed how long the GPU was awake, which read 60 % with 7 % in use.
+- **MEDIA** opens under the pointer while the title says **PAUSED** too. It opened only while something played.
+- **MEDIA** and **SOUND** have a card for every player, as for Rhythmbox, a browser and Spotify together. They had one for music and one for video,
+  and a web page with an album hid the song in the music player.
+- The bar's buttons and the media keys act on the player that the title shows. With two open, they could act on the other one.
+- A 60 fps video plays at 60 with **Grade**, **Glass** and **Thermal** too. They played it at 30.
+- The wallpaper follows an effect's slider in every frame while you drag it. It followed in every second one.
+
 ## [0.2.0] - 2026-12-24
 
 **Updating from 0.1.0**

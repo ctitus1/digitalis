@@ -7,8 +7,8 @@ Your window keeps the keyboard while you do that. Click the reading instead if y
 
 ## Turn one app down, or change the output
 
-Rest on **VOL**. **SOUND** has the output and the microphone, which devices they use, and up to 6 programs that are making a sound, each with its own
-slider. The icon beside a slider mutes it. Anything past those 6 is in the *Advanced mixer* at the foot.
+Rest on **VOL**. **SOUND** has the output and the microphone, which devices they use, and under **APPLICATIONS** up to 6 apps that are making a sound,
+each with its own slider. The icon beside a slider mutes it. Anything past those 6 is in the *Advanced mixer* at the foot.
 
 Without the panel, scroll over **VOL** to change the volume and right-click it to mute.
 
@@ -37,11 +37,11 @@ Rest on the clock. *Do not disturb* hides notifications, the critical ones too. 
 
 | To change | Rest on | Or read |
 |---|---|---|
-| Brightness, window gaps | **BRT** | |
-| Mode, wallpaper, screen effect | The mode | [Change the colour](colour.md) |
+| Brightness, window gaps, performance mode | **BRT** | [**DISPLAY**](../reference/panels.md#display) |
+| Mode, wallpaper, screen effect | The mode. It's the same panel | [Change the colour](colour.md) |
 | Power profile | **BAT** | [Make the battery last](battery.md) |
 | When it locks and sleeps | **BAT** | [Lock and sleep](lock-and-sleep.md#choose-when-it-locks-and-sleeps) |
-| Keyboard lighting | **KBD** | [Light up an MSI keyboard](keyboard-lights.md) |
+| Keyboard lighting | **KBD** | [Keyboard lighting](keyboard-lights.md) |
 | Keyboard layout, touchpad, shortcuts | | [In a file of your own](shortcuts-and-input.md) |
 | World clocks, alarms and timers | The clock | They open GNOME Clocks |
 | Accounts, printers, users | | `settings` in the launcher opens GNOME Settings |

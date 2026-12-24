@@ -66,7 +66,7 @@ A key reaches the code in one of five ways:
 
 | Word | What it means | In the code |
 |---|---|---|
-| scene | A world drawn by code: rain, LiDAR, highway | `scenes.py`, `shaders.py`, `city.py`, `highway.py`, `descent.py`, `board.py`, `field.py` |
+| scene | A world drawn by code: rain, LiDAR, highway | `scenes.py`, `shaders.py`, `city.py`, `highway.py`, `scan.py`, `descent.py`, `board.py`, `field.py` |
 | feed, mesh | A video and a 3D model of yours. Both are *sources* | `video.py`, `mesh.py` |
 | effect | How a source is redrawn. The code says *look* | `looks/image/`, `looks/mesh/` |
 | layer | An effect drawn over a scene or over another effect | `looks/layer/` |

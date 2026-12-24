@@ -7,6 +7,7 @@
 //! motion clip
 //! cost medium
 //! group optics
+//! use tone
 //! param curve   float 0.0 1.0 0.5  "Curvature"
 //! param lines   float 120.0 480.0 300.0 "Lines"
 //! param persist float 0.0 1.0 0.25 "Persistence"
@@ -35,7 +36,7 @@ void main() {
     // The band of torn lines where the picture catches again.
     float tear = exp(-pow((uv.y - fract(0.3 + roll * 4.0)) * 14.0, 2.0)) * abs(roll) * 9.0;
     at.x += tear * (h11(floor(uv.y * uRes.y) + floor(uTime * 60.0)) - 0.5) * 0.25;
-    float beam = src(at).a * (1.0 + 0.25 * musicLevel(0.0, uP_react, 0.0));
+    float beam = deepen(src(at).a) * (1.0 + 0.25 * musicLevel(0.0, uP_react, 0.0));
     float was = texture(uPrev, uv).r;
     // What fades in a frame goes from 70 % to 7 % in equal ratios, so that the glow's length grows
     // in even steps along the slider.

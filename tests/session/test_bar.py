@@ -48,7 +48,8 @@ def beside_the_rules() -> list[tuple[int, int]]:
 
 check("the readouts are there", until(lambda: {"CLAUDE", "LLM", "CPU", "BT", "NET", "KBD", "BAT"} <= set(words()), 8))
 b.settled()
-even = lambda got: len(got) >= 4 and all(10 <= n <= 16 for left, right in got[1:] for n in (left, right))
+# The last hairline is the mode tab's. Its slanted cut takes a little more room.
+even = lambda got: len(got) >= 4 and all(10 <= n <= 16 for left, right in got[1:-1] for n in (left, right)) and 10 <= got[-1][0] <= 16 and 18 <= got[-1][1] <= 22
 check(f"every hairline has the same room on both sides: {beside_the_rules()}", even(beside_the_rules()))
 was = places()
 b.say(cpu=7, mem=9, temp=6, igpu=4, net=["4K", "7K"])
@@ -68,7 +69,7 @@ check(f"on battery: {alone[2]}", alone[2] == "BAT 68% on battery")
 for kernel, percent, said in (("Charging", 68, "charging"), ("Not charging", 80, "plugged in"), ("Full", 99, "plugged in, full")):
     b.power(kernel, percent)
     there, room = shows(f"BAT {percent}% {said}"), words()["BAT"][1] - alone[1]
-    check(f"{kernel}: {words()['BAT'][2]}, {room} px for its mark", there and 13 <= room <= 17)
+    check(f"{kernel}: {words()['BAT'][2]}, {room} px for its mark", there and 9 <= room <= 13)
 b.power("Discharging", 68)
 check("unplugged: the mark goes", shows("BAT 68% on battery") and words()["BAT"][1] == alone[1])
 check(f"no trouble in the logs ({b.troubles()})", not b.troubles())

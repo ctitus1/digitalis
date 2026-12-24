@@ -12,7 +12,7 @@ from common.labels import SEP
 from .core import bg, Latest, out, Reader
 from .ui import G, box, item, Keyed, lbl, note, section, set_item, Slider
 from .base import Panel, Unread
-from .media import MediaCard
+from .media import MediaCards
 
 
 def vol_glyph(v: float, muted: bool) -> str:
@@ -79,13 +79,13 @@ class Audio(Panel):
         self.virtual: dict[int, str] = {}             # sources that a program made, node -> name
         self.app_list = Keyed(self.apps, gone=lambda s: s.drop())
         self.apps_head = section("APPLICATIONS")
-        self.cards = [MediaCard(self.app, "music"), MediaCard(self.app, "video")]
-        for w in (*(c.outer for c in self.cards), section("OUTPUT"), self.out, self.sinks, section("INPUT"), self.mic,
+        self.cards = MediaCards(self.app)
+        for w in (self.cards, section("OUTPUT"), self.out, self.sinks, section("INPUT"), self.mic,
                   self.sources, self.apps_head, self.apps):
             self.body.append(w)
         self.more = note()                       # how many streams aren't shown
         self.body.append(self.more)
-        self.app.media_listeners.append(lambda: [c.update() for c in self.cards])
+        self.app.media_listeners.append(self.cards.update)
         self.reader = Reader(self.read, self.reading("read", self.show))
         self.foot("Advanced mixer", lambda: self.open_app("pavucontrol"), needs="pavucontrol")
 
@@ -186,13 +186,11 @@ class Audio(Panel):
                 "virtual": virtual, "apps": shown, "more": max(0, len(apps) - 6)}
 
     def refresh(self) -> None:
-        for c in self.cards:
-            c.tick()
+        self.cards.tick()
         self.reader()
 
     def opened(self) -> None:
-        for c in self.cards:
-            c.update()
+        self.cards.update(sort=True)
         self.expect("read")
         self.refresh()
 

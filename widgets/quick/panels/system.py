@@ -8,7 +8,7 @@ from pathlib import Path
 
 from gi.repository import GLib
 
-from common import dgpu, hw, labels
+from common import dgpu, hw, igpu, labels
 from common.hw import default_iface
 from common.keep import keep
 from common.labels import human_rate, SEP
@@ -19,62 +19,8 @@ from .values import NONE, colour, put
 from .base import Panel
 
 DGPU = hw.pci_node(hw.discrete_gpu())    # None without one: the panel leaves it out
-IGPU = labels.IgpuMeter()                # not found without an Intel one: left out
-_DRM: dict = {"t": 0.0, "ns": {}}
+IGPU = igpu.Meter()                      # not found without an Intel one: left out
 LINE = 41                                # characters of a value that fit beside its key
-# Names for "busiest", by script, because every one of these processes is "python3".
-DRM_NAMES = {"wall.py": "wallpaper", "quick.py": "panels", "zones.py": "drag zones", "hud.py": "system console",
-             "osd.py": "volume card", "keys.py": "cheat sheet"}
-
-
-def drm_engine(info: dict) -> tuple[int, int | None] | None:
-    """Return a DRM client's use of the render engine from its fdinfo: (busy, total), or None.
-
-    i915 (drm-engine-render) and amdgpu (drm-engine-gfx) count nanoseconds of wall time: `total` is
-    None. xe counts GPU cycles: drm-cycles-rcs of drm-total-cycles-rcs.
-    """
-    try:
-        for key in ("drm-engine-render", "drm-engine-gfx"):
-            if key in info:
-                return int(info[key].split()[0]), None
-        if "drm-cycles-rcs" in info and "drm-total-cycles-rcs" in info:
-            return int(info["drm-cycles-rcs"].split()[0]), int(info["drm-total-cycles-rcs"].split()[0])
-    except (ValueError, IndexError):
-        pass
-    return None
-
-
-def drm_busiest(top: int = 3) -> list[tuple[str, float]]:
-    """Return the processes that used the integrated GPU most since the last call: (name, %).
-
-    From the kernel's counters for each DRM client (/proc/PID/fdinfo). It needs no root and wakes no
-    GPU.
-    """
-    now, ns, names = time.monotonic(), {}, {}
-    for pid, fd, _path in dgpu.open_devices("/dev/dri/"):
-        info = dict(ln.split(":", 1) for ln in read(Path(f"/proc/{pid}/fdinfo/{fd}")).splitlines() if ":" in ln)
-        cid, eng = info.get("drm-client-id", "").strip(), drm_engine(info)
-        if not cid or eng is None or (pid, cid) in ns:
-            continue
-        if pid not in names:
-            comm = read(Path(f"/proc/{pid}/comm"))
-            if comm.startswith("python"):
-                argv = read(Path(f"/proc/{pid}/cmdline")).split("\0")
-                script = os.path.basename(argv[1]) if len(argv) > 1 else comm
-                names[pid] = DRM_NAMES.get(script, script.removesuffix(".py"))
-            else:
-                names[pid] = comm[:1].upper() + comm[1:]
-        ns[(pid, cid)] = (names[pid], *eng)
-    last, dt = _DRM["ns"], now - _DRM["t"]
-    _DRM.update(t=now, ns=ns)
-    by: dict[str, float] = {}
-    for k, (name, v, total) in ns.items():
-        if k not in last or dt <= 0:
-            continue
-        span = (total - last[k][2]) if total is not None and last[k][2] is not None else dt * 1e9
-        if span > 0:
-            by[name] = by.get(name, 0.0) + max(0, v - last[k][1]) * 100 / span
-    return sorted(((n, u) for n, u in by.items() if u >= 1), key=lambda x: -x[1])[:top]
 
 
 def busy_pct(a, b) -> float:
@@ -204,7 +150,6 @@ class System(Panel):
         import psutil
         self.cpu_last = psutil.cpu_times()
         IGPU.read()
-        drm_busiest()
 
     def read(self, labels_too: bool = True) -> dict:
         """Return what the graphs draw, and with `labels_too` everything else. Runs on a thread."""
@@ -242,10 +187,8 @@ class System(Panel):
         d["igpu"] = IGPU.read()
         if d["igpu"]:
             self.ig = d["igpu"]
-        # Scans the open files of every process: each 3 s, and only while the panel is open.
-        if IGPU.found and self.shown and now - self.drm_at > 3:
-            self.drm_at = now
-            self.busiest = drm_busiest()
+        if now - self.drm_at > 3:                     # slower than the graph, to be read
+            self.drm_at, self.busiest = now, IGPU.busiest
         d["busiest"] = self.busiest
         # Scans /proc, and asks nvidia-smi only while the GPU is awake, not so often that this
         # keeps it awake.

@@ -10,10 +10,11 @@
 //! param span   float 0.2 1.0 0.45  "Width"
 //! param react  float 0.0 1.0 1.0   "Music"
 
-// The code rain's equaliser as a strip over any picture: forty bars, the twenty bands mirrored,
-// with the bass in the middle. The strip is `span` of the screen's width. A bar is its band's
-// smoothed level, cut at the theme's 20 degrees. A cap marks its peak, which holds and then falls
-// slowly. In silence, or with Music at 0, only a 1 px baseline is left.
+// The equaliser of Rain · Equaliser as a strip over any picture: forty bars, the twenty bands
+// mirrored, with the bass in the middle. The strip is `span` of the screen's width. A bar is a stack
+// of cells, like the bits in Circuit · Signal's wires: grey where it rests, in the accent up to its
+// band's smoothed level. A cap marks its peak, which holds and then falls slowly. The picture is a
+// little darker behind it, so that it shows on a bright video too.
 
 // The bar at index i (0..39): its band, 0 bass .. 19 treble.
 float bandOf(float i) { return i < 20.0 ? 19.0 - i : i - 20.0; }
@@ -42,23 +43,28 @@ void main() {
 //! layer
 vec4 layer(vec2 frag) {
     float u = uPx;
-    float pitch = floor(uP_span * uScreen.x / 40.0), wide = max(2.0, floor(pitch * 0.75));
+    float pitch = floor(uP_span * uScreen.x / 40.0), wide = max(2.0, floor(pitch * 0.72));
     float x0 = 0.5 * uScreen.x - 20.0 * pitch;
     float i = floor((frag.x - x0) / pitch);
-    // Outside the strip's rectangle the pixel is done here.
-    if (i < 0.0 || i > 39.0 || frag.y > 18.0 * u + uP_height * uScreen.y + 0.364 * pitch) return vec4(0.0, 0.0, 0.0, 1.0);
-    float lx = frag.x - x0 - i * pitch;
-    float base = 14.0 * u;
-    float H = uP_height * uScreen.y;
-    float band = bandOf(i);
-    float lv = clamp(barOf(band), 0.0, 1.0);
-    float pk = clamp(texelFetch(uPass_peaks, ivec2(int(band), 0), 0).x, 0.0, 1.0);
-    float y = frag.y - base + lx * 0.364;                    // the 20 degree cut
-    float inX = step(0.0, lx) * step(lx, wide);
-    float bar = inX * step(0.0, frag.y - base) * step(y, lv * H);
-    float cap = inX * line1(y - max(pk, lv) * H - 2.0 * u) * step(0.01, pk);
-    float line = inX * line1(frag.y - base);
-    float a = max(max(bar * 0.8, cap), line * 0.5) * uShow;
-    vec3 col = mix(uAcc, uHead, max(cap, bar * smoothstep(0.6, 1.0, y / max(lv * H, 1.0)) * 0.6));
-    return vec4(col * a, 1.0 - a);
+    float base = 14.0 * u, H = uP_height * uScreen.y;
+    float edge = clamp(min(frag.x - x0, x0 + 40.0 * pitch - frag.x) / (8.0 * pitch) + 1.0, 0.0, 1.0);
+    // Away from the strip the pixel is done here.
+    if (edge <= 0.0 || frag.y > base + 1.25 * H + pitch) return vec4(0.0, 0.0, 0.0, 1.0);
+    float lx = frag.x - x0 - i * pitch, band = bandOf(clamp(i, 0.0, 39.0));
+    float m = music(uP_react);
+    float lv = clamp(barOf(band), 0.0, 1.0), pk = clamp(texelFetch(uPass_peaks, ivec2(int(band), 0), 0).x, 0.0, 1.0);
+    // The cells: as many as fit, 7 logical px each, their ends cut at 20 degrees.
+    float n = max(4.0, floor(H / (7.0 * u))), cell = floor(H / n);
+    float y = frag.y - base - lx * 0.18, k = floor(y / cell), f = y - k * cell;
+    float on = i < 0.0 || i > 39.0 || k < 0.0 || k >= n ? 0.0
+        : step(0.0, lx) * step(lx, wide) * clamp(f, 0.0, 1.0) * clamp(cell - max(2.0, 0.3 * cell) - f, 0.0, 1.0);
+    float top = max(lv, pk) * n, lit = clamp(lv * n - k, 0.0, 1.0) * step(0.001, lv);
+    float cap = step(0.01, pk) * step(abs(k - floor(min(top, n - 1.0))), 0.1);
+    float h = (k + 0.5) / n;
+    // The foot is always there, and the empty cells above it only while something plays.
+    float rest = max(step(k, 0.5) * 0.55, 0.16 * m * smoothstep(1.0, 0.2, h));
+    float a = on * max(max(lit * 0.95, cap), rest) * uShow;
+    vec3 col = mix(uN9, h < 0.5 ? mix(uA7, uAcc, 0.4 + 1.2 * h) : mix(uAcc, uHead, 1.3 * h - 0.65), max(lit, cap));
+    float shade = 0.45 * edge * edge * (3.0 - 2.0 * edge) * smoothstep(1.2, 0.0, (frag.y - base) / H) * (0.35 + 0.65 * m) * uShow;
+    return vec4(col * a, (1.0 - a) * (1.0 - shade));
 }

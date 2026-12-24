@@ -99,20 +99,21 @@ def load_art(url: str, done) -> None:
 
 
 class MediaCard(Gtk.Box):
-    """A slot for music or video: cover, title, artist, time, source and buttons.
+    """One player: cover, title, artist, time, source and buttons.
 
-    A click on the left part goes to the player's window. The slot is visible only while there is a
-    player of its kind. With `opener`, a player's name and a function that starts it, it stays: it
-    says "Nothing playing", and a click starts the player.
+    A click on the left part goes to the player's window. Without a player, the card closes. With
+    `opener`, a player's name and a function that starts it, it stays: it says "Nothing playing",
+    and a click starts the player.
     """
 
-    def __init__(self, app: "Quick", kind: str, opener: tuple | None = None):
+    def __init__(self, app: "Quick", opener: tuple | None = None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.app, self.kind, self.opener = app, kind, opener
+        self.app, self.opener = app, opener
         self.player: Player | None = None
         self.art_url = None
         self.add_css_class("quick-media")
-        self.head = section("MUSIC" if kind == "music" else "VIDEO")
+        self.head = section("MUSIC")
+        self.what = self.head.get_first_child()
         self.src = lbl("", "quick-tag", 1.0)
         self.head.append(self.src)
         row = box(cls="quick-media-row")            # no gap: the title's button touches PREVIOUS
@@ -121,7 +122,7 @@ class MediaCard(Gtk.Box):
         self.art.set_pixel_size(44)
         self.art.set_overflow(Gtk.Overflow.HIDDEN)
         self.art.add_css_class("quick-art")
-        self.art_glyph = lbl(G["music"] if kind == "music" else G["video"], "quick-art-glyph", 0.5)
+        self.art_glyph = lbl(G["music"], "quick-art-glyph", 0.5)
         # The cover fades in over the glyph once it is there.
         self.art_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, transition_duration=PANEL_MS)
         self.art_stack.add_named(self.art_glyph, "glyph")
@@ -158,14 +159,13 @@ class MediaCard(Gtk.Box):
         self.append(self.head)
         self.append(row)
         self.append(self.bar)
-        # The panel holds this revealer: a slot opens and closes with its player, so the card's
-        # height eases.
+        # The panel holds this revealer: a card opens and closes with its player, so the height of
+        # the panel eases.
         self.outer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
                                   transition_duration=PANEL_MS, visible=False)
         self.outer.set_child(self)
         self.outer.connect("notify::child-revealed",
                            lambda r, _p: r.set_visible(r.get_reveal_child() or r.get_child_revealed()))
-        self.update()
 
     def go(self) -> None:
         if self.player and self.app.mpris:
@@ -179,10 +179,11 @@ class MediaCard(Gtk.Box):
         if self.player and self.app.mpris:
             self.app.mpris.control(self.player, method)
 
-    def update(self) -> None:
-        mp = self.app.mpris
-        p = mp.pick(self.kind) if mp else None
+    def update(self, p: Player | None) -> None:
         self.player = p
+        kind = p.kind() if p else "music"
+        self.what.set_text(kind.upper())
+        self.art_glyph.set_text(G[kind])
         on = bool(p or self.opener)
         if on:
             self.outer.set_visible(True)          # while closed, it would take the list's spacing
@@ -248,15 +249,89 @@ class MediaCard(Gtk.Box):
             self.bar.set_fraction(max(0.0, min(1.0, p.position() / p.length)))
 
 
+class MediaCards(Gtk.Box):
+    """A card for each player that plays or is paused, as MEDIA and SOUND show them.
+
+    The order is the one of last use when the panel opens. While it is open, no card moves: a new
+    player comes last. With `opener` (MediaCard), its card stays while there is no music, and the
+    next music player takes it over.
+    """
+
+    def __init__(self, app: "Quick", opener: tuple | None = None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.app = app
+        self.cards: dict[str, MediaCard] = {}            # bus name -> its card. "": the opener's
+        self.opener = opener
+        if opener:
+            self.add("")
+        self.update()
+
+    def add(self, name: str) -> None:
+        c = self.cards[name] = MediaCard(self.app, self.opener if name == "" else None)
+        c.outer.connect("notify::visible", self.closed)
+        self.append(c.outer)
+
+    def closed(self, outer: Gtk.Revealer, _p) -> None:
+        """Drop a card once it has closed."""
+        if not outer.get_visible() and outer.get_parent() is self and all(c.outer is not outer for c in self.cards.values()):
+            self.remove(outer)
+
+    def rename(self, old: str, new: str) -> None:
+        c = self.cards.pop(old)
+        c.opener = None if new else self.opener
+        self.cards[new] = c
+
+    def update(self, sort: bool = False) -> None:
+        live = self.app.mpris.live() if self.app.mpris else []
+        there = {p.name: p for p in live}
+        gone = [n for n in self.cards if n and n not in there]
+        music = [p.name for p in live if p.kind() == "music"]
+        if self.opener:
+            new = [n for n in music if n not in self.cards]
+            if "" in self.cards and new:
+                self.rename("", new[0])
+            elif "" not in self.cards and not music:
+                if gone:
+                    self.rename(gone.pop(0), "")
+                else:
+                    self.add("")
+            elif "" in self.cards and music:             # a player that was there became music
+                gone.append("")
+        for n in gone:
+            c = self.cards.pop(n)
+            c.opener = None
+            c.update(None)
+            if not c.outer.get_visible():
+                self.closed(c.outer, None)
+        for p in live:
+            if p.name not in self.cards:
+                self.add(p.name)
+        if sort:
+            prev = None
+            for n in (*there, *(n for n in self.cards if n not in there)):
+                c = self.cards[n] = self.cards.pop(n)
+                self.reorder_child_after(c.outer, prev)
+                prev = c.outer
+        for n, c in self.cards.items():
+            c.update(there.get(n))
+
+    def tick(self) -> None:
+        for c in self.cards.values():
+            c.tick()
+
+    @property
+    def players(self) -> list[Player]:
+        return [c.player for c in self.cards.values() if c.player]
+
+
 class Media(Panel):
     name = "media"
     steady = True
     interval = 1000
 
     def build(self) -> None:
-        # A slot is visible while a player of its kind plays or is paused. With neither, one line
-        # says so. If a part of the user's own names a player (MediaLocal.player), the music slot
-        # stays, and a click on it starts that player.
+        # Without a player, one line says so. If a part of the user's own names a player
+        # (MediaLocal.player), a card stays, and a click on it starts that player.
         self.parts: list[Part] = []
         for cls in MEDIA_PARTS:
             try:
@@ -268,9 +343,8 @@ class Media(Panel):
         if own is not None:
             cmd = str(own.player).split()
             opener = (str(getattr(own, "player_name", "") or cmd[0]), lambda c=cmd: launch(*c))
-        self.cards = [MediaCard(self.app, "music", opener=opener), MediaCard(self.app, "video")]
-        for c in self.cards:
-            self.body.append(c.outer)
+        self.cards = MediaCards(self.app, opener)
+        self.body.append(self.cards)
         self.none = note("Nothing playing")
         self.none.add_css_class("lead")
         self.body.append(self.none)
@@ -289,20 +363,19 @@ class Media(Panel):
                 p.box.set_visible(False)
 
     def refresh(self) -> None:
-        for c in self.cards:
-            c.tick()
+        self.cards.tick()
         self.each("refresh")
 
     def opened(self) -> None:
-        self.show()
+        self.show(sort=True)
         self.each("opened")
 
     def closed(self) -> None:
         self.each("closed")
 
-    def show(self) -> None:
-        for c in self.cards:
-            c.update()
-        self.none.set_visible(not any(c.player or c.opener for c in self.cards))
-        n = sum(1 for c in self.cards if c.player and c.player.status == "Playing")
-        self.sub(f"{n} playing" if n else "paused" if any(c.player for c in self.cards) else "")
+    def show(self, sort: bool = False) -> None:
+        self.cards.update(sort)
+        there = self.cards.players
+        self.none.set_visible(not self.cards.cards)
+        n = sum(1 for p in there if p.status == "Playing")
+        self.sub(f"{n} playing" if n else "paused" if there else "")

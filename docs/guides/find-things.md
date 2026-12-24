@@ -25,8 +25,8 @@ you don't have to remember a shortcut to use it. For one that needs the mouse, i
 
 ## Find a setting
 
-`Super+Shift+T` opens the Digitalis menu, with the colour, the wallpaper, the lighting and the window switches. Each row says what it's set to now. You
-needn't go down a level to pick something from it: type `argon`, `rain` or `bloom` on the first card and it's there.
+`Super+Shift+T` opens the Digitalis menu, with the mode, the wallpaper, the screen effect, the keyboard lighting and the window switches. Each
+row says what it's set to now. You needn't go down a level to pick something from it: type `argon`, `rain` or `bloom` on the first card and it's there.
 
 Sound, networks, Bluetooth, power and brightness are [on the bar](settings.md).
 

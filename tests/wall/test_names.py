@@ -21,7 +21,7 @@ sys.path[:0] = [str(REPO / "widgets"), str(REPO / "widgets/wall")]
 from common import labels  # noqa: E402
 
 NAMES = {"rain": "Rain · Spectrum", "soundbar": "Rain · Equaliser", "lidar": "LiDAR · City",     # in the order shown
-         "highway": "LiDAR · Highway", "descent": "LiDAR · Descent", "signal": "Circuit · Signal",
+         "highway": "LiDAR · Highway", "sound-city": "Sound · City", "sound-highway": "Sound · Highway", "descent": "LiDAR · Descent", "signal": "Circuit · Signal",
          "field": "Field · Solar Wind"}
 
 
@@ -89,7 +89,7 @@ def test_cli_aliases_and_state() -> None:
     dg = digitalis()
     assert dg.WALL_NAMES == NAMES
     for word, sid in (("spectrum", "rain"), ("equaliser", "soundbar"), ("eq", "soundbar"), ("city", "lidar"),
-                      ("powder", "descent"), ("highway", "highway")):
+                      ("powder", "descent"), ("lidar-scan", "lidar"), ("highway", "highway")):
         assert dg.main(["wall", word]) == 0
         st = json.loads(dg.STATE_FILE.read_text())
         assert st["wall"] == sid and st["wall_scene"] == sid and st["wall_on"], (word, st)

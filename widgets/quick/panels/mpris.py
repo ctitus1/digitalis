@@ -83,8 +83,8 @@ class Player:
 class Mpris:
     """The MPRIS players on the session bus, kept up to date by their signals on the main loop.
 
-    pick(kind) returns the music or video player that was active last. `listeners` are called after
-    each change.
+    live() returns those that play or are paused, the one used last first. `listeners` are called
+    after each change.
     """
 
     def __init__(self):
@@ -239,9 +239,9 @@ class Mpris:
         for fn in list(self.listeners):
             fn()
 
-    def pick(self, kind: str) -> Player | None:
-        live = [p for p in self.players.values() if p.status in ("Playing", "Paused") and p.title and p.kind() == kind]
-        return max(live, key=lambda p: (p.active, p.status == "Playing"), default=None)
+    def live(self) -> list[Player]:
+        live = [p for p in self.players.values() if p.status in ("Playing", "Paused") and p.title]
+        return sorted(live, key=lambda p: (p.active, p.status == "Playing"), reverse=True)
 
     def control(self, p: Player, method: str) -> None:
         self._call(p.name, PLAYER_IF, method)

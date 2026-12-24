@@ -7,6 +7,7 @@
 //! motion clip
 //! cost medium
 //! group glitch
+//! use tone
 //! param low    float 0.0 1.0 0.25 "Lower limit"
 //! param high   float 0.0 1.0 0.85 "Upper limit"
 //! param length int   8 32 24      "Streak length"
@@ -55,7 +56,11 @@ void main() {
     vec2 uv = panelUV(vUV);
     vec4 s = texture(uPass_sorted, uv);
     float moved = s.g * smoothstep(0.01, 0.08, abs(s.r - src(uv).a));
-    float l = clamp(s.r + musicRing(length((gl_FragCoord.xy - 0.5 * uScreen) / uScreen.y), 1.2, 0.1, 2.0, uP_react) * 0.12 * s.g, 0.0, 1.0);
-    vec3 col = mix(mix(uBg, uFg, 0.06 + 0.8 * l), cmap(l), 0.2 + 0.8 * max(moved, s.g * 0.5));
+    float swell = musicRing(length((gl_FragCoord.xy - 0.5 * uScreen) / uScreen.y), 1.2, 0.1, 2.0, uP_react) * s.g;
+    // Streaks in the accent over the picture in graphite. A column is a pixel of the working image
+    // wide, and every other one is a little darker: threads instead of a smear.
+    float x = deepen(clamp(s.r + 0.14 * swell, 0.0, 1.0)), thread = mod(floor(uv.x * uSrcSize.x), 2.0);
+    vec3 col = mix(slate(0.02 + 0.85 * x), tone(0.05 + x * (1.0 + 0.12 * s.g)), max(max(moved, 0.85 * s.g), smoothstep(0.55, 0.85, s.r)));
+    col *= 1.0 - 0.16 * thread * s.g;
     outColor = vec4(finish(col), 1.0);
 }

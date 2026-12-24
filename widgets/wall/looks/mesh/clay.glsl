@@ -7,6 +7,7 @@
 //! motion none
 //! cost medium
 //! group solid
+//! use stage
 //! param ao     float 0.0 1.5 1.0  "Shadows"
 //! param bands  int   0 6 4        "Tones"
 //! param rim    float 0.0 1.0 0.6  "Rim"
@@ -17,23 +18,8 @@
 // estimator). The screen pass reads it smoothed. Its tones are the key light and the sky's fill
 // times the occlusion, in flat steps (0: smooth). Music: the rim at each height has that band's
 // strength, bass at the feet, and a kick sends a bar of light across the model.
-uniform float uFloor, uTop, uFloorOn;
-uniform vec3 uFH0, uFH1, uFH2;
-uniform vec2 uFoot;
 
 #ifdef FRAGMENT
-bool floorAt(vec2 uv, out vec2 xz) {
-    vec3 q = vec3(uv * 2.0 - 1.0, 1.0);
-    float w = dot(uFH2, q);
-    xz = vec2(dot(uFH0, q), dot(uFH1, q)) / w;
-    return uFloorOn > 0.5 && w > 0.0;
-}
-float gridLine(vec2 g, float spacing) {
-    vec2 c = g / spacing;
-    vec2 w = max(fwidth(c), vec2(1e-4));
-    vec2 a = abs(fract(c - 0.5) - 0.5) / w;
-    return (1.0 - clamp(min(a.x, a.y), 0.0, 1.0)) * (1.0 - smoothstep(0.12, 0.45, max(w.x, w.y)));
-}
 // A pixel's point in view space, from its linear depth.
 vec3 viewPos(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0) * z / vec2(uProj[0][0], uProj[1][1]), -z); }
 #endif
@@ -67,15 +53,7 @@ void main() {
     vec4 g = texture(uGbuf, uv);
     vec3 col;
     if (g.w <= 0.0) {
-        col = mix(uBg, uBg2, uv.y * 0.55);
-        vec2 p;
-        if (floorAt(uv, p)) {
-            float fade = exp(-length(p) * 0.25);
-            col = mix(col, uN3, gridLine(p, 0.25) * 0.6 * fade);
-            col = mix(col, uN5, gridLine(p, 1.0) * 0.5 * fade);
-            vec2 q = p / max(uFoot * 1.15, vec2(0.05));
-            col *= 1.0 - 0.5 * exp(-dot(q, q) * 1.5);                   // the model's contact shadow
-        }
+        col = mix(stage(uv, uP_react), uN6, fringe(uv));
     } else {
         vec4 a = texture(uGaux, uv);
         float ao = mix(1.0, texture(uPass_ao, uv).r, min(uP_ao, 1.0));
@@ -91,12 +69,14 @@ void main() {
         // The occlusion shades the steps smoothly. In steps itself, its grain would break their
         // edges.
         t *= 0.22 + 0.78 * ao;
-        col = t < 0.5 ? mix(uN3, uN6, t * 2.0) : mix(uN6, uN10, t * 2.0 - 1.0);
+        t *= t * (1.5 - 0.5 * t);                                       // dark clay: only what faces the light is pale
+        col = t < 0.5 ? mix(uBg2, uN5, t * 2.0) : mix(uN5, uN9, t * 2.0 - 1.0);
         col = mix(col, mix(uBg, uA5, 0.5), (1.0 - ao) * 0.55);          // the folds: a warm dark, not black
-        // The rim: fresnel, lit from below in the accent. With music, each height by its band.
-        float rim = pow(a.g, 2.5) * (0.35 + 0.65 * (0.5 - 0.5 * nw.y)) * uP_rim;
+        // The rim, lit from below in the accent. With music, each height by its band.
+        vec2 o = outline(uv, g, 26.0 * uPx);
+        float rim = 1.25 * o.y * (0.25 + 0.75 * smoothstep(0.5, -0.7, nw.y)) * uP_rim;
         rim *= 0.35 + 1.5 * musicLevel(a.a, uP_react, 0.4333);
-        col = mix(col, uAcc, clamp(rim, 0.0, 1.0) * ao);
+        col = mix(col, uAcc, clamp(rim, 0.0, 1.0));
         // A kick: a bar of light that crosses the model along the 20 degree slant.
         vec2 s = slant((gl_FragCoord.xy - 0.5 * uScreen) / uScreen.y);
         float bar = 0.0;
@@ -105,7 +85,7 @@ void main() {
             float x = (s.x + 0.75 - kk.x * 1.9) / 0.05;
             bar += kk.y * exp(-x * x - kk.x * 2.0);
         }
-        col = mix(col, uHead, clamp(bar, 0.0, 1.0) * (0.25 + 0.75 * a.r) * 0.8);
+        col = mix(col, lightInk(0.5 + 0.5 * a.r), clamp(bar, 0.0, 1.0) * (0.2 + 0.8 * a.r) * 0.85);
     }
     outColor = vec4(finish(col), 1.0);
 }

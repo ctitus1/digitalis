@@ -191,6 +191,13 @@ vec2 musicKickAt(int k, float react) { return vec2(uKickAge[k], uKickAmp[k] * mu
 float musicRing(float d, float v, float width, float fade, float react) {
     return kickRing(d, v, width, fade) * clamp(react, 0.0, 1.0);
 }
+// What the band at x (0 bass .. 1 treble) played `ago` seconds back, up to 4.2: its level in .r, a
+// kick's flash in .g. With `ago` as a distance over a speed, the music travels through the picture,
+// as it does along the road of LiDAR · City. 0 in silence or with MUSIC off.
+vec2 musicHeard(float x, float ago, float react) {
+    vec2 was = heard(20.0 + 19.0 * clamp(x, 0.0, 1.0), max(ago, 0.0)) * (1.0 - smoothstep(3.6, 4.1, ago));
+    return vec2(pow(was.r, 0.75), was.g) * music(react);
+}
 // A number that changes with each kick and holds between them. It is a seed for a hash (which
 // slices to move, which glyphs to swap), not a strength.
 float musicKickId() { return fract(dot(uKickAmp, vec4(12.9898, 78.233, 37.719, 4.581))); }

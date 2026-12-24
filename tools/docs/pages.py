@@ -23,6 +23,7 @@ END = "<!-- /facts -->"
 NUMBER = re.compile(r"(<!--n:(\w+)-->)[^<]*(<!--/n-->)")       # <!--n:effects-->54<!--/n-->, <!--n:ubuntu-->26.04<!--/n-->
 FENCE = re.compile(r"^```(\w*)[^\n]*\n(.*?)^```", re.M | re.S)
 INDEXES = ("docs/README.md", "docs/reference.md")
+NAMING = ("README.md", "docs/start/", "docs/guides/", "docs/reference/")       # the pages that say where to click
 SHOWN_LINES = 3                                 # of a difference, from each side
 
 
@@ -175,6 +176,27 @@ def unknown_keys(page: str, text: str) -> list[str]:
             for pair in re.findall(r"`` (Super\+.+?) ``|`(Super\+[^`]+)`|\*\*(Super\+[^* ]+)\*\*", line) for said in pair if said and said.lower() not in known]
 
 
+def unknown_names(page: str, text: str) -> list[str]:
+    """Return the names in **CAPITALS** and *Italics* that a page gives to something on the screen and no program shows.
+
+    Any other use of the two on these pages looks like such a name, and is found as well.
+    """
+    if not page.startswith(NAMING):
+        return []
+    shown, titles = facts.shown(), {p.title for p in facts.panels()}
+    prose = blank(blank(text, FENCE), re.compile(r"<details>.*?</details>", re.S))
+    bad = []
+    for n, line in enumerate(prose.split("\n"), 1):
+        for m in re.finditer(r"(?<![*\w])(\*\*|\*)(?=\S)([^*`]+)\1(?![*\w])( panel\b)?", line):
+            name = m[2].rstrip(".:")
+            capitals = name.upper() == name and len(re.findall(r"[A-Z]", name)) > 1
+            if m[3] and capitals and name not in titles:
+                bad.append(f"{page}:{n}: no panel is called {name}. There are {', '.join(sorted(titles))}")
+            elif (capitals or m[1] == "*" and name[0].isupper()) and name not in shown:
+                bad.append(f"{page}:{n}: nothing on the screen is called {name}")
+    return bad
+
+
 def lost_pages() -> list[str]:
     """Return the comments that name a page or a heading that isn't there."""
     bad = []
@@ -223,5 +245,5 @@ def problems(texts: dict[str, str]) -> list[str]:
     bad = [*unshown(texts), *unlisted(texts), *facts.upward_imports(), *lost_pages()]
     for page, text in texts.items():
         bad += [*broken_links(page, text), *private(page, text), *(bad_examples(page, text) if page.endswith(".md") else ())]
-        bad += (*forms.wrong_on(page, text), *unknown_keys(page, text)) if page != "CHANGELOG.md" else ()             # it also has what is gone
+        bad += (*forms.wrong_on(page, text), *unknown_keys(page, text), *unknown_names(page, text)) if page != "CHANGELOG.md" else ()             # it also has what is gone
     return bad

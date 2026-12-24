@@ -5,17 +5,16 @@ move 5 seconds. The media keys do their part on the lock screen too.
 
 ## Pick the player
 
-The bar and the media keys act on one player. The **MEDIA** panel, which drops from the song's title, has two rows, one for music and one for video,
-each with its own buttons. So a paused song and a film can both be there.
+The title on the bar, its buttons and the media keys act on one player: the one used last. It can be paused.
 
-**The bar** follows what `playerctl` calls the default, for players that offer controls to the desktop (MPRIS). With `playerctld` running that's
-normally the one used last. A paused song can stay up. Without a title or artist you see the player's name.
+**MEDIA**, which drops when you rest the pointer on the title, and **SOUND** have a card for every player that plays or is paused, such as a song in
+Rhythmbox, a page in the browser and a film in mpv. Each card has its own buttons, and a click on its title goes to the player's window. The player
+used last is at the top. A player shows up once it has something with a title, and one browser has one card, however many tabs play.
 
-**The panels** pick the player that last started, went on, or changed its title, for each of the two rows. If two are level, the one that is playing
-wins. Only something with a title counts.
+Players have to offer their controls to the desktop (MPRIS), as nearly all do. `playerctld`, a part of `playerctl`, keeps track of which was last.
 
-Spotify, the music sites they know, and local files with an audio ending are music. A browser is otherwise video, unless it names an album. VLC and
-mpv are video, any other app is music.
+On a card, Spotify, the music sites that Digitalis knows and local files with an audio ending are **MUSIC**. A browser is otherwise **VIDEO**, unless it names an album. VLC and
+mpv are **VIDEO**, any other app is music.
 
 [Your own player](extend.md#your-music-player-in-media) can take the empty music row, so that one click starts it.
 

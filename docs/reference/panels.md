@@ -30,7 +30,7 @@ Colour carries the exceptions. Dim means off or idle. Amber or red belongs to on
 a battery running low. The battery takes the accent while it charges.
 
 A mark beside **BAT** tells you at a glance what the charger is doing. A bolt means charging. A plug means plugged in, but full or held at a charge
-limit. No mark means you're on battery. The Power panel, the system console and the lock screen use the same two marks.
+limit. No mark means you're on battery. The **POWER** panel, the system console and the lock screen use the same two marks.
 
 Two things show only when they matter: a red dot with a timer while the screen is being recorded, and **PERF** in
 [performance mode](../guides/games.md#give-the-game-everything). The tray has room for 3 icons beside the clock. A count such as `+2` holds the rest,
@@ -100,14 +100,14 @@ Each one opens from its reading. If that has left the bar, its command opens it 
 <!-- facts: panels -->
 | Panel | Opens from | What's in it | Command |
 |---|---|---|---|
-| **MEDIA** | **PLAYING**, **PAUSED**, **NOT PLAYING** | The players you used last, one for music and one for video. | `digitalis quick media` |
+| **MEDIA** | **PLAYING**, **PAUSED**, **NOT PLAYING** | Everything that plays or is paused, each with its buttons. | `digitalis quick media` |
 | **AI** | **CLAUDE**, **LLM** | How much of your Claude plan is used, and the models in Ollama. | `digitalis quick ai` |
 | **SYSTEM** | **CPU**, **MEM**, **TEMP**, **GPU** | Processor, memory, disk, GPUs and network, with the last minute drawn. | `digitalis quick system` |
 | **BLUETOOTH** | **BT** | Your devices, and the ones nearby to pair. | `digitalis quick bluetooth` |
 | **NETWORK** | **NET** | The connection, and the Wi-Fi networks in reach. | `digitalis quick network` |
-| **SOUND** | **VOL** | Volume, microphone, devices, and a slider for each program. | `digitalis quick audio` |
+| **SOUND** | **VOL** | Volume, microphone, devices, and a slider for each app. | `digitalis quick audio` |
 | **DISPLAY** | **BRT**, **PERF**, the mode | Brightness, mode, wallpaper, screen effect, window gaps and performance mode. | `digitalis quick display` |
-| **LIGHTING** | **KBD** | The layers on the keyboard, their brightness and speed. | `digitalis quick lighting` |
+| **KEYBOARD LIGHTING** | **KBD** | The layers on the keys, their brightness and speed. | `digitalis quick lighting` |
 | **POWER** | **BAT**, the power button | The battery, the power profile, idle times, and leaving the session. | `digitalis quick power` |
 | **TIME** | the clock | A calendar, the time zone and Do not disturb. | `digitalis quick calendar` |
 <!-- /facts -->
@@ -159,9 +159,13 @@ If you click through the modes on the bar, the panel holds back until you stop. 
 
 The clock opens **TIME**: a calendar, with buttons for month and year on `Tab`, the time zone, and seconds. [*Do not disturb*](../guides/settings.md#quiet-the-notifications) is here too, and *World clocks, alarms and timers* opens GNOME Clocks.
 
-### Lighting
+<a id="lighting"></a>
 
-**KBD** opens **LIGHTING**, on a [keyboard Digitalis can light](../guides/keyboard-lights.md). Combine layers, and set their brightness and speed.
+### Keyboard lighting
+
+**KBD** opens **KEYBOARD LIGHTING**, on a [keyboard Digitalis can light](../guides/keyboard-lights.md). Combine layers under **BACKGROUND** and
+**ON TOP**, and set their **BRIGHTNESS** and **SPEED**. The mode, whose colours every layer but *Rainbow* takes, is in
+[**DISPLAY**](#display).
 
 ### System
 
@@ -173,8 +177,11 @@ screen is locked or off. Clock speeds and the disk are read only while you look.
 | `CPU 4%` | How busy all cores are together |
 | `MEM 32%` | How much memory is taken, by what the system says is still available |
 | `TEMP 61°` | The processor, in °C |
-| `IGPU 18%` | The integrated GPU, if its driver is Intel's `i915` or `xe` |
+| `IGPU 18%` | How much of the integrated GPU is used, if its driver is Intel's `i915` or `xe` |
 | `DGPU off` | The second graphics card (the discrete GPU). It's `GPU` if there is no `IGPU` beside it |
+
+The figure for the integrated GPU is the load of its busiest engine, so 100 % means that it has no more to give. It counts work, not the time that the
+GPU was awake.
 
 For the discrete GPU, `off` means asleep, which is good news for the battery. A figure is its load. `on` is awake without a load to read, usually
 because nothing is using it. A dash means its state couldn't be read.
@@ -217,7 +224,7 @@ down. Digitalis filters the symbols and reloads around the rest. Icons for `widg
 
 **Readings that hold still.** Each has 8 px on both sides, and a hairline 4 px more. That is set in `templates/waybar-style.css`, never as a minimum
 width on one reading. System and network keep room for 2 digits. A wider figure gets its room at once and gives it back after 30 seconds. **BAT**
-never hides, so it ends its group and its mark stays in one place. The marks are drawings in `assets/marks`, and change when the kernel reports the
+never hides, so it ends its group and its mark stays in one place. The marks are characters of the icon font, and change when the kernel reports the
 charger.
 
 **Under the windows, not over them.** An overlay can swallow the end of a title bar drag. `Super+Z` lifts the same bar for a while. To stay visible

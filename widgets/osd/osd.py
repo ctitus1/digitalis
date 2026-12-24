@@ -685,9 +685,9 @@ class Osd(Gtk.Application):
 
         `warn` sets the figure in the warning colour, for over 100 % and for caps lock on.
         """
-        names = {"vol": "VOLUME", "brt": "BRIGHTNESS", "mic": "MICROPHONE", "caps": "CAPS LOCK", "disp": "DISPLAY", "scratch": "SCRATCHPAD"}
-        # OFF is the other screen's, so say that here: there is no name beside it.
-        self.tab.set_label("SECOND SCREEN" if kind == "disp" and value == "OFF" else names[kind])
+        names = {"vol": "VOLUME", "brt": "BRIGHTNESS", "mic": "MICROPHONE", "caps": "CAPS LOCK", "disp": "SCREENS", "scratch": "SCRATCHPAD"}
+        # OFF and NONE are the second screen's. A resolution has the screen's name beside it.
+        self.tab.set_label("SECOND SCREEN" if kind == "disp" and not value[:1].isdigit() else names[kind])
         self.value.set_label(value)
         self.model.set_visible(kind == "disp" and value[:1].isdigit() and bool(self.model.get_label()))
         # A figure is in the mono font, and a word (MUTED, ON) in the capitals of the tab.

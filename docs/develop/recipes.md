@@ -228,7 +228,7 @@ class Uptime(Panel):
 In `widgets/common/panels.py`:
 
 ```diff
-     PanelInfo("lighting", "LIGHTING", 400, (("KBD", "KBD"),), "The layers on the keyboard, their brightness and speed."),
+     PanelInfo("lighting", "KEYBOARD LIGHTING", 440, (("KBD", "KBD"),), "The layers on the keys, their brightness and speed."),
 +    PanelInfo("uptime", "UPTIME", 400, (), "How long the computer has been on, and its kernel."),
 ```
 
@@ -252,8 +252,8 @@ In `config/hypr/scripts/dg.sh`:
 In `lib/digitalis/commands.py`:
 
 ```diff
--        lighting, system, ai, media, or calendar for the time.
-+        lighting, uptime, system, ai, media, or calendar for the time.
+-        lighting for the keyboard, system, ai, media, or calendar for the time.
++        lighting for the keyboard, uptime, system, ai, media, or calendar for the time.
 ```
 
 - The row in `panels.py` has the name, the title, the width in pixels, the readings that drop it, and what it's for. Its place is that on the bar.
@@ -617,17 +617,6 @@ In `lib/digitalis/commands.py`:
 +        "Have it say now how long the computer has been on."),
 ```
 
-In `lib/digitalis/session.py`:
-
-```diff
--from .residents import cmd_hud, cmd_modal, cmd_overview, cmd_quick, cmd_shot, cmd_thaw, cmd_zones
-+from .residents import cmd_hud, cmd_modal, cmd_overview, cmd_quick, cmd_shot, cmd_thaw, cmd_uptime, cmd_zones
-@@
-     if st.get("zones", True):
-         begin(cmd_zones, ["start"])
-+    begin(cmd_uptime, ["start"])
-```
-
 In `tests/core/test_protocol.py`:
 
 ```diff
@@ -635,7 +624,7 @@ In `tests/core/test_protocol.py`:
 +        "uptime.sock": compared(REPO / "widgets/uptime/uptime.py", "command", "said[0]"),
 ```
 
-- With this record, `service()` starts and stops it, the watch starts it again, and `digitalis doctor` asks it for a `ping`.
+- With this record, the session starts it, `service()` restarts and stops it, the watch starts it again, and `digitalis doctor` asks it for a `ping`.
   `stop` leaves a mark, so the watch lets it be.
 - `loads` are the folders whose code it runs. That's how `tools/dev reload` knows that it needs a restart.
 - `test_protocol.py` compares the words of the table with those that `command()` knows and those that are sent.
@@ -653,7 +642,7 @@ If it draws something, four more rules hold:
 4. Take `widget()` for its record in `services.py`. It then gets a widget's environment, and `SIGUSR2` after a mode switch. Add it to the `USR2` row of
    `SIGNALS` in `protocol.py`, and read the style sheet again in `resident.on_signal(signal.SIGUSR2, self.restyle, stay=True)`.
 
-If it can be switched off, keep that in [a setting](#add-a-setting), name it as `setting` in the record, and ask for it in `cmd_session`.
+If it can be switched off, keep that in [a setting](#add-a-setting) and name it as `setting` in the record.
 
 See it: `tools/dev run widgets/uptime/uptime.py`. Test it: `tools/check.sh core`, and with the others in a sealed session, `tests/session/test_residents.py`.
 

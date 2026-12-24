@@ -2,7 +2,7 @@
 
 Press `Super+Alt+W` for the wallpaper manager, and drop the file on it. When it's ready, it's your wallpaper.
 
-<img src="../images/manager.webp" alt="In the wallpaper manager, a click on a scene changes the desktop at once. Then a video of sea nettles is picked, and two effects are tried on it" width="100%">
+<img src="../images/manager.avif" alt="In the wallpaper manager, a click on a scene changes the desktop at once. Then a video of sea nettles is picked, and two effects are tried on it" width="100%">
 
 ## Add a file
 

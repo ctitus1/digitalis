@@ -93,10 +93,10 @@ def test_what_is_started_is_known_again() -> None:
     """
     starts = {"modal": dg.cmd_modal, "quick": dg.cmd_quick, "hud": dg.cmd_hud, "overview": dg.cmd_overview, "osd": dg.cmd_osd,
               "zones": dg.cmd_zones, "thaw": dg.cmd_thaw, "snap": dg.cmd_shot, "menu": dg.cmd_menus, "wall": dg.cmd_wall,
-              "keys": lambda _a: dg.cmd_keys([]), "kbd": lambda _a: dg.kbd_begin({}),
+              "keys": lambda _a: dg.cmd_keys([]), "kbd": lambda _a: dg.kbd_start(),
               "auth": lambda _a: dg.spawn(*dg.AUTH_AGENT)}    # as its supervisor does, auth_watch
-    real = dg.widget_env, dg.kbd_probe                        # they ask the machine's GPUs and keyboard
-    dg.widget_env, dg.kbd_probe = dict, lambda: {"writable": True}
+    real = dg.widget_env, dg.kbd_probe, dg.kbd_present        # they ask the machine's GPUs and keyboard
+    dg.widget_env, dg.kbd_probe, dg.kbd_present = dict, lambda: {"writable": True}, lambda: True
     try:
         for name, start in starts.items():
             dg.spawned.clear()
@@ -104,7 +104,7 @@ def test_what_is_started_is_known_again() -> None:
             argv = list(dg.spawned[0])
             assert dg.runs(name, argv) and os.path.isfile(argv[1]), (name, dg.spawned)
     finally:
-        dg.widget_env, dg.kbd_probe = real
+        dg.widget_env, dg.kbd_probe, dg.kbd_present = real
     modal = str(dg.REPO / "widgets" / "common" / "modal.py")
     assert not dg.runs("modal", ["python3", modal, "sync"]) and not dg.runs("modal", ["python3", modal])
     # a watcher that is up is left alone by a start, hours later too, and ended by a stop

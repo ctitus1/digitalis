@@ -16,21 +16,22 @@ one.
 ## Change the colour
 
 Press `Super+T` with a terminal open. The text that's already in it changes with everything else, which is the quickest way to see what a mode is
-here. After <!--n:modes-->6<!--/n--> presses you're back at the colour you started with, or after a few more once you've saved modes of your own.
+here. After <!--n:modes-->6<!--/n--> presses you're back at the mode you started with, or after a few more once you've saved modes of your own.
 
-For a colour that isn't among them, rest the pointer on the mode's name at the right end of the bar, pick **CUSTOM** and drag.
+For a colour that isn't among them, rest the pointer on the mode's name at the right end of the bar. In the **DISPLAY** panel, pick **CUSTOM** and drag
+the slider.
 
 ## Put some music on
 
 Play anything and look at the wallpaper: bass falls on the left, treble on the right. It hears whatever the computer is playing, so a film or a game
 will do as well, and the microphone isn't involved.
 
-`Super+Shift+W` goes to the next wallpaper. There are <!--n:scenes-->7<!--/n--> scenes, and each does something else with the same music. If you'd
+`Super+Shift+W` goes to the next wallpaper. There are <!--n:scenes-->9<!--/n--> scenes, and each does something else with the same music. If you'd
 rather have peace, `Super+W` turns the wallpaper off, and on again.
 
 ## Rest on a reading
 
-Leave the pointer on **VOL** for a moment and the Sound panel drops. Now slide along the bar: the panel changes as you go, and that's how you find out
+Leave the pointer on **VOL** for a moment and the **SOUND** panel drops. Now slide along the bar: the panel changes as you go, and that's how you find out
 what is there. Move away from it and it closes.
 
 While you only rest on it, your window still has the keyboard. Click the reading if you want to use the panel from the keyboard, and press `Esc` to

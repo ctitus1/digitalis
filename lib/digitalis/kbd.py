@@ -99,6 +99,7 @@ def kbd_start() -> None:
     """Start the daemon with the saved layers, if the keyboard is there and may be written to."""
     if kbd_present() and kbd_probe().get("writable"):
         kbd_run(load_state(sure=True)["kbd"])
+        signal_proc("waybar", signal.SIGRTMIN + BAR_KBD)     # the bar may have asked before it was up
 
 
 # Vendor and product of the MSI MysticLight controller that widgets/kbd drives.

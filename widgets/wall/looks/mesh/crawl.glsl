@@ -7,6 +7,7 @@
 //! motion always
 //! cost medium
 //! group code
+//! use stage
 //! param rows   float 10.0 48.0 18.0 "Row density"
 //! param speed  float 0.2 2.0 1.0    "Speed"
 //! param rest   float 0.0 1.0 0.3    "Resting code"
@@ -18,23 +19,9 @@
 // whatever way the camera looks. The streams are the code rain's, two layers in a column, and every
 // cell keeps a dim glyph at rest. Music: each height's streams run at its band's level, bass at the
 // feet. A kick swaps every glyph and sends a bright front up from the floor.
-uniform float uFloor, uTop, uFloorOn;
-uniform vec3 uFH0, uFH1, uFH2, uEye;
-uniform vec2 uFoot;
+uniform vec3 uEye;
 
 #ifdef FRAGMENT
-bool floorAt(vec2 uv, out vec2 xz) {
-    vec3 q = vec3(uv * 2.0 - 1.0, 1.0);
-    float w = dot(uFH2, q);
-    xz = vec2(dot(uFH0, q), dot(uFH1, q)) / w;
-    return uFloorOn > 0.5 && w > 0.0;
-}
-float gridLine(vec2 g, float spacing) {
-    vec2 c = g / spacing;
-    vec2 w = max(fwidth(c), vec2(1e-4));
-    vec2 a = abs(fract(c - 0.5) - 0.5) / w;
-    return (1.0 - clamp(min(a.x, a.y), 0.0, 1.0)) * (1.0 - smoothstep(0.12, 0.45, max(w.x, w.y)));
-}
 // A glyph of the atlas at `local` (0..1, y down) with the given slopes (cells per screen pixel).
 // With the surface's own slopes it is sharp up close and filtered far away.
 float atlasGlyph(float g, vec2 local, vec2 dx, vec2 dy) {
@@ -75,16 +62,7 @@ void main() {
     vec2 dx = dFdx(c), dy = dFdy(c);
     vec3 col;
     if (g.w <= 0.0) {
-        col = mix(uBg, uBg2, uv.y * 0.55);
-        vec2 p;
-        if (floorAt(uv, p)) {
-            float fade = exp(-length(p) * 0.25);
-            col = mix(col, uN3, gridLine(p, 0.25) * 0.6 * fade);
-            col = mix(col, uN5, gridLine(p, 1.0) * 0.5 * fade);
-            vec2 q = p / max(uFoot * 1.15, vec2(0.05));
-            col *= 1.0 - 0.45 * exp(-dot(q, q) * 1.5);
-        }
-        outColor = vec4(finish(col), 1.0);
+        outColor = vec4(finish(mix(stage(uv, uP_react), uA7, fringe(uv))), 1.0);
         return;
     }
     vec4 a = texture(uGaux, uv);
@@ -100,7 +78,7 @@ void main() {
     float t0 = stream(colId, 0.0, -id.y, flow, rows, hd0);
     float t1 = stream(colId, 1.0, -id.y, flow * 0.8, rows, hd1) * 0.7;
     float tr = max(t0, t1), head = max(hd0 * step(0.001, t0), hd1 * step(0.001, t1));
-    float loud = 0.35 + 1.4 * musicLevel(h, uP_react, 0.65 / 1.4);
+    float loud = 0.55 + 1.1 * musicLevel(h, uP_react, 0.68);
     tr *= loud;
     // A kick: a front of fresh glyphs climbing from the floor.
     float front = musicRing(h, 1.6, 0.07, 3.0, uP_react);
@@ -115,25 +93,25 @@ void main() {
     // or at grazing angles.
     float cellPx = 1.0 / max(max(length(vec2(dx.y, dy.y)), length(vec2(dx.x, dy.x)) * 0.62), 1e-4);
     float sharp = smoothstep(3.0, 6.5, cellPx);
-    ink = mix(0.16, ink, sharp);
+    ink = mix(0.10, ink, sharp);
     // The skin under the code: dark, shaped by the key light and the sky.
     float lit = clamp(0.75 * a.r + 0.25 * (0.5 + 0.5 * nw.y), 0.0, 1.0);
-    col = mix(uBg, uN4, lit * lit * 0.7);
+    col = mix(uBg * 0.8, uN4, lit * lit * 0.75);
     float shade = 0.55 + 0.45 * lit;            // (the code gives its own light: the shadow side dims it, never blacks it out)
     // Resting code, a faint glow where a stream runs, its tail, then its head. The accent's steps
     // are a7 (dim), a9 (the accent), a11 (bright text) and a12 (nearly white).
-    vec3 tail = uP_ink < 0.5 ? (tr < 0.5 ? mix(uA7, uAcc, tr * 2.0) : mix(uAcc, uHead, tr * 2.0 - 1.0))
+    vec3 tail = uP_ink < 0.5 ? lightInk(0.12 + 0.68 * tr)
                              : cmap(0.45 + 0.55 * tr);
-    col = mix(col, uP_ink < 0.5 ? uA7 : cmap(0.35), ink * uP_rest * shade);
+    col = mix(col, uP_ink < 0.5 ? mix(uN7, uA7, 0.45) : cmap(0.35), ink * min(uP_rest * 2.4, 1.0) * shade);
     // The glow along a stream, soft across the column. Its tail is read at the pixel's own row, not
     // the cell's, so that no boxes show.
     float hg0, hg1;
     float glow = max(stream(colId, 0.0, -c.y + 0.5, flow, rows, hg0), 0.7 * stream(colId, 1.0, -c.y + 0.5, flow * 0.8, rows, hg1)) * loud;
-    col += tail * glow * (1.0 - pow(abs(local.x - 0.5) * 2.0, 2.0)) * 0.08 * shade * uShow;
-    col = mix(col, tail, ink * smoothstep(0.0, 0.25, tr) * (0.75 + 0.25 * shade) * uShow);
+    col += tail * glow * (1.0 - pow(abs(local.x - 0.5) * 2.0, 2.0)) * 0.05 * shade * sharp * uShow;
+    col = mix(col, tail, ink * smoothstep(0.0, 0.2, tr) * uShow);
     col = mix(col, uA12, ink * head * (0.7 + 0.3 * shade) * uShow);
     col = mix(col, uHead, ink * clamp(front, 0.0, 1.0) * 0.9);
-    // The outline: fresnel in the accent's dim step.
-    col = mix(col, uA7, pow(a.g, 4.0) * 0.5);
+    vec2 o = outline(uv, g, 0.0);
+    col = mix(col, uA7, o.x);
     outColor = vec4(finish(col), 1.0);
 }

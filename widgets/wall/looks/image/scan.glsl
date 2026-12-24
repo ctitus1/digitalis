@@ -7,6 +7,7 @@
 //! motion always
 //! cost medium
 //! group points
+//! use tone
 //! param relief   float 0.0 1.0 0.5  "Relief"
 //! param density  float 0.25 1.0 1.0 "Point density"
 //! param parallax float 0.0 1.0 0.5  "Camera sway"
@@ -93,7 +94,12 @@ void main() {
     // Bright returns are larger as well as nearer: they close up into a surface, and dark ones thin
     // out.
     gl_PointSize = clamp(mix(2.0, 3.7, l) * uPx * near * near, 1.2, 5.5 * uPx);
-    vCol = vec4(cmap(0.2 + 0.8 * l), (0.5 + 0.5 * l) * uShow);
+    // A laser line goes down the picture every six seconds. What it has just passed is bright and cools.
+    float since = fract(uTime / 6.0 - (1.0 - uv.y) * 0.8) * 6.0;
+    float hot = exp(-since * 1.6) * uShow;
+    float x = deepen(l);
+    vCol = vec4(mix(slate(0.10 + x), tone(0.32 + 0.62 * x + 0.3 * hot), smoothstep(0.02, 0.2, x * (1.0 + 2.0 * hot) + 0.05 * hot)),
+                clamp(0.4 + 0.8 * x + (0.1 + x) * hot, 0.0, 1.0) * uShow);
 }
 //! fragment
 in vec4 vCol;

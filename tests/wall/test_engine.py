@@ -449,7 +449,7 @@ def paused_step(root, clip, late: bool) -> None:
     step()
     at_rest("stepped twice")
     # behind a game nothing is loaded; the still comes once the screen is seen again
-    game = {"full": True, "veiled": True, "glass": False, "special": False, "off": False}
+    game = {"full": True, "glass": False, "special": False, "off": False}
     app._apply_env({"battery": False, "mons": {"A": game}})
     for _ in range(3):
         step()
@@ -611,7 +611,7 @@ def around(root) -> None:
     import wall
     app = _engine.app(scene="rain")
     wall.RUN.mkdir(exist_ok=True)
-    full = {"full": True, "veiled": True, "glass": False, "special": False, "off": False}
+    full = {"full": True, "glass": False, "special": False, "off": False}
     app._take_env({"battery": False, "mons": {"A": full}})
     area = _engine.Area(app)
     assert app.area_fps(area) == 2.0

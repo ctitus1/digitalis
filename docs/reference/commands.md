@@ -150,6 +150,8 @@ Rain · Spectrum    rain|spectrum
 Rain · Equaliser   soundbar|equaliser|equalizer|eq
 LiDAR · City       lidar|city
 LiDAR · Highway    highway|hwy
+Sound · City       sound-city
+Sound · Highway    sound-highway
 LiDAR · Descent    descent|mountain
 Circuit · Signal   signal|circuit|board
 Field · Solar Wind field|solarwind
@@ -283,7 +285,7 @@ login.
 <!-- facts: commands group="Keyboard lighting" -->
 | Command | What it does |
 |---|---|
-| `digitalis kbd [status]` | What the keyboard's lights are doing, as JSON. |
+| `digitalis kbd [status]` | What the keyboard lighting is doing, as JSON. |
 | `digitalis kbd LAYER[+LAYER…]` | Light the keys of an MSI MysticLight keyboard (USB 0db0:1605). |
 | `digitalis kbd toggle LAYER` | Add a layer, or take it off if it's on. |
 | `digitalis kbd off` | Darken the keys. |
@@ -383,8 +385,8 @@ A second time, each of these closes what it opened. The pages behind them: [bar 
 
 **`digitalis quick [PANEL]`**
 
-Open or close one of the bar's panels. It's the sound panel unless you name another: audio, display, network, bluetooth, power, lighting, system, ai,
-media, or calendar for the time.
+Open or close one of the bar's panels. It's the sound panel unless you name another: audio, display, network, bluetooth, power, lighting for the
+keyboard, system, ai, media, or calendar for the time.
 
 A panel that dropped because the pointer rests there stays open.
 

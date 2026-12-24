@@ -8,14 +8,15 @@
 //! motion clip
 //! cost light
 //! group glitch
+//! use tone
 //! param axis  enum  x,y,radial,luma x "Split by"
 //! param depth int   4 32 24          "Frames"
-//! param react float 0.0 1.0 0.0      "Music"
+//! param react float 0.0 1.0 0.4      "Music"
 
 // A pixel shows the frame that is as old as its place along the axis: now at the left and `depth`
 // frames ago at the right, or by the distance from the centre, or by brightness. The frames are
 // uPast, a quarter of the screen's size, and it blends between two of them. The clip's own hues
-// would be a second accent, so colour says how old a pixel is: greys for now, the colormap for the
+// would be a second accent, so colour says how old a pixel is: greys for now, the accent for the
 // past. Music: a kick sends a ripple of fresh frames along the axis.
 
 //! pass show screen
@@ -28,6 +29,8 @@ void main() {
     float age = clamp(a * (uP_depth - 1.0) * (1.0 - 0.6 * ripple), 0.0, uP_depth - 1.0);
     float l = mix(past(uv, floor(age)).a, past(uv, floor(age) + 1.0).a, fract(age));
     float old = age / max(uP_depth - 1.0, 1.0);
-    vec3 col = mix(mix(uBg, uFg, 0.08 + 0.8 * l), cmap(l), 0.2 + 0.8 * old);
+    float x = deepen(l);
+    vec3 col = mix(slate(0.02 + 0.95 * x), tone(0.03 + x), smoothstep(0.05, 0.6, old));
+    col = mix(col, uHead, 0.35 * min(ripple, 1.0) * x);
     outColor = vec4(finish(col), 1.0);
 }

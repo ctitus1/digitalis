@@ -3,82 +3,57 @@
 //! about "The picture written in falling code, with the densest characters where it's bright."
 //! sources feed mesh
 //! needs image
-//! scale 0.25
+//! scale 0.5
 //! motion always
 //! cost light
 //! group code
+//! use rain letters
 //! param density float 0.2 1.0 0.6 "Density"
 //! param trail   float 0.0 1.0 0.5 "Trail length"
 //! param react   float 0.0 1.0 0.5 "Music"
 //! param ink     enum  accent,fg accent "Ink"
 //! param invert  bool  off "Invert"
 
-// Two passes, as in the code rain. The first has a texel a cell: its glyph, brightness and whether
-// it is a head. The screen pass looks that up and samples the atlas. The glyph comes from the ramp,
-// which sorts glyphs by their ink, so bright parts get dense ones. A stream of rain lights a cell
-// and swaps its glyph; `trail` is its length. Music: a column falls faster with its band
-// (musicClock), and a kick flashes patches and swaps glyphs.
+// The Rain scene, with the picture standing in it (lib/letters.glsl). A letter's brightness and its
+// glyph come from the picture around it, and its strokes take the picture's light pixel by pixel, so
+// that an outline is finer than a letter. Music: a column falls faster with its band and gets more
+// streams, and a kick lights patches and changes letters.
 
-const float ROWS_PER_S = 9.0;
-float stream(float col, float layer, float row, float rows, float flow, out float head) {
-    float s = col * 1.7 + layer * 31.7;
-    float sp = mix(0.55, 1.35, h11(s));
-    float len = mix(7.0, 22.0, h11(s + 3.1)) * mix(0.3, 1.6, uP_trail);
-    float span = rows + 30.0 + 70.0 * h11(s + 7.7);
-    float d = mod(flow * sp + h11(s + 5.3) * span, span) - row;
-    head = 0.0;
-    if (d < 0.0 || d >= len) return 0.0;
-    head = d < 1.0 ? 1.0 : 0.0;
-    return pow(1.0 - d / len, 1.3);
+float longer() { return uP_trail * 2.0; }
+float seen(float l) { return uP_invert > 0.5 ? 1.0 - l : l; }
+// The picture at a place on the screen, over cells of `tall` px: x how much of it stands here, y how
+// bright it is. What is brighter than its surroundings counts for more, so that shapes stand out of
+// a grey clip too.
+vec2 pictureAt(vec2 at, float tall) {
+    vec2 uv = clamp(panelUV(at / uScreen), 0.0, 1.0);
+    float lod = srcLodFor(tall), l = seen(srcLod(uv, lod).a), near = seen(srcLod(uv, lod + 1.5).a),
+          far = seen(srcLod(uv, lod + 3.5).a);
+    float t = clamp(l + 1.1 * (l - far), 0.0, 1.0), lo = 0.46 - 0.42 * uP_density;
+    return vec2(smoothstep(lo, lo + 0.45, t), smoothstep(0.12, 0.92, t + 2.0 * (l - near)));
 }
 
-//! pass cells cells
+//! pass letters 640x288 float
 void main() {
     vec2 id = floor(gl_FragCoord.xy);
-    vec2 c = cellSize();
-    vec2 uv = panelUV((id + 0.5) * c / uScreen);
-    float b = srcLod(clamp(uv, 0.0, 1.0), srcLodFor(c.x)).a;
-    if (uP_invert > 0.5) b = 1.0 - b;
-    float lo = 0.55 - 0.45 * uP_density;
-    float pic = smoothstep(lo, 0.95, b);                    // how much of the picture this cell holds
-    float rows = uScreen.y / c.y, row = rows - id.y;
-    float x = clamp((id.x + 0.5) / uCellGrid.x, 0.0, 1.0);
-    float lv = musicLevel(x, uP_react, 0.0);
-    float flow = musicClock(x, uP_react) * ROWS_PER_S;      // (one band a column: its streams keep together)
-    float hd;
-    float tr = stream(id.x, 0.0, row, rows, flow, hd) * step(0.01, uP_trail);
-    float head = hd * step(0.01, uP_trail);
-    // The picture's glyph, from the ramp by its brightness. It changes now and then, and on a kick
-    // for a share of the cells as large as Music. The share is another one for each kick.
-    float kid = musicKickId();
-    float swap = floor(uTime * mix(0.15, 0.9, h21(id * 1.31)) + h21(id) * 7.0);
-    swap += step(h21(id * 2.3 + kid * 17.0), 0.6 * music(uP_react)) * kid * 91.0;
-    float g = rampGlyph(max(b, 0.15), h21(id + swap));
-    // A stream has a glyph of its own where it passes a dark part.
-    float rg = floor(h21(id + floor(uTime * mix(0.5, 2.0, h21(id * 0.7)))) * uGlyphs);
-    // A kick's flash, in patches that drift down where this column's band is loud. Its level is
-    // taken relative to what Music allows, so that the kick alone has Music's share.
-    float loud = lv / max(music(uP_react), 1e-3);
-    float onset = musicKick(uP_react) * loud * smoothstep(0.35, 0.8, vnoise(vec2(id.x * 0.22, (row - uTime * ROWS_PER_S * 0.6) * 0.09)));
-    // Most of a stream is bright and in the ink, as in the rains, and not a grey trace.
-    float lit = step(0.01, tr) * min((0.35 + 0.65 * tr) * (1.0 + 0.3 * lv), 1.0);
-    float bright = max(pic * (0.55 + 0.45 * b + 0.5 * onset), lit * uShow);
-    bright = min(1.0, bright + tr * pic * 0.35 * uShow);
-    outColor = vec4(pic > 0.08 ? g : rg, bright, head * uShow, clamp(pic * 0.85 + (0.4 + 0.5 * tr) * step(0.01, tr) + onset * 0.5, 0.0, 1.0));
+    bool near = nearLetter(id);
+    vec2 c = near ? nearCell() : smallCell();
+    if (any(greaterThan(id * c, uScreen))) { outColor = vec4(0.0); return; }
+    vec2 p = pictureAt((id + 0.5) * c, c.y);
+    if (!near && p.x > 0.06) { outColor = writtenLetter(id, p.x, p.y, longer(), uP_react); return; }
+    outColor = rainLetter(id, near, 1.0 - smoothstep(0.03, 0.12, p.x), longer(), uP_react);
 }
 
 //! pass show screen
 void main() {
-    vec2 frag = gl_FragCoord.xy;
-    vec2 c = cellSize();
-    vec2 id = floor(frag / c);
-    vec2 local = fract(frag / c);
-    local.y = 1.0 - local.y;
-    vec4 k = texelFetch(uPass_cells, ivec2(id), 0);
-    float g = glyphAt(k.x, local, 22.0 * uPx);
-    vec3 ink = uP_ink < 0.5 ? uAcc : uFg;
+    vec2 frag = gl_FragCoord.xy, small = smallCell(), big = nearCell();
+    vec2 uv = panelUV(vUV);
+    vec3 ink = uP_ink < 0.5 ? uAcc : uN10, hot = uP_ink < 0.5 ? uHead : uFg;
+    vec4 k = texelFetch(uPass_letters, ivec2(frag / small), 0);
+    float l = seen(src(uv).a), cell = seen(srcLod(uv, srcLodFor(small.y)).a);
     vec3 col = mix(uBg, uBg2, vUV.y * 0.6);
-    col = mix(col, mix(uN9, ink, k.w), g * k.y);
-    col = mix(col, uHead, g * k.z * 0.9);
+    // A little of the picture's light on the ground behind the letters holds a shape together.
+    if (k.w >= 0.0) col = mix(col, ink, 0.13 * k.y * smoothstep(0.1, 0.9, l));
+    col = drawLetter(col, k, frag, small, ink, hot, clamp(1.05 + 2.4 * (l - cell), 0.15, 1.5));
+    col = drawLetter(col, texelFetch(uPass_letters, ivec2(frag / big) + ivec2(0, int(nearRow())), 0), frag, big, ink, hot, 1.0);
     outColor = vec4(finish(col), 1.0);
 }

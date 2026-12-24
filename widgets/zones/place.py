@@ -25,9 +25,9 @@ from common import env, xpopup  # noqa: E402
 hypr, hj, ask, batch = ipc.request, ipc.get, ipc.ask, ipc.batch     # for those that place windows
 
 # The windows without a title bar: keep these equal to the rules in templates/hypr-plugins.conf.
-# They are the boot sequence, the drop-down terminal while it floats, and picture-in-picture, which
-# only its title shows (as browsers write it in English and German).
-NO_BAR = ("digitalis.boot",)
+# They are the boot sequence, the wallpaper manager, the drop-down terminal while it floats, and
+# picture-in-picture, which only its title shows (as browsers write it in English and German).
+NO_BAR = ("digitalis.boot", "digitalis.wallpaper")
 NO_BAR_FLOATING = ("digitalis.dropdown",)
 PIP = re.compile(r"^(Picture.in.[Pp]icture|Bild.im.Bild)$")
 THAW_CLASS = "digitalis-thaw"           # widgets/thaw's 1 x 1 window, there for 10 ms

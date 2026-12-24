@@ -63,11 +63,11 @@ If you haven't seen it yet, the [README](../README.md) shows it moving. If you'v
 
 | Page | What's in it |
 |---|---|
-| [Change the colour of everything](guides/colour.md) | `Super+T` goes to the next mode: bar, windows, terminals, icons, wallpaper and keyboard, all in about a third of a second. |
+| [Change the colour of everything](guides/colour.md) | `Super+T` goes to the next mode: bar, windows, terminals, icons and wallpaper, all in about a third of a second. |
 | [Use your own video or 3D model as the wallpaper](guides/wallpapers.md) | Press `Super+Alt+W` for the wallpaper manager, and drop the file on it. When it's ready, it's your wallpaper. |
 | [Change a shortcut, the touchpad or the keyboard layout](guides/shortcuts-and-input.md) | All of it goes in one file, `~/.config/hypr/local.conf`. Hyprland reads it after its own settings, it takes effect when you save it, and no update writes over it. |
 | [Set up the terminal, shell and editor](guides/terminal.md) | Change the mode and everything already printed in the terminal changes with it: old prompts, listings, the greeting. Neovim, btop and Claude Code follow too. |
-| [Light up an MSI keyboard (experimental)](guides/keyboard-lights.md) | The keys take the mode's colour, move with your music and ripple as you type. It works on one family of keyboards: MSI's with 26 MysticLight zones (USB `0db0:1605`). |
+| [Keyboard lighting on an MSI laptop (experimental)](guides/keyboard-lights.md) | The keys glow, move with your music and ripple as you type. It works on one family of keyboards: MSI's with 26 MysticLight zones (USB `0db0:1605`). |
 | [Put the rain on the boot and login screens](guides/boot-screens.md) | The code rain can begin at the boot menu and still be falling at the login screen. |
 | [Add a reading, a panel or a menu row of your own](guides/extend.md) | A script of yours can put a reading on the bar, twenty lines of Python give it a panel, and a JSON file adds rows to the Digitalis menu. |
 | [Make another app follow the colour](guides/theme-an-app.md) | Any app that reads its colours from a file can follow the mode. You write a template, and Digitalis writes the file at each change. |

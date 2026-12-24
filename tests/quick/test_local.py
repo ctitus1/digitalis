@@ -35,12 +35,12 @@ app, registry = panels("app"), panels("registry")
 
 # every name a panel could use when they were all in one file (quick.py up to 2026-12-21)
 NAMES = """
-_art_worker _builder _DRM _env _OLLAMA_OPENER _wall_lib act AGENT_PATH AGENT_XML AHEAD_MS AI AIM_DY AIM_MS AIM_REACH
+_art_worker _builder _env _OLLAMA_OPENER _wall_lib act AGENT_PATH AGENT_XML AHEAD_MS AI AIM_DY AIM_MS AIM_REACH
 AIM_SLOPE annotations ANSI Arm ART ART_ASKED ART_JOBS ART_THREAD ART_WAKE Audio AUDIO_FILES BAR_ORDER bg Bluetooth
-box BROWSERS BUILTIN_MODES busy_pct button Cached cairo Calendar CLAUDE_CACHE clear CLOSES CONF COVERS ctypes CURRENT default_iface DG DGPU dgpu Display DRAG_MARK drm_busiest drm_engine DRM_NAMES DROP_WAIT_MS DWELL_MS EXIT_MS
+box BROWSERS BUILTIN_MODES busy_pct button Cached cairo Calendar CLAUDE_CACHE clear CLOSES CONF COVERS ctypes CURRENT default_iface DG DGPU dgpu Display DRAG_MARK DROP_WAIT_MS DWELL_MS EXIT_MS
 G Gdk gi Gio GLib GLibUnix GRACE_MS Gtk Held hex_rgb HOLD_S HOME Hover HOVER_WORDS human_rate hw hypr IGPU item json
 KBD_ABOUT kbd_about KBD_ANIMATED KBD_BEDS KBD_ORDER KBD_TOPS keep Keyed kv labels last_line Latest launch LayerShell
-lbl legacy_event Lighting load_art load_local_panel load_themes LOCAL_PANEL logical Media MEDIA_PARTS MediaCard
+lbl legacy_event Lighting load_art load_local_panel load_themes LOCAL_PANEL logical Media MEDIA_PARTS MediaCard MediaCards
 mediawin meter modal mode_markup MPRIS Mpris MPRIS_PATH MUSIC_SITES name_it Network nm_split NMCLI no_tooltips note
 ollama_get ollama_url opencode_path os out OVERVIEW_MARK PALETTE palette_builder palette_mode Panel PANEL_MS PANELS
 Pango parse_vol Part Path pixels Player PLAYER_IF Power press re read Reader recursor REPO report RUN run section
@@ -76,7 +76,7 @@ def test_own_panel_and_section() -> None:
     q.on_key(None, app.Gdk.KEY_Left, 0, app.Gdk.ModifierType(0))       # MEDIA is the one before it
     assert q.current == "media"
     media = q.panels["media"]
-    (part,), card = media.parts, media.cards[0]
+    (part,), card = media.parts, media.cards.cards[""]
     assert card.title.get_text() == "Nothing playing" and card.sub.get_text() == "Open Mine" and part.heard == ["opened"]
     q.close()
     assert part.heard == ["opened", "closed"]

@@ -134,6 +134,7 @@ What several widgets share. Look here before you write a helper.
 | [`env`](../../widgets/common/env.py) | The environment of a resident widget |
 | [`hw`](../../widgets/common/hw.py) | What the machine has: GPUs and which one drives the screens, power, backlight, sensors, network |
 | [`hypr`](../../widgets/common/hypr.py) | Requests to Hyprland, and its events: the socket that `hyprctl` uses and the event socket |
+| [`igpu`](../../widgets/common/igpu.py) | How hard the integrated GPU works, and for which programs |
 | [`keep`](../../widgets/common/keep.py) | GLib callbacks that stay after an error in them |
 | [`labels`](../../widgets/common/labels.py) | The names of modes, wallpapers and effects, and how readings are written, the same everywhere |
 | [`mediawin`](../../widgets/common/mediawin.py) | Which window is playing, for the bar's title (`digitalis media focus`) and the media panel |
@@ -188,11 +189,12 @@ flowchart LR
   n3["<b>digitalis session</b>"]
   n4["<b>digitalis bar</b>"]
   n5["<b>mako</b>"]
-  n6["<b>digitalis osd</b>"]
-  n7["<b>digitalis idle apply</b>"]
-  n8["<b>wl-paste</b>"]
-  n9["<b>At every login</b><br> 1 no_perf<br> 2 render_all<br> 3 check_hyprland<br> 4 thaw start<br> 5 modal start<br> 8 apply_font_rendering<br> 9 quick start<br>10 hud start<br>11 shot start<br>12 overview start<br>13 menus start"]
-  n10["<b>If its setting is on</b><br> 6 drift_start<br> 7 wall start<br>14 zones start<br>15 kbd_begin<br>16 bootseq"]
+  n6["<b>playerctld</b>"]
+  n7["<b>digitalis osd</b>"]
+  n8["<b>digitalis idle apply</b>"]
+  n9["<b>wl-paste</b>"]
+  n10["<b>At every login</b><br> 1 no_perf<br> 2 render_all<br> 3 check_hyprland<br> 4 apply_font_rendering<br> 6 thaw start<br> 7 modal start<br> 9 quick start<br>10 hud start<br>11 shot start<br>12 overview start<br>13 menus start"]
+  n11["<b>If its setting is on</b><br> 5 drift_start<br> 8 wall on<br>14 zones start<br>15 kbd<br>16 bootseq"]
   n0 --> n1
   n0 --> n2
   n0 --> n3
@@ -201,8 +203,9 @@ flowchart LR
   n0 --> n6
   n0 --> n7
   n0 --> n8
-  n3 --> n9
+  n0 --> n9
   n3 --> n10
+  n3 --> n11
 ```
 <!-- /facts -->
 
@@ -256,7 +259,7 @@ These start only when something asks for them, and so does the wallpaper manager
 <!-- /facts -->
 
 The tables are filled from [`services.py`](../../lib/digitalis/services.py), one record for each program. `residents.service()` starts, restarts and stops by it,
-and the watch, a mode switch and the doctor read it too. The order at login is written out in `cmd_session`.
+and the watch, a mode switch and the doctor read it too. Their order in the file is the one at login.
 
 ### The session's watch
 

@@ -28,9 +28,10 @@ def test_the_charger_has_a_mark() -> None:
     from common import charge, labels
     assert {k: charge.STATES.get(k) for k in labels.BATTERY} == {
         k: {"Charging": "charging", "Full": "plugged", "Not charging": "plugged"}.get(k) for k in labels.BATTERY}
-    css = (Path(charge.MARKS).parents[1] / "templates" / "waybar-style.css").read_text()
+    bar = (Path(charge.MARKS).parents[1] / "templates" / "waybar-config.jsonc").read_text()
+    assert "\uf0e7</span>" in bar and "\uf1e6</span>" in bar
     for name in set(charge.STATES.values()):
-        assert (charge.MARKS / f"{name}-symbolic.svg").is_file() and f"assets/marks/{name}-symbolic.svg" in css, name
+        assert (charge.MARKS / f"{name}-symbolic.svg").is_file(), name
 
 
 if __name__ == "__main__":

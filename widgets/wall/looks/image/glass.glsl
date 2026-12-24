@@ -7,6 +7,7 @@
 //! motion clip
 //! cost light
 //! group optics
+//! use tone
 //! param ribs    float 8.0 96.0 36.0 "Ribs"
 //! param bend    float 0.0 1.0 0.5   "Refraction"
 //! param fringe  float 0.0 1.0 0.5   "Fringe"
@@ -35,14 +36,17 @@ void main() {
     float a = src(panelUV(uv0 - off * (1.0 - f))).a;
     float b = src(panelUV(uv0 - off)).a;
     float c = src(panelUV(uv0 - off * (1.0 + f))).a;
-    vec3 col = mix(uBg, uFg, 0.05 + 0.85 * b);
-    col = mix(col, cmap(0.25 + 0.75 * b), 0.3 + 0.5 * lv);
+    float l = deepen(b);
+    vec3 col = mix(slate(0.02 + l), tone(0.03 + l), clamp(0.6 + 0.4 * lv + swell, 0.0, 1.0));
     col = mix(col, uAcc, clamp(abs(a - c) * 5.0 * uP_fringe, 0.0, 0.85));
     // The glass itself: a highlight on each crest, a shadow in each groove, less light at the
     // edges.
     float w = 1.0 / pitch;
-    col *= 1.0 - 0.3 * smoothstep(1.0 - 3.0 * w, 1.0, abs(x));
-    col *= 1.0 - 0.1 * x * x;
-    col = mix(col, uN10, (1.0 - smoothstep(0.0, 2.0 * w, abs(x + 0.35))) * (0.16 + 0.5 * lv));
+    col *= 1.0 - 0.7 * smoothstep(1.0 - 4.0 * w, 1.0, abs(x));
+    col *= 1.0 - 0.3 * x * x;
+    // A rib holds the light of what is behind it along its crest.
+    float shine = exp(-pow((x + 0.42) / 0.16, 2.0));
+    col = mix(col, mix(uN9, uHead, smoothstep(0.05, 0.4, l)), shine * (0.05 + 0.4 * l + 0.25 * lv * l + 0.2 * swell));
+    col = mix(col, uN10, (1.0 - smoothstep(0.0, 2.0 * w, abs(x + 0.42))) * (0.10 + 0.45 * lv * (0.3 + l)));
     outColor = vec4(finish(col), 1.0);
 }

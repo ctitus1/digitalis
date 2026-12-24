@@ -7,6 +7,7 @@
 //! motion always
 //! cost medium
 //! group solid
+//! use tone
 //! param depth  float 0.0 1.0 0.5 "Depth"
 //! param lamp   float 0.0 1.0 0.3 "Lamp speed"
 //! param gloss  float 0.0 1.0 0.5 "Gloss"
@@ -50,10 +51,11 @@ void main() {
 //! pass show screen
 void main() {
     vec2 uv = panelUV(vUV);
-    vec2 t = 1.5 / uSrcSize;
-    float h = heightAt(uv, 0.8);
+    vec2 t = 2.0 / uSrcSize;
+    float h = heightAt(uv, 1.3);
     float zs = 0.02 + 0.1 * uP_depth;
-    vec2 g = vec2(heightAt(uv + vec2(t.x, 0.0), 0.8) - h, heightAt(uv + vec2(0.0, t.y), 0.8) - h) / t
+    vec2 g = vec2(heightAt(uv + vec2(t.x, 0.0), 1.3) - heightAt(uv - vec2(t.x, 0.0), 1.3),
+                  heightAt(uv + vec2(0.0, t.y), 1.3) - heightAt(uv - vec2(0.0, t.y), 1.3)) * 0.5 / t
              * vec2(uSrcSize.y / uSrcSize.x, 1.0) * zs;
     vec3 n = normalize(vec3(-g, 1.0));
     vec3 L = lampDir();
@@ -62,7 +64,10 @@ void main() {
     vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
     float spec = pow(max(dot(n, H), 0.0), mix(12.0, 90.0, uP_gloss)) * shadow * (0.3 + 0.9 * uP_gloss);
     float back = max(dot(n, normalize(vec3(-L.xy, 0.35))), 0.0);
-    vec3 metal = mix(uN4, uN9, 0.2 + 0.8 * h);
-    vec3 col = metal * (0.38 + 1.1 * diff) + uAcc * back * back * 0.35 * (0.4 + 0.6 * h) + uFg * spec;
+    // Dark steel. The lamp is white; the light from the other side is the accent, and lies along the
+    // edges that turn away from the lamp.
+    vec3 metal = slate(0.05 + 0.6 * deepen(h));
+    float edge = clamp(length(n.xy) * 1.6, 0.0, 1.0);
+    vec3 col = metal * (0.25 + 1.15 * diff) + uAcc * back * back * edge * (0.25 + 0.75 * h) + uFg * spec * (0.35 + 0.65 * edge);
     outColor = vec4(finish(min(col, vec3(1.0))), 1.0);
 }

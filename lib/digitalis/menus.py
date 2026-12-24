@@ -310,11 +310,11 @@ def menu_control() -> dict:
                about="For an app that missed the last colour change."),
         *local_menu_rows(),
     ]
-    return {"tag": "DIGITALIS", "placeholder": "Colour, wallpaper, effect, window…", "rows": rows}
+    return {"tag": "DIGITALIS", "placeholder": "Mode, wallpaper, screen effect…", "rows": rows}
 
 
 FX_WAITS = "It comes on when performance mode ends."
-# The layers whose name on the LIGHTING panel isn't their ID.
+# The layers whose name on the KEYBOARD LIGHTING panel isn't their ID.
 KBD_NAMES = {"heat": "CPU load"}
 
 
@@ -401,7 +401,7 @@ def menu_kbd() -> dict:
     would leave only its own layer on.
     """
     rows, layers = kbd_rows(st := load_state()), kbd_layers(st["kbd"])
-    menu = further_menu("LIGHTING", rows)
+    menu = further_menu("KEYBOARD LIGHTING", rows)
     own = [i for i, r in enumerate(rows) if layers == r["do"][0][2:]]
     return {**menu, "select": own[0] if own else len(rows) - 1 if layers else 0}
 

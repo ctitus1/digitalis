@@ -7,6 +7,7 @@
 //! motion always
 //! cost medium
 //! group flow
+//! use tone
 //! param speed  float 0.0 1.0 0.5 "Speed"
 //! param hold   float 0.0 1.0 0.4 "Echoes"
 //! param twist  float -1.0 1.0 0.2 "Twist"
@@ -15,8 +16,8 @@
 
 // Video feedback, like a camera pointed at its own monitor. The last picture is drawn again a
 // little smaller or larger, turned and faded, and the new frame goes over it where that is
-// brighter. The second channel counts each echo's age, which gives its colour: greys for now, then
-// through the colormap to graphite. Music: the bass makes the zoom faster, a kick is a jump of it,
+// brighter. The second channel counts each echo's age, which gives its colour: greys for now, the
+// accent for what was. Music: the bass makes the zoom faster, a kick is a jump of it,
 // and the twist leans with the treble.
 
 //! pass echo feedback float
@@ -49,8 +50,8 @@ void main() {
     vec4 e = texture(uPass_echo, uv);
     float now = src(uv).a;
     float age = e.g * step(now + 0.02, e.r);
-    vec3 fresh = mix(uBg, uFg, 0.05 + 0.85 * now);
-    vec3 echo = cmap(clamp(e.r * (1.0 - 0.55 * age), 0.0, 1.0)) * (1.0 - 0.35 * age);
+    vec3 fresh = slate(0.02 + 0.95 * deepen(now));
+    vec3 echo = tone(1.15 * deepen(e.r) * (1.0 - 0.45 * age));
     vec3 col = mix(fresh, echo, smoothstep(0.0, 0.08, age));
     outColor = vec4(finish(col), 1.0);
 }

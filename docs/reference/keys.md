@@ -25,7 +25,7 @@ Further down are the [mouse and touchpad](#mouse-and-touchpad), and the keys tha
 | `Super+.` | Emoji |
 | `Super+A` | Sound panel |
 | `Super+D` | System console |
-| `Super+M` | Options for this window |
+| `Super+M` | Window options |
 | `Super+Z` | Bar over a fullscreen window |
 | `Ctrl+Shift+Esc` | Task manager (btop) |
 | `Super+/` | This cheat sheet |

@@ -1,6 +1,9 @@
 # Change the colour of everything
 
-`Super+T` goes to the next mode: bar, windows, terminals, icons, wallpaper and keyboard, all in about a third of a second.
+`Super+T` goes to the next mode: bar, windows, terminals, icons and wallpaper, all in about a third of a second.
+
+The mode is in the **DISPLAY** panel, which opens from its name at the right end of the bar. The lights in the keys are something else, with
+[a panel of their own](keyboard-lights.md) behind **KBD**.
 
 ## Pick a mode
 
@@ -11,8 +14,8 @@ To pick one by name, press `Super+Shift+T` and type `argon`, or run `digitalis t
 
 ## Mix a colour of your own
 
-Rest the pointer on the mode in the bar, click **CUSTOM** in the panel and drag the slider. The bar, the title bars, the terminals and the wallpaper
-keep up with your hand. The slow parts, such as folder icons, catch up as you go or when you let go.
+Rest the pointer on the mode in the bar, click **CUSTOM** in the **DISPLAY** panel and drag the slider. The bar, the title bars, the terminals and the
+wallpaper keep up with your hand. The slow parts, such as folder icons, catch up as you go or when you let go.
 
 Type a name beside the slider and press **SAVE**, and the hue joins the others on `Super+T`. The same name again replaces it. To delete one, click **×**
 beside it and then **DELETE** within 3 seconds. If you were in it, its hue stays on as **CUSTOM**.
@@ -37,6 +40,7 @@ where it was. [What keeps up with it, and what follows later](../reference/colou
 ## Put an effect over the screen
 
 A screen effect is a shader over the whole desktop, windows and all. `Super+X` goes to the next one and `Super+Shift+X` takes it off.
+**SCREEN EFFECT** in the **DISPLAY** panel has them all.
 
 <!-- facts: screen_effects -->
 | Effect | What you see | Name in commands |

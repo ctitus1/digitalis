@@ -240,7 +240,7 @@ about = "What sans-serif, system-ui and monospace mean, in web pages too"
 place = "kept"
 path = "~/.config/digitalis/state.json"
 by = "lib/digitalis/state.py"
-about = "The settings: mode, wallpaper, effects, gaps, lighting, idle times, screens, GPUs"
+about = "The settings: mode, wallpaper, effects, gaps, keyboard lighting, idle times, screens, GPUs"
 [[file]]
 place = "kept"
 path = "~/.config/digitalis/themes.json"

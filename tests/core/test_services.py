@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import contextlib
 import inspect
+import os
 import re
 import sys
 
@@ -114,20 +115,36 @@ def test_hyprland_starts_the_login_ones() -> None:
     assert {s.name for s in login if not s.command} <= others
 
 
-def test_the_session_starts_the_rest_in_this_order() -> None:
-    """cmd_session, in a session where every switch is on."""
-    began = []
-    with dg.state_change() as st:
-        st["kbd_on"] = True
-    session = sys.modules["digitalis.session"]
-    real, session.begin = session.begin, lambda fn, *_a, **_k: began.append(fn.__name__)
+def test_the_session_starts_and_stops_them() -> None:
+    """A login with every setting on starts all of its own, in order, and with every one off the rest.
+
+    The end of a session stops all but the keyboard's lighting, and the supervisors before what they start.
+    """
+    session = [s for s in SERVICES if s.at == "session"]
+    began, ended = [], []
+    numbers = {s.name: 5_000_000 + i for i, s in enumerate(SERVICES)}       # past the highest a process can have
+    names = {n: i for i, n in numbers.items()}
+    stand_in = {"service": began.append, "terminal": lambda *_a, **_k: None, "running_pid": numbers.get, "bar_strays": list,
+                "in_session": names.__contains__, "pids_named": lambda *asked: {n: [numbers[n]] for n in asked},
+                "stop_proc": lambda pid, *_a: ended.append(names[pid])}
+    real, real_kill = {k: getattr(dg, k) for k in stand_in}, os.kill
+    os.kill = lambda pid, _sig: ended.append(names[pid])
     try:
-        dg.cmd_session([])
+        for k, v in stand_in.items():
+            setattr(dg, k, v)
+        for on in (True, False):
+            with dg.state_change() as st:
+                st.update({s.setting: on for s in session if s.setting})
+            began.clear()
+            dg.cmd_session([])
+            assert began == [s.name for s in session if on or not s.setting], began
+        dg.stop_residents()
+        assert tuple(ended[:6]) == services.SUPERVISORS and sorted(ended) == sorted(numbers.keys() - {"kbd"}), ended
     finally:
-        session.begin = real
+        os.kill = real_kill
+        for k, v in real.items():
+            setattr(dg, k, v)
         dg.STATE_FILE.unlink()
-    want = [{"kbd": "kbd_begin"}.get(s.name, f"cmd_{s.command.split()[0]}") for s in SERVICES if s.at == "session"]
-    assert [name for name in began if name in want] == want, began
 
 
 def imported(f, folders: list) -> set:

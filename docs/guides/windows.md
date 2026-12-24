@@ -3,7 +3,7 @@
 Windows tile themselves, and you can rearrange them with the mouse: drag one onto another and the tile splits where you drop it. The keys do all of it
 too.
 
-<img src="../images/zones.webp" alt="A window is dragged over another, half of which lights up and makes room for it. Then it's dropped on the layout strip under the bar" width="100%">
+<img src="../images/zones.avif" alt="A window is dragged over another, half of which lights up and makes room for it. Then it's dropped on the layout strip under the bar" width="100%">
 
 ## Put two windows side by side
 
@@ -15,7 +15,7 @@ From the keyboard, `Super+Shift+Left` puts the window on the left half and the o
 ## Pick a layout while you drag
 
 Drag towards **LAYOUTS**, below the middle of the bar, and let go on the cell you want. It says beforehand whether the window will join the
-other tiles or lie over them. [Every layout and drop zone](../reference/windows.md#drag-zones)
+other tiles or lie over them. [Every layout and drag zone](../reference/windows.md#drag-zones)
 
 ## Make them the same size again
 
@@ -35,7 +35,7 @@ To change one boundary, drag the edge or the gap. A corner moves both. `Super+ri
 `Super+Tab`, or three fingers up on the touchpad, lays out every window of the workspace side by side. Click one to go there. Start typing and it
 searches the titles and apps on all workspaces.
 
-<img src="../images/workspaces.webp" alt="A window goes to workspace 2. In the overview, the windows line up above small pictures of the workspaces, and the window is dragged back onto workspace 1" width="100%">
+<img src="../images/workspaces.avif" alt="A window goes to workspace 2. In the overview, the windows line up above small pictures of the workspaces, and the window is dragged back onto workspace 1" width="100%">
 
 The strip below has your workspaces, and **+** for an empty one. Drag a window onto one and it goes there while you stay. Drag it onto another window
 and the two change places. [Everything the overview does](../reference/windows.md#overview)
@@ -76,7 +76,7 @@ The hyprexpo plugin adds a grid of all workspaces. It has no key, since `Super+T
 ## Have it your way
 
 - **No gaps**: `Super+Alt+G` takes them away, and the round corners with them, or brings both back.
-- **No drop zones**: *Drag zones* in the Digitalis menu, or `digitalis zones off`. Hyprland then does the resizing at the edges, a double-click on a gap
+- **No drag zones**: *Drag zones* in the Digitalis menu, or `digitalis zones off`. Hyprland then does the resizing at the edges, a double-click on a gap
   does nothing, and a video in a picture-in-picture window moves only with `Super` held. The shortcuts for halves and even tiles still work.
 - **An app that should always float**, or open on one workspace: [a window rule](shortcuts-and-input.md#have-an-app-always-float).
 

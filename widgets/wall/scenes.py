@@ -15,6 +15,7 @@ import city
 import descent
 import field
 import highway
+import scan
 from base import MEDIA, PROCEDURAL
 from gl import Floats, compile_program, gl_int
 from music import Audio
@@ -136,8 +137,10 @@ class Scenes:
                 self.makers[name] = lambda c=cells_fs, s=show_fs, o=one_fs: (
                     build_programs(header, (FULLSCREEN_VS, c), (FULLSCREEN_VS, s)) if baked
                     else [None, *build_programs(header, (FULLSCREEN_VS, o))])
-            self.makers["lidar"] = lambda: city.CityGL(header, self.vao)
-            self.makers["highway"] = lambda: highway.HighwayGL(header, build_programs)
+            self.makers["lidar"] = lambda: scan.CityScan(header, self.vao)
+            self.makers["highway"] = lambda: scan.HighwayScan(header, build_programs)
+            self.makers["sound-city"] = lambda: city.CityGL(header, self.vao)
+            self.makers["sound-highway"] = lambda: highway.HighwayGL(header, build_programs)
             self.makers["descent"] = lambda: descent.DescentGL(header)
             self.makers["signal"] = lambda: board.BoardGL(header)
             self.makers["field"] = lambda: field.FieldGL(header)
@@ -220,7 +223,7 @@ class Scenes:
         one is still drawn in its own effect, which may test depth too.
         """
         if app.view() not in MEDIA:
-            return app.view() == "highway"
+            return app.view() in ("highway", "sound-highway")
         look = app.media.look if app.media is not None else None
         return self.loading() or look is None or any(p.depth and p.target == "screen" for p in look.passes)
 
@@ -349,9 +352,9 @@ class Scenes:
             GL.glBindTexture(GL.GL_TEXTURE_2D, self.hist_tex)
             self._upload_hist(app.audio)
             GL.glActiveTexture(GL.GL_TEXTURE0)
-        if scene == "lidar":
+        if scene in ("lidar", "sound-city"):
             own.draw(app, w, h, px, dim, show)
-        elif scene == "highway":
+        elif scene in ("highway", "sound-highway"):
             own.draw(app, w, h, px, dim, self.vao, self.tex)
         elif scene == "descent":
             own.draw(w, h, px, dim, app.clock(), {k: app.col[k] for k in descent.COLOURS}, app.cmap, app.worlds[scene], show)
@@ -448,7 +451,7 @@ class Scenes:
             GL.glUniform1i(show.u("uCells"), 2)
         GL.glUniform1f(show.u("uDim"), dim)
         GL.glUniform1f(show.u("uShow"), shown)
-        GL.glUniform2f(show.u("uGrid"), float(ATLAS_COLS), float(math.ceil(len(GLYPHS) / ATLAS_COLS)))
+        GL.glUniform2f(show.u("uAtlasGrid"), float(ATLAS_COLS), float(math.ceil(len(GLYPHS) / ATLAS_COLS)))
         self._colors(app, show, ("uBg", "uBg2", "uGlyph", "uHead"))
         GL.glActiveTexture(GL.GL_TEXTURE0)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex)

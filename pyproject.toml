@@ -2,7 +2,7 @@
 # (bin/digitalis, lib/digitalis and widgets/*), on the system's Python and PyGObject (install/packages.txt).
 [project]
 name = "digitalis"
-version = "0.2.0"
+version = "0.2.1"
 description = "A Hyprland desktop for Ubuntu 26.04 in the style of NVIDIA's developer tools and the Foxglove robotics app"
 requires-python = ">=3.13"
 license = "GPL-3.0-or-later"

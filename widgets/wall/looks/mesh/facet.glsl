@@ -7,6 +7,7 @@
 //! motion always
 //! cost medium
 //! group solid
+//! use stage
 //! param cuts   int   2 10 6       "Cuts"
 //! param glint  float 0.0 1.0 0.6  "Glint"
 //! param edges  float 0.0 1.0 0.7  "Edge glow"
@@ -17,27 +18,14 @@
 // face of a cube that it points through: 6 x cuts^2 facets. A facet is shaded flat, with a glint
 // and a slight tone of its own. Music: the facets of each height turn to the accent with its band,
 // bass at the feet, and a kick's front flashes those it crosses.
-uniform float uFloor, uTop, uFloorOn;
-uniform vec3 uFH0, uFH1, uFH2, uEye;
-uniform vec2 uFoot;
+uniform vec3 uEye;
 
 #ifdef FRAGMENT
-bool floorAt(vec2 uv, out vec2 xz) {
-    vec3 q = vec3(uv * 2.0 - 1.0, 1.0);
-    float w = dot(uFH2, q);
-    xz = vec2(dot(uFH0, q), dot(uFH1, q)) / w;
-    return uFloorOn > 0.5 && w > 0.0;
-}
-float gridLine(vec2 g, float spacing) {
-    vec2 c = g / spacing;
-    vec2 w = max(fwidth(c), vec2(1e-4));
-    vec2 a = abs(fract(c - 0.5) - 0.5) / w;
-    return (1.0 - clamp(min(a.x, a.y), 0.0, 1.0)) * (1.0 - smoothstep(0.12, 0.45, max(w.x, w.y)));
-}
 vec3 viewPos(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0) * z / vec2(uProj[0][0], uProj[1][1]), -z); }
 // The cut's frame, turned off the world's axes. Otherwise a model that is round about its axis (a
-// vase, the teapot) is cut into upright strips.
-const mat3 CUT = mat3(0.8660, 0.2500, -0.4330, 0.0, 0.8660, 0.5000, 0.5000, -0.4330, 0.7500);
+// vase, the teapot) is cut into upright strips. And at this turn none of the world's axes lies on the
+// border of two cells, for any number of cuts: a table's top would flicker between two facets.
+const mat3 CUT = mat3(-0.3286, 0.7237, -0.6069, 0.7222, 0.6066, 0.3323, 0.6086, -0.3291, -0.7219);
 // A world normal snapped to its facet: the facet's direction, and its id (face, cell).
 vec3 facet(vec3 w, out vec3 id) {
     vec3 n = CUT * w;
@@ -94,15 +82,7 @@ void main() {
     vec4 g = texture(uGbuf, uv);
     vec3 col;
     if (g.w <= 0.0) {
-        col = mix(uBg, uBg2, uv.y * 0.55);
-        vec2 p;
-        if (floorAt(uv, p)) {
-            float fade = exp(-length(p) * 0.25);
-            col = mix(col, uN3, gridLine(p, 0.25) * 0.6 * fade);
-            col = mix(col, uN5, gridLine(p, 1.0) * 0.5 * fade);
-            vec2 q = p / max(uFoot * 1.15, vec2(0.05));
-            col *= 1.0 - 0.45 * exp(-dot(q, q) * 1.5);
-        }
+        col = mix(stage(uv, uP_react), uN7, fringe(uv));
         outColor = vec4(finish(col), 1.0);
         return;
     }
@@ -123,16 +103,19 @@ void main() {
     // light.
     float fill = max(dot(fn, normalize(vec3(-L.x, 0.2, -L.z))), 0.0);
     float t = clamp(0.06 + 0.55 * dif + 0.15 * sky + 0.18 * fill + 0.28 * hid * hid, 0.0, 1.0);
-    col = t < 0.4 ? mix(uN3, uN7, t / 0.4) : t < 0.8 ? mix(uN7, uN10, (t - 0.4) / 0.4) : mix(uN10, uFg, (t - 0.8) * 3.0);
+    col = t < 0.45 ? mix(uBg * 0.7, uN4, t / 0.45) : mix(uN4, uN7, (t - 0.45) / 0.55);     // smoked glass
+    // A few facets let the accent through from inside.
+    float deep = smoothstep(0.62, 1.0, h11(hid * 91.7));
+    col = mix(col, uA7, deep * (0.25 + 0.75 * fill) * 0.7);
     // The glint: the facet mirrors the light to the eye, and a little of the key light too.
-    vec3 key = toWorld * vec3(-0.6804, 0.6203, 0.3902);
+    vec3 key = toWorld * KEY;
     float sp = pow(max(dot(reflect(-V, fn), L), 0.0), 60.0) + 0.5 * pow(max(dot(reflect(-V, fn), key), 0.0), 90.0);
-    col = mix(col, uA12, clamp(sp, 0.0, 1.0) * uP_glint);
+    col = mix(col, lightInk(0.45 + 0.55 * sp), clamp(sp * 1.6, 0.0, 1.0) * uP_glint);
     // Music: each height's facets turn to the accent with its band, and a kick's front flashes
     // them.
     float h = a.a;
     float lift = smoothstep(0.35, 1.0, musicLevel(h, uP_react, 0.0) * (0.6 + 0.8 * hid));
-    col = mix(col, mix(uA7, uAcc, dif), lift * 0.75);
+    col = mix(col, lightInk(0.1 + 0.6 * dif + 0.2 * hid), lift * (0.25 + 0.6 * hid));
     float front = musicRing(h + 0.15 * hid, 1.4, 0.08, 2.5, uP_react);
     col = mix(col, uHead, clamp(front, 0.0, 1.0) * (0.4 + 0.6 * hid));
     // The edges: a neighbour on another facet, or off the model (the outline).
@@ -147,7 +130,7 @@ void main() {
         facet(toWorld * (sn.w > 0.0 ? normalize(sn.xyz) : gn.xyz), idn);
         cut = max(cut, any(notEqual(idn, id)) ? 1.0 : 0.0);
     }
-    col = mix(col, mix(uA10, uHead, clamp(front + lift, 0.0, 1.0)), cut * uP_edges * (0.45 + 0.55 * max(dif, sky * 0.6)));
-    col = mix(col, uA7, rim * 0.7);
+    col = mix(col, mix(uN7, uAcc, clamp(front + lift + sp + deep * 0.6 + 0.25 * dif, 0.0, 1.0)), cut * uP_edges * (0.5 + 0.5 * max(dif, sky * 0.6)));
+    col = mix(col, mix(uN9, uAcc, clamp(front, 0.0, 1.0)), rim * 0.8);
     outColor = vec4(finish(col), 1.0);
 }

@@ -113,7 +113,7 @@ Window options.
 
 Some apps bring a title bar of their own, so that there would be two:
 
-- **Brave, Chrome, Chromium, Edge, Vivaldi**: Digitalis turns on *Use system title bar and borders* if you've never chosen it yourself. It does that
+- **Brave, Chrome, Chromium, Edge, Vivaldi**: Digitalis turns on **Use system title bar and borders** if you've never chosen it yourself. It does that
   while the browser is closed, at login and after a change of mode.
 - **Files, Calculator, Settings** hide their buttons, as long as GNOME has its usual button layout. If you do without title bars, their close button
   comes back.

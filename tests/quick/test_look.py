@@ -17,7 +17,7 @@ def width(p) -> tuple[int, int]:
 def test_a_songs_title_does_not_widen_the_card() -> None:
     for cls in (media.Media, audio.Audio):
         p = cls(App())
-        card = p.cards[0]
+        card = p.cards.cards[""] if p.cards.cards else media.MediaCard(p.app)
         card.outer.set_visible(True)
         for w in (card.title, card.sub):
             w.set_text(TITLE)

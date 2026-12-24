@@ -55,7 +55,7 @@ SERVICES = (
     supervisor("auth-watch", "auth", "watch", command="auth start", at="login", called="the password prompt's supervisor",
                about="Starts the password prompt again when it crashes"),
     widget("osd", command="osd start", at="login", restyle=False,       # it watches palette.json itself
-           called="the card for volume and brightness", about="The card for volume, brightness, the microphone and Caps Lock"),
+           called="the volume card", about="The card for volume, brightness, the microphone and Caps Lock"),
     # `digitalis session` starts these: first what keeps the focus right, before a menu can open
     Service("thaw", "widgets/thaw/thaw.py", (), "thaw start", at="session", watched=True, loads=("widgets/thaw/", COMMON),
             called="the helper for frozen terminals", about="Wakes terminals that stay frozen after a change of workspace. Hyprland 0.55 has no need of it"),

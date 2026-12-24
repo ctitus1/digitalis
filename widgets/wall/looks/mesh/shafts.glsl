@@ -7,6 +7,7 @@
 //! motion always
 //! cost medium
 //! group optics
+//! use stage
 //! param beams  int   24 240 96      "Beams"
 //! param reach  float 0.3 1.5 0.9    "Reach"
 //! param haze   float 0.0 1.0 0.4    "Haze"
@@ -16,9 +17,7 @@
 // go towards the lamp, a point behind the model, and ask the G-buffer whether the model is in the
 // way. Blue noise shifts the steps, and the screen pass reads the result smoothed: how much of the
 // lamp a pixel sees. The lamp sends out `beams` 1 px rays, which the model's shadow cuts. Music:
-// the rays are the spectrum, bass straight down, and a kick throws every ray further.
-uniform float uFloor, uTop;
-
+// the rays are the spectrum, bass straight down, and a kick runs out along them.
 // The lamp on the screen (uv): behind the model's middle, a little up and left, drifting.
 vec2 lampAt() {
     vec4 c = uProj * (uView * vec4(0.0, mix(uFloor, uTop, 0.6), 0.0, 1.0));
@@ -75,11 +74,12 @@ void main() {
         // The model against the light: dark, with hardly any tones, and a rim where the surface
         // turns towards the lamp at a grazing angle.
         vec4 a = texture(uGaux, uv);
-        col = mix(uBg, uN3, 0.25 + 0.75 * a.r);
+        col = mix(uBg * 0.7, uN4, a.r * a.r);
         vec2 toLamp = normalize(-r + vec2(1e-5));
-        float rim = pow(a.g, 2.0) * smoothstep(-0.2, 0.7, dot(normalize(g.xy + vec2(1e-5)), toLamp));
+        vec2 o = outline(uv, g, 46.0 * uPx);
+        float rim = max(o.y, o.x) * smoothstep(-0.5, 0.6, dot(normalize(g.xy + vec2(1e-5)), toLamp));
         col = mix(col, uAcc, clamp(rim * 1.3, 0.0, 1.0));
-        col = mix(col, uHead, clamp(rim - 0.7, 0.0, 1.0) * (0.5 + 0.5 * kk));
+        col = mix(col, uHead, o.x * smoothstep(0.5, 1.0, rim) * (0.35 + 0.65 * kk));
     } else {
         col = mix(uBg, uBg2, uv.y * 0.5);                   // (no floor: the beams are the stage)
         float seen = texture(uPass_seen, uv).r;
@@ -95,8 +95,10 @@ void main() {
         float ray = (1.0 - clamp((abs(fract(ph) - 0.5) - 0.5 * min(w, 0.25)) / w + 0.5, 0.0, 1.0)) * smoothstep(0.9, 0.25, w);
         ray *= 0.45 + 0.55 * h11(floor(ph) * 1.37 + 3.0);              // no two rays alike
         float light = seen * fall;
+        // What the lamp played runs out along the rays.
+        vec2 was = musicHeard(abs(th) / PI, dist / 1.6, uP_react);
         col = mix(col, uA5, light * uP_haze * (0.5 + 0.5 * lv));
-        col = mix(col, mix(uAcc, uHead, clamp(light * lv, 0.0, 1.0)), ray * sqrt(light) * clamp(0.6 + lv, 0.0, 1.0));
+        col = mix(col, lightInk(0.25 + 0.45 * light * lv + 0.5 * was.g), ray * sqrt(light) * clamp(0.45 + 0.6 * lv + was.g, 0.0, 1.0));
         // The lamp itself: a small ring, where it isn't behind the model.
         float ring = line1((dist - 0.012) * uScreen.y);
         col = mix(col, uHead, ring * seen);

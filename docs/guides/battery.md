@@ -16,7 +16,7 @@ Looking doesn't wake it: [how Digitalis asks](../reference/hardware.md#how-the-g
 
 ## Pick a power profile
 
-Rest on **BAT** and take *Power saver* under **POWER PROFILE**. It's the system's own setting, so it stays when you go to GNOME. The panel says how long
+Rest on **BAT** and take **POWER SAVER** under **POWER PROFILE**. It's the system's own setting, so it stays when you go to GNOME. The panel says how long
 the charge will last, and how much power is going out.
 
 ## Draw less

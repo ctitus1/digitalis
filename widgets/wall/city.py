@@ -1,4 +1,4 @@
-"""LiDAR · City: a street built from a laser scanner's points, as a car drives through it.
+"""Sound · City: a street of points that a car drives through, and the music as waves that roll over it.
 
 Nothing here is a model on disk. The street is rows of things at fixed spacings: lots, trees, parked cars. A
 vertex shader works out each point from its number in the row, so a frame sends no data to the GPU. The world counts
@@ -8,7 +8,10 @@ A frame:
   1. the buildings' and cars' boxes into a small depth texture, so that points know what hides them
   2. sky and ground over the whole screen, and the buildings as dark masses in the haze
   3. the car, in a picture of its own with a depth of its own, laid over that
-  4. the points of the street, then the scanner's own: rings on the road, which the music lifts, and lines on the walls
+  4. the points of the street
+  5. the waves of the music (shaders.WAVES_VS). The street stays still and lights up as they pass.
+
+LiDAR · City (scan.py) is the same street and the same car, seen by a laser scanner alone.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ import citycar
 from base import camera
 from gl import Floats, compile_program, gl_int
 from music import Audio
-from shaders import AUDIO, EGO_X, FULLSCREEN_VS, HASH
+from shaders import AUDIO, EGO_X, FULLSCREEN_VS, HASH, WAVE_STEPS, WAVES, WAVES_FS, WAVES_VS
 
 FOV = 46.0
 WAKE_S = 1.8                    # s until the city stands, as the scene comes
@@ -31,23 +34,20 @@ BLOCK = 84.0                    # a block and its cross street (m)
 WRAP = 4032
 LOT, TREE, PARKED, TOWER = 12.0, 7.0, 7.0, 28.0      # spacing of the rows (m)
 AHEAD, ONCOMING, WALKERS = 31.0, 38.0, 6.0          # spacing of the moving rows (m)
-RINGS, AZIMUTHS = 50, 1500
-BEAMS, STEPS = 40, 1000         # the beams above the road, which draw lines on the walls
-FACADE, BACK, PARK, CAR, PERSON, SCAN, ROAD = range(7)              # uKind
+FACADE, BACK, PARK, CAR, PERSON, ROAD = range(6)                    # uKind
 # What stands still, without the parked cars. Each row: kind, spacing (m), start behind the car (m, below zero is ahead),
 # points of each thing, number of things. Every row reaches further than its things are
 # built (Solid.far), and a building has at least the points that building() uses at its distance: else they would pop.
 ROWS = ((BACK, TOWER, 14.0, 1400, 18), (FACADE, LOT, 8.0, 9000, 6), (FACADE, LOT, -28.0, 8550, 6), (FACADE, LOT, -64.0, 4400, 6),
         (FACADE, LOT, -100.0, 3000, 10), (PARK, TREE, 10.0, 900, 36), (ROAD, BLOCK, 20.0, 5200, 3))
 PARKED_CARS, WALKING, PERSON_POINTS = 36, 17, 52
-POINTS = RINGS * AZIMUTHS + BEAMS * STEPS + sum(count * n for _k, _s, _b, count, n in ROWS)      # without cars and people
+POINTS = sum(count * n for _k, _s, _b, count, n in ROWS)      # without cars and people
 
 # ════════════════════════════════════════════════════════════════════ GLSL
 WORLD = """
-uniform vec3 uRow;          // block() for the scanner. Else a row of things: the first one's number, its place ahead of the car (m), the spacing,
+uniform vec3 uRow;          // block() for the scanner (scan.py). Else a row of things: the first one's number, its place ahead of the car (m), the spacing,
                             // which is below zero for a row from its far end
 uniform int uKind;
-const float RIDE = 0.85;    // how much of the wave's height a car rises with
 const float LOT = 12.0, BLOCK = 84.0, WRAP = 4032.0, EGO = -1.75;
 
 uvec3 pcg(uvec3 v) {
@@ -96,22 +96,23 @@ Solid solid(int inst, bool back) {
 """
 
 WAVE = """
-// the road's height where the music passes: every kick and note leaves the car as a wave
-vec3 wave(vec2 rel) {
+// The history's place of the sound that is at rel now (from the car, m): a spectrogram laid round the car, bass ahead and
+// treble behind. x: the band, 0 to 40. y: how many rows ago the sound left the car.
+vec2 place(vec2 rel) { return vec2(binAt(rel), max(length(rel) - R0, 0.0) / WAVE * 60.0); }
+// The newest row is uHistHead's whole part, so nothing may be newer than 1.
+vec2 heard(float bin, float rows) { return textureLod(uHist, vec2(fract(bin / BINS), (uHistHead - max(rows, 1.0) + 0.5) / HIST), 0.0).rg; }
+// The music that passes a place now: the level (0 to 1) and the flash of a kick.
+vec2 wave(vec2 rel) {
     float d = length(rel);
-    if (uMusic < 0.001 || d > 58.0) return vec3(0.0);
-    // Averaged over neighbouring bands as well as over time: from band to band alone the ground would have cliffs.
-    float bf = binAt(rel) - 0.5, rows = max(d - R0, 0.0) / WAVE * 60.0, win = 5.0 + min(d * d * 0.0227, 85.0);
-    vec3 snd = vec3(0.0);
-    for (int i = -3; i <= 3; i++) {
-        float f = float(i), weight = 4.0 - abs(f);
-        float t = max(rows + win * (fract(f * 0.618) - 0.5), 0.0);
-        snd += weight * vec3(textureLod(uHist, vec2(fract((bf + f * 0.5 + 0.5) / BINS), (uHistHead - t + 0.5) / HIST), 0.0).rg, 1.0);
+    if (uMusic < 0.001 || d > 58.0) return vec2(0.0);
+    // Averaged over more the further out it is: else what stands there would flicker.
+    vec2 at = place(rel), snd = vec2(0.0);
+    float most = 2.0 + 0.45 * d;
+    for (int i = -2; i <= 2; i++) {
+        float f = float(i);
+        snd += (3.0 - abs(f)) / 9.0 * heard(at.x + 0.3 * f, at.y + most * (fract(f * 0.618 + 0.5) - 0.5));
     }
-    snd /= snd.z;
-    float v = pow(snd.r, 0.75) * reach(d) * uMusic;
-    float h = v * mix(0.9, 3.3, smoothstep(3.5, 13.0, d)) * mix(1.0, 0.35, smoothstep(14.0, 42.0, d));
-    return vec3(h, v, snd.g * uMusic);
+    return vec2(pow(snd.r, 0.75), snd.g) * reach(d) * uMusic;
 }
 """
 
@@ -156,8 +157,6 @@ void main() {
         }
         lo = vec3(x - (top ? 0.6 : 0.84), top ? 0.85 : 0.22, z - (top ? 1.2 : 2.2));
         hi = vec3(x + (top ? 0.6 : 0.84), top ? 1.28 : 0.85, z + (top ? 1.0 : 2.2));
-        float lift = wave(vec2(x * side - EGO, z)).x * RIDE;
-        lo.y += lift; hi.y += lift;
     } else {
         Solid s = solid(gl_InstanceID, uKind == 1);
         on = s.on;
@@ -205,12 +204,14 @@ void main() {
         vec2 d = p.xz - vec2(-1.75, 0.0);
         float r = length(d);
         col = mix(uBg * 0.86, col, 1.0 - exp(-t * 0.016));
+#ifdef SWEEP
         // the scanner's beam: a thin edge that goes round, and the light it leaves behind
         if (r < 60.0) {
             float age = mod(uSweep - atan(d.x, d.y), 6.2831853) / 6.2831853;
             float front = min(age * r * 2.2, 1.0);                // over 3 m or so, for it isn't a sheet of glass
             col += uAcc * front * (0.050 * exp(-age * 22.0) + 0.014 * exp(-age * 5.0)) * smoothstep(1.2, 5.0, r) * exp(-r * 0.055);
         }
+#endif
         if (r < 9.0) {              // the car's shadow, and the light of its tail on the road
             vec2 q = abs(d) - vec2(0.85, 2.25);
             float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
@@ -237,9 +238,8 @@ layout(location = 2) in vec2 aTag;      // kind, rank
 uniform mat4 uMVP;
 uniform vec3 uEye;
 uniform vec2 uRes;
-uniform float uTime, uSweep, uPx, uDim, uSpeed, uPhase;     // uPhase: where the car is in its block (m)
+uniform float uTime, uPx, uDim;
 uniform vec4 uWay;                      // moving cars: lane (m), +1 ahead or -1 towards us, how many are absent, brake
-uniform float uLead;                    // how far the car ahead is (m)
 uniform float uWake;                    // how far from the car the city is there (m), as the scene comes and goes
 uniform vec3 uCmap[16], uAcc, uHead;
 uniform highp sampler2D uHides;         // the depth of buildings and parked cars, small
@@ -257,6 +257,12 @@ float LIT = 0.0;        // how much of the accent it takes
 bool ON = true;
 
 const float TAU = 6.2831853;
+
+// What stands in the town stays where it is. The wave that rolls over `at` lights it up.
+void passes(vec2 at) {
+    vec2 w = wave(at - vec2(EGO, 0.0));
+    X += 7.0 * w.x; S *= 1.0 + 0.35 * w.x; LIT = max(LIT, 0.6 * w.y);
+}
 
 void building(int id, bool back) {
     Solid s = solid(gl_InstanceID, back);
@@ -433,7 +439,7 @@ void cars() {
     X += 2.0 * max(n.y, 0.0);
     if (aTag.x == 2.0) { X = moves ? 12.0 : 7.0; LIT = moves ? 0.75 + 0.25 * brake : 0.0; S = moves ? 1.25 + 0.3 * brake : 1.0; }
     if (aTag.x == 4.0) { X = moves ? 15.0 : 7.0; S = moves ? 1.35 : 1.0; }
-    P.y += wave(at - vec2(EGO, 0.0)).x * RIDE;
+    passes(at);
 }
 
 void person(int id) {
@@ -450,9 +456,11 @@ void person(int id) {
         P = vec3(0.09 * leg, 0.5 * r.y, leg * step_ * 0.24 * (1.0 - r.y));
     }
     P.y *= tall;
-    P += vec3(side * (8.3 + 1.7 * k.z), 0.15, z);
-    X = 10.0;
+    vec2 at = vec2(side * (8.3 + 1.7 * k.z), z);
+    P += vec3(at.x, 0.15, at.y);
+    X = 8.0;
     S = 0.95;
+    passes(at);
 }
 
 // The paint and the kerbs of one block, each part a run of the points' numbers.
@@ -494,114 +502,14 @@ void street(int id) {
     if (r > seen || P.z < -20.0) { ON = false; return; }
     LIT = 0.8 * smoothstep(0.10, 0.0, seen - r);
     vec2 rel = P.xz - vec2(EGO, 0.0);
-    // Near the car the rings show the paint (ring()): its own points would lie there like crumbs.
-    if (id >= 2400 && (id < 3700 || id >= 4300)) A = smoothstep(9.0, 26.0, length(rel));
-    vec3 w = wave(rel);
-    P.y += w.x;
-    X += 3.0 * w.y; LIT = max(LIT, 0.6 * w.z);
-}
-
-// true if a box as high as a car, centred at c, stands between the scanner and the ground at p
-bool shadowed(vec2 p, vec2 c) {
-    vec2 o = vec2(EGO, 0.0), d = p - o;
-    float t = (c.x - o.x) / (abs(d.x) > 1e-3 ? d.x : 1e-3);                 // the ray crosses the car's middle line here
-    if (t > 0.0 && t < 1.0 && abs(o.y + d.y * t - c.y) < 2.1 && 1.6 * (1.0 - t) < 0.85) return true;
-    t = (c.y - 2.2 - o.y) / (abs(d.y) > 1e-3 ? d.y : 1e-3);                 // or its rear
-    return t > 0.0 && t < 1.0 && abs(o.x + d.x * t - c.x) < 0.9 && 1.6 * (1.0 - t) < 0.85;
-}
-
-// Where the scanner's light meets the front or the side of a building, for a flat direction. Return how far that is
-// (m), or 0 where the way is free. `s` is the building.
-float wall(vec2 dir, out Solid s) {
-    float side = sign(dir.x);
-    for (int k = 0; k < 3; k++) {                                           // the fronts stand in one of three lines
-        float x = 10.6 + 1.6 * float(k), t = (x - EGO * side) / abs(dir.x);
-        float i = floor((dir.y * t + uPhase) / LOT), z = i * LOT - uPhase;
-        s = lot(mod(uRow.y + i, WRAP), side, z, false);
-        if (!s.on || s.lo.x > x + 0.1) continue;
-        return s.lo.x > x - 0.1 ? t : s.lo.z / dir.y;
-    }
-    return 0.0;
-}
-
-// The beams that never reach the road: a line each across the fronts, level with the scanner's eye.
-void beam(int id) {
-    float i = float(id), n = floor(i / STEPS), j = i - n * STEPS, u = (floor(j * 0.5) + h11(n * 3.7)) / (0.5 * STEPS);
-    float side = mod(j, 2.0) < 0.5 ? -1.0 : 1.0;
-    // evenly along the street, a little closer together nearby
-    vec2 dir = normalize(vec2(side * 12.0 - EGO, -14.0 + 104.0 * u * sqrt(u)));
-    Solid s;
-    float d = wall(dir, s), y = 1.6 + d * 0.034 * (n + 0.6) * (1.0 + 0.012 * n);
-    if (d <= 0.0) { ON = false; return; }
-    float up = s.hi.y * built(s.lo.z, s.far);
-    if (y > min(up, 27.0)) { ON = false; return; }
-    P = vec3(dir.x * d + EGO + (y > s.step ? side * s.inset : 0.0), y, dir.y * d);
-    X = 2.6 + 1.8 * h11(i * 1.93);
-    A = 0.80 * smoothstep(27.0, 10.0, y);
-    S = 0.9;
-    if (uMusic > 0.001) {                                                   // a kick goes on up the walls
-        vec2 snd = heardAt(binAt(dir), d);
-        X += 5.0 * snd.r * reach(d) * uMusic;
-        LIT = 0.5 * snd.g * reach(d) * uMusic;
-    }
-}
-
-// How much of the paint on the road there is at p, from a block's start: the crossings and the lines.
-float paint(vec2 p) {
-    float ax = abs(p.x);
-    if (ax < 6.7 && (abs(p.y - 2.6) < 2.0 || abs(p.y - 69.6) < 2.0)) return step(fract((p.x + 6.4) / 1.2), 0.5);
-    return 0.0;
-}
-
-void ring(int id) {
-    float i = float(id), n = floor(i / AZ), j = i - n * AZ;
-    float r = 3.4 * pow(1.0605, n);
-    // the outer rings are only drawn where the camera sees them
-    float half_ = mix(3.1415927, 0.85, smoothstep(9.0, 26.0, r));
-    float az = ((j + h11(i * 0.37)) / AZ * 2.0 - 1.0) * half_;
-    vec2 dir = vec2(sin(az), cos(az)), rel = r * dir;
-    P = vec3(rel.x + EGO, 0.0, rel.y);
-    float zb = mod(P.z + uPhase, BLOCK), ax = abs(P.x);
-    A = 0.9 * smoothstep(66.0, 40.0, r);
-    X = 2.6 + 1.6 * h11(i * 1.93);
-    if (ax > 10.4) {                                                        // on the pavement, up a front, or down a side street
-        Solid s;
-        float d = wall(dir, s);
-        if (d > 0.0 && d < r) {
-            if (mod(n, 4.0) > 0.5) { ON = false; return; }                  // the beams crowd there: one in four
-            P = vec3(dir.x * d + EGO, 1.6 * (1.0 - d / r), dir.y * d);
-            P.y += wave(dir * d).x * 0.5;
-            if (s.hi.y * built(s.lo.z, s.far) < P.y) ON = false;
-            X += 0.6;
-            return;
-        }
-        if (ax > 46.0) { ON = false; return; }
-    }
-    bool cross_ = zb > 72.0;
-    if (ax > 7.0 && !cross_) P.y = 0.15;
-    // the scanner sees no road behind the car ahead and the parked ones
-    if (P.z > 0.0 && shadowed(P.xz, vec2(EGO, uLead))) { ON = false; return; }
-    if (ax > 6.0) {
-        float side = sign(P.x), t = (side * 5.8 - EGO) / rel.x, k = floor((rel.y * t + uPhase) / 7.0);
-        float num = mod(uRow.x + k, WRAP), m = mod(num, 12.0);
-        if (t > 0.0 && t < 1.0 && m > 0.5 && m < 8.5 && rnd(num * 2.0 + (side < 0.0 ? 0.0 : 1.0), 21.0, 0.0).x > 0.42
-            && shadowed(P.xz, vec2(side * 5.8, (k + 0.5) * 7.0 - uPhase))) { ON = false; return; }
-    }
-    if (ax > 7.0) X += 0.9;
-    // a pool of light under each street lamp (at 17.5, 38.5 and 59.5 m of a block)
-    if (zb > 7.0 && zb < 70.0) { vec2 l = vec2(ax - 5.4, mod(zb - 7.0, 21.0) - 10.5); X += 3.6 * exp(-dot(l, l) * 0.085); }
-    vec3 w = wave(rel);
-    P.y += w.x;
-    X = mix(X, 2.0 + 13.0 * w.y, uMusic);
-    X += 5.0 * paint(vec2(P.x, zb));                                        // paint returns more light
-    LIT = 0.8 * w.z;
-    P.xz += dir * (h11(i * 5.3) - 0.5) * 0.016;
+    // right beside the car the points would lie there like crumbs
+    if (id >= 2400 && (id < 3700 || id >= 4300)) A = smoothstep(5.0, 16.0, length(rel));
+    passes(P.xz);
 }
 
 void main() {
     int id = gl_VertexID;
-    if (uKind == 5) { if (id < RAYS) ring(id); else beam(id - RAYS); }
-    else if (uKind == 6) street(id);
+    if (uKind == 5) street(id);
     else if (uKind == 3) cars();
     else if (uKind == 4) person(id);
     else if (uKind == 2) park(id);
@@ -623,15 +531,11 @@ void main() {
     if (all(greaterThanEqual(px, ivec2(0))) && all(lessThan(px, uCarBox.zw))
         && clip.z / clip.w * 0.5 + 0.5 > texelFetch(uCar, px, 0).r) return;
 
-    // the scanner's light: bright where the beam has just been
-    vec2 rel = P.xz - vec2(EGO, 0.0);
-    float age = mod(uSweep - atan(rel.x, rel.y), TAU) / TAU, dist = length(rel);
+    float dist = length(P.xz - vec2(EGO, 0.0));
     if (dist > uWake) return;
     LIT += 0.9 * exp((dist - uWake) * 0.12);
-    float beam = exp(-age * 26.0), after = exp(-age * 5.0);
     if (rnd(float(id), float(gl_InstanceID) + 97.0, floor(mod(uTime, 4096.0) * 24.0)).x < uHigh * 0.03 * uMusic) LIT += 0.5;
-    X += 2.2 * after;
-    LIT = clamp(LIT + 0.55 * beam, 0.0, 1.0);
+    LIT = clamp(LIT, 0.0, 1.0);
 
     X = clamp(X, 0.0, 14.999);
     int i0 = int(X);
@@ -645,12 +549,12 @@ void main() {
     // near: small and sharp. Far: fainter and softer, until the air takes it.
     float w = clip.w, haze = exp(-max(w - 14.0, 0.0) / 62.0);
     float shine = 0.46 + 0.060 * X;                                        // what returns more light is also brighter
-    c *= min(shine + 0.45 * after + 0.4 * LIT, 1.0 / max(c.r, max(c.g, c.b)));      // no brighter than its hue allows
+    c *= min(shine + 0.08 + 0.4 * LIT, 1.0 / max(c.r, max(c.g, c.b)));      // no brighter than its hue allows
     if (P.y > 2.5) A *= smoothstep(5.0, 15.0, w);                          // what passes over the camera
     vCol = vec4(c, A * uDim * mix(0.16, 1.0, haze));
     vSoft = 1.0 - haze;
     gl_Position = clip;
-    float wide = (clamp(38.0 / w, 1.0, 2.3) + 0.4 * vSoft) * uPx * S * (1.0 + 0.35 * LIT + 0.15 * beam);
+    float wide = (clamp(38.0 / w, 1.0, 2.3) + 0.4 * vSoft) * uPx * S * (1.0 + 0.35 * LIT);
     // One px more than it is wide, for an edge that fades over that px: a point between two px is as bright as on one.
     gl_PointSize = vSize = wide + 1.0;
 }
@@ -665,6 +569,39 @@ void main() {
     outColor = vec4(vCol.rgb * a, a);
 }
 """
+
+# ---------------------------------------------------------------- the waves
+SOUND_VS = HASH + AUDIO + """
+uniform mat4 uMVP;
+uniform vec2 uRes;
+uniform float uPx, uDim;
+uniform vec3 uCmap[16], uAcc, uHead;
+#define S_HEAD uHistHead
+#define S_MUSIC uMusic
+#define S_PX uPx
+#define S_DIM uDim
+#define S_RES uRes
+#define S_CMAP(i) uCmap[i]
+#define S_ACC uAcc
+#define S_PALE uHead
+vec4 spot(vec2 at, float y, out float seen) {
+    vec2 p = at + vec2(EGO, 0.0);
+    seen = smoothstep(11.0, 7.6, abs(p.x));         // gone before it meets a front
+    return uMVP * vec4(p.x, y + 0.15 * smoothstep(6.7, 7.3, abs(p.x)), p.y, 1.0);
+}
+""".replace("EGO", str(EGO_X)) + WAVES_VS
+SOUND_FS = """
+uniform vec2 uRes;
+uniform highp sampler2D uHides, uCar;
+uniform ivec4 uCarBox;
+bool hidden() {
+    ivec2 cells = textureSize(uHides, 0), px = ivec2(gl_FragCoord.xy) - uCarBox.xy;
+    float d = texelFetch(uHides, min(ivec2(gl_FragCoord.xy / uRes * vec2(cells)), cells - 1), 0).r;
+    float wall = 240.0 / (400.3 - (2.0 * d - 1.0) * 399.7), w = 1.0 / gl_FragCoord.w;     // as in POINTS_VS
+    if (w > wall + 0.2 + wall * wall * 0.0006) return true;
+    return all(greaterThanEqual(px, ivec2(0))) && all(lessThan(px, uCarBox.zw)) && gl_FragCoord.z > texelFetch(uCar, px, 0).r;
+}
+""" + WAVES_FS.replace("HIDDEN", "hidden()")
 
 # ---------------------------------------------------------------- the car that is followed
 # The followed car (citycar.py) with this scene's uniforms.
@@ -685,7 +622,11 @@ uniform float uPx, uDim, uPulse, uSweep, uLamp;
 #define CAR_PULSE uPulse
 #define CAR_LAMP uLamp
 #define CAR_BAND vec3(0.55, 90.0, 3.2)
+#ifdef SWEEP
 #define CAR_SCAN(p) (0.30 + 0.45 * exp(-mod(uSweep - atan(p.x, p.z), 6.2831853) / 6.2831853 * 5.0))
+#else
+#define CAR_SCAN(p) 0.40
+#endif
 """
 PASTE_FS = """
 uniform highp sampler2D uPicture;
@@ -726,6 +667,9 @@ def view(t: float, aspect: float):
 class CityGL:
     """The GL objects of the scene on one screen. draw() leaves the VAO `vao` bound."""
 
+    SOURCES = {"box": (BOX_VS, BOX_FS), "ground": (FULLSCREEN_VS, GROUND_FS), "points": (POINTS_VS, POINTS_FS),
+               "body": (CAR_GL + citycar.BODY_VS, CAR_GL + citycar.BODY_FS), "line": (CAR_GL + citycar.LINE_VS, citycar.LINE_FS),
+               "paste": (FULLSCREEN_VS, PASTE_FS), "sound": (SOUND_VS, SOUND_FS)}
     HIDES = 4                   # the small depth texture has one texel for this many px
 
     def __init__(self, header: str, vao: int):
@@ -737,11 +681,8 @@ class CityGL:
         self.bufs: list[int] = []
         self.hides = self.car = None            # (framebuffer, textures, size)
         try:
-            for name, vs, fs in (("box", BOX_VS, BOX_FS), ("ground", FULLSCREEN_VS, GROUND_FS), ("points", POINTS_VS, POINTS_FS),
-                                 ("body", CAR_GL + citycar.BODY_VS, CAR_GL + citycar.BODY_FS),
-                                 ("line", CAR_GL + citycar.LINE_VS, citycar.LINE_FS), ("paste", FULLSCREEN_VS, PASTE_FS)):
-                self.progs[name] = compile_program(
-                    header, vs.replace("const float BINS", f"const float AZ = {AZIMUTHS}.0, STEPS = {STEPS}.0;\nconst int RAYS = {RINGS * AZIMUTHS};\nconst float BINS"), fs)
+            for name, (vs, fs) in self.SOURCES.items():
+                self.progs[name] = compile_program(header, vs, fs)
             shape = citycar.Shape()
             self.body = self._mesh(shape.body, (3, 3, 1))
             self.lines = self._mesh(shape.lines, (3, 3, 3, 4))
@@ -837,7 +778,7 @@ class CityGL:
     def _audio(self, f: dict) -> None:
         """Give the program in use the sound: AUDIO's uniforms."""
         GL.glUniform1i(self.u("uHist"), 1)
-        GL.glUniform1f(self.u("uHistHead"), float(f["head"]))
+        GL.glUniform1f(self.u("uHistHead"), f["head"] + f["part"])
         GL.glUniform1fv(self.u("uBands"), Audio.BINS, self.floats(f["bins"]))
         for k, v in (("uMusic", "music"), ("uHigh", "high")):
             GL.glUniform1f(self.u(k), f[v])
@@ -850,17 +791,12 @@ class CityGL:
             GL.glUniform3f(self.u("uRow"), first + n - 1, at + (n - 1) * spacing, -spacing)
             GL.glDrawArraysInstanced(GL.GL_TRIANGLES, 0, 36, n * 2)
 
-    def draw(self, app, w: float, h: float, px: float, dim: float, show: float = 1.0) -> None:
-        """Draw one frame into the bound framebuffer. The sound's history is on texture unit 1.
-
-        `show` below 1 takes the city back to the car, as the scene goes.
-        """
+    def common(self, app, w: float, h: float, px: float, dim: float, show: float) -> dict:
+        """Return the uniforms that the programs share, and set where the moving cars are (self.moving)."""
         z, t, f = app.ego_z, app.t, app.audio_frame
-        target = gl_int(GL.glGetIntegerv(GL.GL_DRAW_FRAMEBUFFER_BINDING))
         eye, r, u, fwd, th, mvp = view(t, w / h)
         pulse = max((a * math.exp(-age * 5.0) for a, age in zip(f["amps"], f["ages"], strict=True)), default=0.0) * f["music"]
         lamp = (z - 17.5 + 10.5) % 21.0 - 10.5          # street lights are 21 m apart (POINTS_VS, park)
-        gap = 16.0 + 3.5 * math.sin(t * 0.11)
         common = {"uMVP": mvp, "uEye": eye, "uR": r, "uU": u, "uF": fwd, "uTan": th, "uAspect": w / h, "uRes": (w, h), "uPx": px,
                   "uDim": dim, "uTime": app.clock(), "uSweep": app.sweep, "uPulse": pulse, "uLamp": -lamp, "uPhase": z % BLOCK,
                   **{k: app.col[k] for k in ("uBg", "uBg2", "uGrid2", "uBody2", "uAcc", "uHead")},
@@ -869,8 +805,18 @@ class CityGL:
         come = 1.0 if app.paused else min(app.clock() / WAKE_S, 1.0)
         common["uWake"] = 1e4 if come * show >= 1.0 else 190.0 * come ** 1.5 * show
         # The moving rows: uWay, uRow, how many. The car ahead brakes a little when the gap closes.
-        self.moving = (((EGO_X, 1.0, 0.35, max(0.0, -math.cos(t * 0.11))), (100.0, gap, AHEAD), 4),
+        self.moving = (((EGO_X, 1.0, 0.35, max(0.0, -math.cos(t * 0.11))), (100.0, 16.0 + 3.5 * math.sin(t * 0.11), AHEAD), 4),
                        ((-EGO_X, -1.0, 0.35, 0.0), row(z + 11.0 * t, ONCOMING, 17.0), 5))
+        return common
+
+    def draw(self, app, w: float, h: float, px: float, dim: float, show: float = 1.0) -> None:
+        """Draw one frame into the bound framebuffer. The sound's history is on texture unit 1.
+
+        `show` below 1 takes the city back to the car, as the scene goes.
+        """
+        z, t, f = app.ego_z, app.t, app.audio_frame
+        target = gl_int(GL.glGetIntegerv(GL.GL_DRAW_FRAMEBUFFER_BINDING))
+        common = self.common(app, w, h, px, dim, show)
         # what hides what
         sw, sh = int(w) // self.HIDES, int(h) // self.HIDES
         if self.hides is None or self.hides[2] != (sw, sh):
@@ -902,15 +848,7 @@ class CityGL:
         self.boxes(z)
         GL.glEnable(GL.GL_BLEND)
         GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
-        self.use("paste", {})
-        GL.glUniform2i(self.u("uAt"), box[0], box[1])
-        GL.glUniform1i(self.u("uPicture"), 2)
-        GL.glActiveTexture(GL.GL_TEXTURE2)
-        GL.glBindTexture(GL.GL_TEXTURE_2D, self.car[1][1])
-        GL.glEnable(GL.GL_SCISSOR_TEST)
-        GL.glScissor(*box)
-        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
-        GL.glDisable(GL.GL_SCISSOR_TEST)
+        self._paste(box)
         # the points
         self.use("points", common)
         GL.glBindTexture(GL.GL_TEXTURE_2D, self.car[1][0])
@@ -921,16 +859,34 @@ class CityGL:
         GL.glUniform1i(self.u("uHides"), 3)
         GL.glUniform4i(self.u("uCarBox"), *box)
         self._audio(f)
-        GL.glUniform1f(self.u("uLead"), gap)
         for kind, spacing, near, count, n in ROWS:
             GL.glUniform1i(self.u("uKind"), kind)
             GL.glUniform3f(self.u("uRow"), *row(z, spacing, near))
             GL.glDrawArraysInstanced(GL.GL_POINTS, 0, count, n)
         self._traffic(z, t)
-        GL.glUniform1i(self.u("uKind"), SCAN)
-        GL.glUniform3f(self.u("uRow"), *block(z), 1.0)
-        GL.glDrawArrays(GL.GL_POINTS, 0, RINGS * AZIMUTHS + BEAMS * STEPS)
+        # the waves, whose depth textures are still bound
+        if f["music"] > 0.002:
+            self.use("sound", common)
+            GL.glUniform1i(self.u("uCar"), 2)
+            GL.glUniform1i(self.u("uHides"), 3)
+            GL.glUniform4i(self.u("uCarBox"), *box)
+            self._audio(f)
+            for sheet in (1, 0):
+                GL.glUniform1i(self.u("uSheet"), sheet)
+                GL.glDrawArraysInstanced(GL.GL_TRIANGLE_STRIP, 0, 2 * WAVE_STEPS + 2, WAVES)
         GL.glDisable(GL.GL_BLEND)
+
+    def _paste(self, box: tuple[int, int, int, int]) -> None:
+        """Lay the car's picture over what is drawn."""
+        self.use("paste", {})
+        GL.glUniform2i(self.u("uAt"), box[0], box[1])
+        GL.glUniform1i(self.u("uPicture"), 2)
+        GL.glActiveTexture(GL.GL_TEXTURE2)
+        GL.glBindTexture(GL.GL_TEXTURE_2D, self.car[1][1])
+        GL.glEnable(GL.GL_SCISSOR_TEST)
+        GL.glScissor(*box)
+        GL.glDrawArrays(GL.GL_TRIANGLES, 0, 3)
+        GL.glDisable(GL.GL_SCISSOR_TEST)
 
     def _traffic(self, z: float, t: float) -> None:
         """Draw the cars and the people."""

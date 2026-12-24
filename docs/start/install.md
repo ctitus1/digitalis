@@ -61,7 +61,7 @@ Each is a script of its own, for now or later.
 |---|---|---|
 | Title bars with buttons on every window | `~/digitalis/install/plugins.sh` | [Title bars](../guides/windows.md#get-title-bars) |
 | The same look from the boot menu to the login | `~/digitalis/install/boot.sh --dry-run` | [Read this first](../guides/boot-screens.md) |
-| The lights of an MSI keyboard | `~/digitalis/install/keyboard.sh` | [Keyboard lights](../guides/keyboard-lights.md) |
+| Keyboard lighting on an MSI laptop | `~/digitalis/install/keyboard.sh` | [Keyboard lighting](../guides/keyboard-lights.md) |
 | Less work for the GPU with a video as wallpaper | `digitalis wall setup --dry-run` | [Faster video](../reference/wallpapers.md#faster-video) |
 
 ## Update

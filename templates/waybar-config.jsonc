@@ -363,13 +363,16 @@
     // no "bat" or "adapter": waybar finds them (BAT0 or BAT1, AC or ADP1)
     "interval": 20,
     "states": { "warning": 25, "critical": 12 },
-    // Charging and plugged in each have a mark beside the value (assets/marks, drawn by the style).
-    // For a screen reader it is also a word, too small to see. Waybar says "full" for a full
-    // battery on the charger, and "plugged" for one held at a limit.
+    // Charging and plugged in each have a mark beside the value: a bolt, and a plug while the battery
+    // is full or held at a limit. A character, because GTK 3 draws a picture at 16 px and scales it up.
+    // Its line is low, so that it doesn't push the value down. For a screen reader there is also a
+    // word, too small to see. Waybar says "full" for a full battery on the charger, and "plugged" for
+    // one held at a limit. The plug has the accent, from the style, and the value
+    // the text's grey: a fixed one, because a new mode only reads the style again.
     "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> on battery</span>",
-    "format-charging": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> charging</span>",
-    "format-plugged": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> plugged in</span>",
-    "format-full": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> plugged in, full</span>",
+    "format-charging": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> charging</span> <span font_desc='{{fonts.mono}} 10' line_height='0.6' rise='-300'></span>",
+    "format-plugged": "<span color='#eeedec'><span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%</span><span size='1' alpha='1%'> plugged in</span> <span font_desc='{{fonts.mono}} 10' line_height='0.6' rise='-300'></span>",
+    "format-full": "<span color='#eeedec'><span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%</span><span size='1' alpha='1%'> plugged in, full</span> <span font_desc='{{fonts.mono}} 10' line_height='0.6' rise='-300'></span>",
     "tooltip": false,
     "on-click": "~/.config/hypr/scripts/dg.sh quick power"
   },

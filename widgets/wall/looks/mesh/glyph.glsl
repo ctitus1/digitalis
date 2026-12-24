@@ -7,84 +7,65 @@
 //! motion always
 //! cost light
 //! group code
+//! use rain letters
 //! param density float 0.2 1.0 0.6 "Density"
 //! param trail   float 0.0 1.0 0.4 "Rain behind"
 //! param react   float 0.0 1.0 0.5 "Music"
 //! param ink     enum  accent,depth depth "Colour"
 
-// GLYPH for a model (looks/image/glyph.glsl is for a video), from the G-buffer. A glyph cell reads
-// the model at its centre: lit parts get dense glyphs, shaded parts sparse ones. The colour follows
-// the nearness on the colormap, or stays the accent. Behind the model the code rain falls at a
-// fifth of its strength. Music: a column of the rain falls on its band's clock, bass at the left. A
-// kick swaps glyphs once, all of them at MUSIC 1.
+// GLYPH for a model (looks/image/glyph.glsl is for a video), from the G-buffer, in the same letters and
+// the same rain (lib/letters.glsl). A letter reads the model at its centre: lit parts get dense
+// glyphs, shaded parts sparse ones, and an outline is bright. The colour follows the nearness on the
+// colormap, or stays the accent. Music: a column falls faster with its band and gets more streams, and
+// a kick lights patches and changes letters.
 
-const float ROWS_PER_S = 9.0;
-float stream(float col, float layer, float row, float rows, float flow, out float head) {
-    float s = col * 1.7 + layer * 31.7;
-    float sp = mix(0.55, 1.35, h11(s));
-    float len = mix(7.0, 22.0, h11(s + 3.1));
-    float span = rows + 30.0 + 70.0 * h11(s + 7.7);
-    float d = mod(flow * sp + h11(s + 5.3) * span, span) - row;
-    head = 0.0;
-    if (d < 0.0 || d >= len) return 0.0;
-    head = d < 1.0 ? 1.0 : 0.0;
-    return pow(1.0 - d / len, 2.0);
+float longer() { return uP_trail * 2.5; }
+// How lit the model is at uv (x), and how near an outline is there (y): the pixels o away are off the
+// model or well behind it.
+vec2 modelAt(vec2 uv, vec2 o, vec4 g) {
+    vec4 a = texture(uGaux, uv);
+    vec3 nw = transpose(mat3(uView)) * g.xyz;
+    float lit = clamp(0.85 * a.r + 0.35 * a.g * a.g + 0.12 * (0.5 + 0.5 * nw.y), 0.0, 1.0);
+    float edge = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec2 d = vec2(i == 0 ? 1.0 : i == 1 ? -1.0 : 0.0, i == 2 ? 1.0 : i == 3 ? -1.0 : 0.0);
+        float zn = texture(uGbuf, uv + d * o).w;
+        edge = max(edge, zn <= 0.0 ? 1.0 : smoothstep(0.03, 0.08, (zn - g.w) / g.w));
+    }
+    return vec2(pow(lit, 1.0 / (0.4 + uP_density)), edge);
 }
 
-//! pass cells cells
+//! pass letters 640x288 float
 void main() {
     vec2 id = floor(gl_FragCoord.xy);
-    vec2 c = cellSize();
-    vec2 uv = (id + 0.5) * c / uScreen;
+    bool near = nearLetter(id);
+    vec2 c = near ? nearCell() : smallCell();
+    if (any(greaterThan(id * c, uScreen))) { outColor = vec4(0.0); return; }
+    vec2 uv = (id + 0.5) * c / uScreen, o = c / uScreen;
     vec4 g = texture(uGbuf, uv);
-    vec4 a = texture(uGaux, uv);
-    float rows = uScreen.y / c.y, row = rows - id.y;
-    float flow = musicClock((id.x + 0.5) * c.x / uScreen.x, uP_react) * ROWS_PER_S;
-    float kicked = step(h21(id * 3.7 + 0.5), music(uP_react)) * floor(musicKickId() * 97.0);
-    if (g.w > 0.0) {
-        vec3 nw = transpose(mat3(uView)) * g.xyz;
-        float lit = clamp(0.8 * a.r + 0.3 * pow(a.g, 2.0) + 0.15 * (0.5 + 0.5 * nw.y), 0.0, 1.0);
-        float b = mix(0.15, 1.0, pow(lit, 1.0 / (0.4 + uP_density)));
-        float swap = floor(uTime * mix(0.15, 0.9, h21(id * 1.31)) + h21(id) * 7.0) + kicked;
-        float gl = rampGlyph(b, h21(id + swap));
-        // Nearness on the colormap: the depth range is from the model's near side to its far side.
-        float dist = length(uView[3].xyz);
-        float near = clamp((dist + 1.0 - g.w) / 2.0, 0.0, 1.0);
-        // The silhouette: a cell whose neighbour is off the model or well behind it.
-        vec2 o = c / uScreen;
-        float edge = 0.0;
-        for (int i = 0; i < 4; i++) {
-            vec2 d = vec2(i == 0 ? 1.0 : i == 1 ? -1.0 : 0.0, i == 2 ? 1.0 : i == 3 ? -1.0 : 0.0);
-            float zn = texture(uGbuf, uv + d * o).w;
-            edge = max(edge, zn <= 0.0 ? 1.0 : step(0.06, (zn - g.w) / g.w));
-        }
-        outColor = vec4(gl, 0.65 + 0.35 * b, edge, near);
-    } else {
-        // The rain behind the model, faint.
-        float hd;
-        float tr = stream(id.x, 0.0, row, rows, flow, hd) * uP_trail;
-        float rg = floor(h21(id + floor(uTime * mix(0.5, 2.0, h21(id * 0.7)))) * uGlyphs);
-        outColor = vec4(rg, tr * 0.3 * uShow, hd * uShow * step(0.01, uP_trail) * 0.4, -1.0);
+    if (!near && g.w > 0.0) {
+        vec2 m = modelAt(uv, o, g);
+        outColor = writtenLetter(id, 0.35 + 0.65 * max(m.x, m.y), max(m.x, 0.8 * m.y), longer(), uP_react);
+        return;
     }
+    float free = g.w > 0.0 ? 0.0 : 1.0;
+    for (int i = 0; i < 4; i++)                                     // no letter half behind the model
+        if (texture(uGbuf, uv + (vec2(float(i & 1), float(i >> 1)) - 0.5) * o).w > 0.0) free = 0.0;
+    outColor = rainLetter(id, near, free, longer(), uP_react);
 }
 
 //! pass show screen
 void main() {
-    vec2 frag = gl_FragCoord.xy;
-    vec2 c = cellSize();
-    vec2 id = floor(frag / c);
-    vec2 local = fract(frag / c);
-    local.y = 1.0 - local.y;
-    vec4 k = texelFetch(uPass_cells, ivec2(id), 0);
-    float g = glyphAt(k.x, local, 22.0 * uPx);
-    vec3 col = mix(uBg, uBg2, vUV.y * 0.6);
+    vec2 frag = gl_FragCoord.xy, small = smallCell(), big = nearCell();
+    vec4 k = texelFetch(uPass_letters, ivec2(frag / small), 0), g = texture(uGbuf, vUV);
+    vec3 col = mix(uBg, uBg2, vUV.y * 0.6), ink = uAcc;
     if (k.w >= 0.0) {
-        vec3 ink = uP_ink < 0.5 ? uAcc : cmap(0.72 + 0.28 * k.w);     // (the colormap's lit end: legible)
-        col = mix(col, ink, g * k.y);
-        col = mix(col, uHead, g * k.z * 0.85);
-    } else {
-        col = mix(col, uN9, g * k.y);
-        col = mix(col, uHead, g * k.z);
+        // Nearness on the colormap's lit end. The depth goes from the model's near side to its far one.
+        if (uP_ink > 0.5 && g.w > 0.0) ink = cmap(0.66 + 0.34 * clamp((length(uView[3].xyz) + 1.0 - g.w) * 0.5, 0.0, 1.0));
+        if (g.w > 0.0) col = mix(col, ink, 0.12 * k.y);
     }
+    // A letter across the outline is cut there.
+    col = drawLetter(col, k, frag, small, ink, uHead, k.w < 0.0 ? 1.0 : g.w > 0.0 ? 1.05 : 0.12);
+    col = drawLetter(col, texelFetch(uPass_letters, ivec2(frag / big) + ivec2(0, int(nearRow())), 0), frag, big, uAcc, uHead, 1.0);
     outColor = vec4(finish(col), 1.0);
 }

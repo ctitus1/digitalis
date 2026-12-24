@@ -7,6 +7,7 @@
 //! motion clip
 //! cost medium
 //! group lines
+//! use tone
 //! param rows   float 24.0 120.0 64.0 "Rows"
 //! param lift   float 0.0 1.0 0.5   "Lift"
 //! param ink    enum  accent,fg fg   "Ink"
@@ -18,9 +19,11 @@
 // have a pass of their own, since they are the same all the way up a column. Music: the spectrum
 // lies along every line, and a kick's crest rolls up the rows in 1.6 s.
 
-float profile(float x, float k, float rows, out float snd) {
+// The row's height at x. snd: the sound in it, light: the picture's own lightness.
+float profile(float x, float k, float rows, out float snd, out float light) {
     vec2 uv = panelUV(vec2(x, (k + 0.5) / rows));
     float l = srcLod(clamp(uv, 0.0, 1.0), srcLodFor(uScreen.y / rows * 0.5)).a;
+    light = l;
     float m = music(uP_react);
     float envelope = 1.0 - pow(abs(x * 2.0 - 1.0), 6.0);        // (the lines are pinned at both ends)
     snd = 0.0;
@@ -39,14 +42,14 @@ float profile(float x, float k, float rows, out float snd) {
 }
 
 //! pass profiles widex128 float32
-// A texel for each row and column: the row's height there, how much higher it is one pixel on, and
-// the sound in it.
+// A texel for each row and column: the row's height there, how much higher it is one pixel on, the
+// sound in it, and the picture's lightness.
 void main() {
     float k = gl_FragCoord.y - 0.5, rows = floor(uP_rows);
     if (k >= rows) { outColor = vec4(0.0); return; }
-    float snd, snd1;
-    float h = profile(vUV.x, k, rows, snd);
-    outColor = vec4(h, profile(vUV.x + 1.0 / uScreen.x, k, rows, snd1) - h, snd, 1.0);
+    float snd, light, snd1, light1;
+    float h = profile(vUV.x, k, rows, snd, light);
+    outColor = vec4(h, profile(vUV.x + 1.0 / uScreen.x, k, rows, snd1, light1) - h, snd, light);
 }
 
 //! pass show screen
@@ -57,7 +60,6 @@ void main() {
     float y = gl_FragCoord.y;
     float k0 = floor(y / rowPx);
     vec3 col = mix(uBg, uBg2, vUV.y * 0.6);
-    vec3 ink = uP_ink < 0.5 ? uHead : uFg;
     for (int i = 4; i >= 0; i--) {
         float k = k0 - float(i);
         if (k < 0.0) continue;
@@ -70,11 +72,15 @@ void main() {
         // ticks over the line.
         float slope = pr.y * amp;
         float d = abs(y - top) / sqrt(1.0 + slope * slope);
-        float line = 1.0 - clamp(d - 0.35, 0.0, 1.0);
+        float line = 1.0 - clamp(d - 0.5 * uPx, 0.0, 1.0);
         float near = 1.0 - 0.45 * k / rows;                  // rows fade a little toward the back
-        vec3 lc = mix(mix(uN7, ink, smoothstep(0.02, 0.5, h)), uAcc, smoothstep(0.55, 1.0, h));
+        float x = deepen(max(pr.w, 0.5 * h));       // (what only the music lifts stays dim)
+        vec3 lc = mix(uN6, tone(0.42 + 0.6 * x), smoothstep(0.015, 0.16, x));
+        if (uP_ink > 0.5) lc = mix(lc, uFg, smoothstep(0.02, 0.3, x) * 0.5);
         lc = mix(lc, uHead, clamp(snd * 1.5, 0.0, 1.0));
-        vec3 ground = mix(uBg, uBg2, 0.3) * (1.0 - 0.25 * smoothstep(0.0, amp, top - y));
+        // A slope glows under its line and goes dark at its foot, so that a peak is a body.
+        float foot = exp(-(top - y) / (0.55 * rowPx));
+        vec3 ground = mix(mix(uBg, uBg2, 0.3), uAcc, foot * (0.34 * smoothstep(0.05, 0.7, x) + 0.3 * snd));
         col = mix(ground, lc * near, line);
         break;
     }

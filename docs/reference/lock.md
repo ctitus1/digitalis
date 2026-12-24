@@ -65,7 +65,7 @@ The menu names what is still open and asks once more, with **Cancel** selected:
 > **Restart with Files and Ghostty open?**
 > They'll be asked to close. Save first: not every app reminds you.
 
-The **POWER** panel has the same buttons and asks **SURE?** instead. **Lock** and **Sleep** never ask.
+The **POWER** panel has the same buttons and asks **SURE?** instead. **LOCK** and **SLEEP** never ask.
 
 Each window is then asked to close, as if you had clicked its ×. If some are left after 5 seconds, a notification names their apps.
 

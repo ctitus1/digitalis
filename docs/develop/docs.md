@@ -32,6 +32,10 @@ A number in a sentence works the same way: `<!--n:effects-->54<!--/n-->` is the 
 The check also finds links to nowhere, commands that don't exist, examples that don't parse, a page without a group, a page that a comment names and
 nobody wrote, and private names. It names the file and the line.
 
+On the README and the pages for users, it also looks up the names of things on the screen. Write a title, a section or a button as it's drawn, in bold
+capitals (**DISPLAY**, **CUSTOM**), and a menu row in italics (*Screen effect*). The check finds a name that no program shows, and a panel that doesn't
+exist. Don't put anything else in capitals or italics there.
+
 ## Which page
 
 | Kind | Folder | It answers | Form |

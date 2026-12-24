@@ -7,6 +7,7 @@
 //! motion clip
 //! cost medium
 //! group print
+//! use tone
 //! param size   float 12.0 80.0 32.0 "Cell size"
 //! param jitter float 0.0 1.0 0.8 "Irregularity"
 //! param borders bool on "Borders"
@@ -56,7 +57,13 @@ void main() {
         }
     }
     float l = lb >= 0.0 ? lb : cellLight(best, s);
-    vec3 col = mix(mix(uBg2, uFg, 0.06 + 0.78 * l), cmap(l), smoothstep(0.55, 0.95, l) * 0.7);
+    // Each cell is a tile of its own, tilted a little and lit from the upper left.
+    float x = deepen(clamp(l + 0.12 * shake(floor(best), s), 0.0, 1.0));
+    vec2 off = (p - best), tilt = h22(floor(best) + 5.0) - 0.5;
+    float lit = dot(off, vec2(-0.7, 0.7)) * 0.55 + dot(tilt, vec2(-0.7, 0.7)) * 0.35;
+    float glow = smoothstep(0.06, 0.4, x);
+    x = clamp(x * (1.0 + lit) + 0.03 * (1.0 + 2.0 * lit), 0.0, 1.0);
+    vec3 col = mix(slate(x), tone(0.1 + 0.95 * x), glow);
     float edge = (d2 - d1) * s;                         // px to the nearest other cell
     // The seam is up to a fifth of a cell wide. A band's level is over 0.6 or so whenever anything
     // plays, because it is measured against its own recent loudest. So the seam opens by the part
@@ -64,6 +71,10 @@ void main() {
     float m = music(uP_react);
     float seam = m > 0.0 ? 0.2 * s * smoothstep(0.33, 1.0, musicLevel(0.0, uP_react, 0.0) / m) * m : 0.0;
     col = mix(col, mix(uBg, uBg2, 0.5), 1.0 - smoothstep(seam - 1.0, seam, edge));
-    col = mix(col, uN6, (1.0 - smoothstep(seam + 0.5, seam + 1.5, edge)) * uP_borders);
+    // The border is a bevel: bright on the side of the light, as bright as its tile.
+    float rim = 1.0 - smoothstep(seam + 0.8 * uPx, seam + 2.0 * uPx, edge);
+    float side = smoothstep(-0.1, 0.5, dot(normalize(off + 1e-5), vec2(-0.7, 0.7)));
+    col = mix(col, mix(uBg, mix(uN7, uHead, glow), side * (0.35 + 0.65 * glow)), rim * uP_borders * 0.85);
+    col = mix(col, uBg, (1.0 - smoothstep(seam, seam + 1.0, edge)) * uP_borders);
     outColor = vec4(finish(col), 1.0);
 }

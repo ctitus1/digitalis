@@ -413,7 +413,7 @@ class MeshSource:
         lo, hi = self.bounds()
         speed = float(self.param("scan", "orbit", 0.35))
         a = math.radians(-50.0) + self.t * speed * math.tau / 90.0
-        y = lo[1] + 0.62 * (hi[1] - lo[1]) + 0.12
+        y = lo[1] + 0.8 * (hi[1] - lo[1]) + 0.32          # high enough to see down on a flat model
         return (SENSOR_R * math.sin(a), y, SENSOR_R * math.cos(a))
 
     def bounds(self) -> tuple:

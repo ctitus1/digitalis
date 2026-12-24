@@ -13,8 +13,8 @@ write it, and what they write takes effect at once. It's here for scripts that r
 |---|---|---|---|---|
 | `mode` | The mode: a built-in one, `custom`, or one you saved | `"orange"` | a name | `digitalis theme` |
 | `fx` | The screen effect | `"off"` | `off`, `crt`, `phosphor`, `chroma`, `glitch` | `digitalis fx` |
-| `wall` | The wallpaper: a scene, or `feed` for a video, `mesh` for a model, `reel` for a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `descent`, `signal`, `field`, `feed`, `mesh`, `reel` | `digitalis wall` |
-| `wall_scene` | The scene to go back to from a video, a model or a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `descent`, `signal`, `field` | `digitalis wall` |
+| `wall` | The wallpaper: a scene, or `feed` for a video, `mesh` for a model, `reel` for a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `sound-city`, `sound-highway`, `descent`, `signal`, `field`, `feed`, `mesh`, `reel` | `digitalis wall` |
+| `wall_scene` | The scene to go back to from a video, a model or a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `sound-city`, `sound-highway`, `descent`, `signal`, `field` | `digitalis wall` |
 | `wall_on` | Whether there's a wallpaper | `true` | `true`, `false` | `digitalis wall` |
 | `perf` | Performance mode | `false` | `true`, `false` | `digitalis perf` |
 | `perf_game` | Whether a game turned performance mode on. Its end then turns it off | `false` | `true`, `false` | `digitalis perf` |

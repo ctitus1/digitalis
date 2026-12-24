@@ -166,7 +166,8 @@ class Hover:
             return None
         if t.startswith(TITLE_MARK):                     # a song's title without PLAYING
             return "PLAYING", "media"
-        first = t.split()[0]
+        # The bar pads PAUSED to the width of PLAYING with a zero-width space (bar_text.pango_gap).
+        first = t.split()[0].strip("\u200b")
         if first in HOVER_WORDS:
             return first, HOVER_WORDS[first]
         # The clock, as in "Wed 09 Dec 05:46". The words tell it from a recording's "●  0:42".

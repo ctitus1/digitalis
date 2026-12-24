@@ -4,10 +4,10 @@ import subprocess
 import sys
 import time
 
-from _rig import panels, run, spin, world
+from _rig import App, panels, run, spin, world
 
-world(bus=True, display=False)
-q = panels("mpris")
+world(bus=True)
+q, media, hover = (panels(m) for m in ("mpris", "media", "hover"))
 
 
 def test_a_new_rate_counts_from_now() -> None:
@@ -31,14 +31,66 @@ def test_whose_turn_it_is() -> None:
     a, b = (m.players.setdefault(n, q.Player(n)) for n in ("org.mpris.MediaPlayer2.a", "org.mpris.MediaPlayer2.b"))
     says(a, "Paused", since=m.SINCE_BEFORE)
     says(b, "Playing", since=m.SINCE_BEFORE)
-    assert m.pick("music") is b                      # both there at the start: the one that plays
+    assert next(iter(m.live()), None) is b                      # both there at the start: the one that plays
     says(a, "Playing")
-    assert m.pick("music") is a
+    assert next(iter(m.live()), None) is a
     b.status, b.active = "Stopped", 0.0              # b is new: its first question failed, then it plays
     says(b, "Playing")
-    assert m.pick("music") is b
+    assert next(iter(m.live()), None) is b
     says(b, "Playing", since=m.SINCE_BEFORE)                 # and the question asked again is answered
-    assert m.pick("music") is b
+    assert next(iter(m.live()), None) is b
+
+
+
+def player(name: str, status: str, title: str, active: float, **meta):
+    p = q.Player(f"org.mpris.MediaPlayer2.{name}")
+    p.status, p.active, p.meta = status, active, {"xesam:title": title, **meta}
+    return p
+
+
+def test_a_card_for_each_player() -> None:
+    m = q.Mpris()
+    app = App()
+    app.mpris = m
+    for p in (player("rhythmbox", "Paused", "Song", 1.0), player("brave.instance7", "Paused", "Page", 2.0, **{"xesam:album": "A"}),
+              player("mpv", "Playing", "Film", 3.0), player("vlc", "Stopped", "Old", 9.0)):
+        m.players[p.name] = p
+    started = []
+    cards = media.MediaCards(app, ("Mine", lambda: started.append(1)))
+
+    def said() -> list[tuple[str, str]]:
+        out, w = [], cards.get_first_child()
+        while w is not None:
+            c = w.get_child()
+            if w.get_reveal_child():
+                out.append((c.what.get_text(), c.title.get_text()))
+            w = w.get_next_sibling()
+        return out
+    three = [("VIDEO", "Film"), ("MUSIC", "Page"), ("MUSIC", "Song")]
+    cards.update(sort=True)
+    assert said() == three, said()
+    m.players["org.mpris.MediaPlayer2.rhythmbox"].active = 4.0       # it plays: no card moves until the next opening
+    cards.update()
+    assert said() == three, said()
+    cards.update(sort=True)
+    assert said() == [three[2], *three[:2]], said()
+    for n in ("rhythmbox", "brave.instance7", "mpv"):
+        del m.players[f"org.mpris.MediaPlayer2.{n}"]
+        cards.update()
+    assert said() == [("MUSIC", "Nothing playing")], said()          # the opener is back
+    cards.cards[""].go()
+    assert started == [1]
+    late = player("spotify", "Playing", "New", 5.0)
+    m.players[late.name] = late
+    cards.update()
+    assert said() == [("MUSIC", "New")] and [p.app for p in cards.players] == ["spotify"], said()
+
+
+def test_the_title_opens_media_in_each_state() -> None:
+    """PAUSED is padded with an invisible character. The pointer's module is the title all the same."""
+    h = hover.Hover(App())
+    for text in ("PLAYING Song", "PAUSED\u200b Song", "PAUSED\u200b\u200b Song", "\u2060Song", "NOT PLAYING\u200a"):
+        assert (h.classify(text, set()) or ("", ""))[1] == "media", text
 
 
 # a player, already playing: "NAME N", on the bus before it can answer, so that its first N
@@ -69,8 +121,8 @@ def test_a_player_that_answers_late() -> None:
     m = q.Mpris()
     player = subprocess.Popen([sys.executable, "-c", PLAYER, "late", "2"], stdout=subprocess.DEVNULL)
     try:
-        assert spin(lambda: (p := m.pick("music")) is not None and p.identity and p.pid), m.players
-        p = m.pick("music")
+        assert spin(lambda: (p := next(iter(m.live()), None)) is not None and p.identity and p.pid), m.players
+        p = next(iter(m.live()), None)
         assert (p.title, p.source(), p.can_raise, p.pid) == ("Song", "LATE", True, player.pid)
     finally:
         player.kill()
@@ -90,10 +142,10 @@ def test_a_player_that_comes_playing_is_the_newest() -> None:
     try:
         start("old")
         m = q.Mpris()
-        assert spin(lambda: (p := m.pick("music")) is not None and p.app == "old")
+        assert spin(lambda: (p := next(iter(m.live()), None)) is not None and p.app == "old")
         start("new")
         assert spin(lambda: len(m.players) == 2 and all(p.title for p in m.players.values()))
-        assert m.pick("music").app == "new"
+        assert next(iter(m.live()), None).app == "new"
     finally:
         for p in there:
             p.kill()

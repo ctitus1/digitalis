@@ -11,7 +11,7 @@
 //! param method enum  bayer,blue bayer  "Method"
 //! param bias   float -0.3 0.3 0.0      "Ink coverage"
 //! param ink    enum  accent,fg accent  "Ink"
-//! param react  float 0.0 1.0 0.0       "Music"
+//! param react  float 0.0 1.0 0.4       "Music"
 
 // A cell of `pixel` px takes the picture's mean lightness (the mip level of its size) and is ink
 // above its threshold: an 8 x 8 ordered matrix, or blue noise without a pattern. Music: a kick's
@@ -27,6 +27,9 @@ void main() {
     float l = srcLod(clamp(uv, 0.0, 1.0), srcLodFor(p)).a;
     float th = uP_method < 0.5 ? bayer8(cell) : blue(cell);
     th = th * 0.98 + 0.01;
+    // Ink adds up as light does, so its share of a cell is the light there, not the lightness: shadows
+    // stay dark instead of filling with dots.
+    l = pow(l, 1.7);
     float on = step(th, l + uP_bias + musicRing(length((gl_FragCoord.xy - 0.5 * uScreen) / uScreen.y), 1.2, 0.1, 2.0, uP_react) * 0.2);
     vec3 ink = uP_ink < 0.5 ? uAcc : uFg;
     vec3 col = mix(uBg, ink, on);

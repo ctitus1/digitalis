@@ -7,6 +7,7 @@
 //! motion clip
 //! cost medium
 //! group lines
+//! use tone
 //! param levels float 6.0 40.0 18.0 "Contours"
 //! param tint   float 0.0 1.0 0.5   "Tint"
 //! param ink    enum  accent,fg accent "Bold lines"
@@ -54,11 +55,11 @@ void main() {
     float idx = 1.0 - step(0.5, abs(mod(floor(f + 0.5), 5.0)));     // is that one an index contour
     // Lines closer than 2 px merge, so they fade. A plateau that lies on a level isn't a line
     // either.
-    float fade = (1.0 - smoothstep(0.3, 0.6, w)) * smoothstep(2e-4, 1.5e-3, w);
+    float fade = (1.0 - smoothstep(0.3, 0.6, w)) * smoothstep(6e-4, 4e-3, w);
     float line = (1.0 - clamp(d - 0.5, 0.0, 1.0)) * fade;
     float heavy = (1.0 - clamp(d - 1.1, 0.0, 1.0)) * fade * idx;
-    vec3 ground = mix(mix(uBg, uBg2, 0.5), cmap(0.05 + 0.75 * h) * 0.55, uP_tint * smoothstep(0.05, 0.9, h));
-    ground *= 1.0 - 0.3 * smoothstep(0.1, 0.5, w) * uP_tint;        // steep ground, shaded
+    vec3 ground = mix(mix(uBg, uBg2, 0.5), tone(0.04 + 0.42 * h * h), smoothstep(0.0, 0.5, uP_tint));
+    ground *= 1.0 - 0.5 * smoothstep(0.08, 0.5, w) * uP_tint;        // steep ground, shaded
     vec3 col = mix(ground, mix(uN6, uN9, h), line * 0.85);
     col = mix(col, uP_ink < 0.5 ? mix(uAcc, uHead, h) : uFg, heavy);
     outColor = vec4(finish(col), 1.0);

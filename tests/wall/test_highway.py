@@ -13,16 +13,23 @@ def test_the_road_closes() -> None:
     for table in (H.BENDS, H.CLIMBS):
         for z in (0.0, 1234.5):
             assert all(abs(a - b) < 1e-6 for a, b in zip(H.wave(table, z), H.wave(table, z + H.PERIOD), strict=True)), (table, z)
-    for a, b, step, _wide in H.RANGES:                      # a line that stands still is there after a PERIOD too
-        assert (b - a) % step == 0 and H.PERIOD % step == 0, step
+    assert (H.SIGHT - H.NEAR) % H.GAP == 0 and H.PERIOD % H.GAP == 0      # a line that stands still is there after a PERIOD too
 
 
 def test_the_lines_cover_the_view() -> None:
-    """In nine places of ten along the road, no scan line ends inside a 16:10 screen."""
-    places = range(0, int(H.PERIOD), 60)
-    views = [H.View(float(z), float(z), z * 0.7, 1.6) for z in places]
-    short = sum(any(0.5 * (v.edges[1] - v.edges[0]) * (b - v.seen[2]) > wide for _a, b, _step, wide in H.RANGES) for v in views)
-    assert short <= 0.1 * len(views), f"{short} of {len(views)}"
+    """Nowhere along the road does a scan line end inside a 16:10 screen."""
+    wide = H.HALF * (1.0 - 4 / H.ACROSS)                    # a piece or two short, as across() rounds
+    for z in range(0, int(H.PERIOD), 60):
+        v = H.View(float(z), float(z), z * 0.7, 1.6)
+        for rel in (60.0, 150.0, H.SIGHT):
+            (x, bend), (y, _climb) = H.wave(H.BENDS, z + rel), H.wave(H.CLIMBS, z + rel)
+            mid, n = v.seen[0] + v.aside * (rel - v.seen[2]) - (x - v.at[0]), (1.0 + bend * bend) ** -0.5
+            for end in (mid - wide, mid + wide):
+                out = max(abs(end) - 26.0, 0.0)             # as place() does it
+                near = (1 if end > 0 else -1) * (26.0 + 20.0 * out / (20.0 + out)) if out else end
+                at = (x + n * near + end - near - v.at[0], y - v.at[1], rel - bend * n * near, 1.0)
+                across, deep = (sum(v.mvp[i + k] * at[k] for k in range(4)) for i in (0, 12))
+                assert deep <= 0.0 or abs(across) >= deep, (z, rel, across / deep)
 
 
 def test_the_car_stays_in_the_picture() -> None:

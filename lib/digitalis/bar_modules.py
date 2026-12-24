@@ -120,7 +120,7 @@ def wb_system() -> None:
     what shows as lag.
     """
     sys.path.insert(0, str(REPO / "widgets"))
-    from common.labels import IgpuMeter
+    from common.igpu import Meter
     GAP = "<span letter_spacing='16384'>\u200b</span>"      # 16 px between two readings
     slots = {k: Slot("off" if k == "dgpu" else "88°" if k == "temp" else "88%") for k in ("cpu", "mem", "temp", "igpu", "dgpu")}
 
@@ -130,7 +130,7 @@ def wb_system() -> None:
 
     tf = hw().cpu_temp_input()            # None on a virtual machine, for example
     last_cpu = cpu_times()
-    igpu = IgpuMeter()
+    igpu = Meter()
     igpu.read()
     gpu_txt, gpu_state, gpu_at = "", "dim", 0.0
     prev = None

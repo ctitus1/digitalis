@@ -1,7 +1,7 @@
 """The mark for the charger: a bolt while it charges, a plug when it's full or held at a limit.
 
-On battery there is none. The drawings are in assets/marks. The bar draws the same ones from its
-style (templates/waybar-style.css).
+On battery there is none. The drawings are in assets/marks. The bar is too small for them, and has
+the same two as characters of its font (templates/waybar-config.jsonc).
 """
 from __future__ import annotations
 

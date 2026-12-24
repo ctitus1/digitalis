@@ -1,52 +1,103 @@
 
-/* libadwaita 1.6+ variables. GTK4 only: GTK3 has no CSS custom properties. */
+/* GTK 4 only from here. libadwaita apps load no theme, but follow GNOME's accent-color, one of
+   ten names, and write its colour into @accent_bg_color. This table turns that colour into the
+   mode's colours, @digitalis_<slot>. So a running app follows a mode switch, though it reads
+   this sheet only at its start. The GTK 4 theme (palette/gtktheme.py) sets the same accent for
+   plain GTK 4 apps.
+
+   Never set accent_bg_color here: the table reads it. See
+   docs/decisions/0034-libadwaita-accent.md. */
+{{adw_table}}
+/* GTK's named colours in the mode's colours, without accent_bg_color */
+@define-color accent_color @digitalis_primary_text;
+@define-color accent_fg_color @digitalis_on_primary;
+@define-color window_bg_color @digitalis_bg;
+@define-color window_fg_color @digitalis_fg;
+@define-color view_bg_color @digitalis_bg_alt;
+@define-color view_fg_color @digitalis_fg;
+@define-color headerbar_bg_color @digitalis_surface;
+@define-color headerbar_fg_color @digitalis_fg;
+@define-color headerbar_backdrop_color @digitalis_bg_alt;
+@define-color sidebar_bg_color @digitalis_bg_alt;
+@define-color sidebar_fg_color @digitalis_fg;
+@define-color sidebar_backdrop_color @digitalis_bg_alt;
+@define-color sidebar_border_color @digitalis_border;
+@define-color secondary_sidebar_bg_color @digitalis_bg;
+@define-color secondary_sidebar_backdrop_color @digitalis_bg;
+@define-color secondary_sidebar_border_color @digitalis_border;
+@define-color card_bg_color @digitalis_surface;
+@define-color card_fg_color @digitalis_fg;
+@define-color popover_bg_color @digitalis_overlay;
+@define-color popover_fg_color @digitalis_fg;
+@define-color dialog_bg_color @digitalis_surface;
+@define-color dialog_fg_color @digitalis_fg;
+@define-color theme_bg_color @digitalis_bg;
+@define-color theme_fg_color @digitalis_fg;
+@define-color theme_base_color @digitalis_bg_alt;
+@define-color theme_text_color @digitalis_fg;
+@define-color theme_selected_bg_color @digitalis_primary_fill;
+@define-color theme_selected_fg_color @digitalis_on_primary;
+@define-color insensitive_bg_color @digitalis_bg_alt;
+@define-color borders @digitalis_border;
+@define-color destructive_color @digitalis_error;
+@define-color success_color @digitalis_primary_text;
+@define-color warning_color @digitalis_warn;
+@define-color error_color @digitalis_error;
+
+/* libadwaita's variables, from version 1.6 */
 :root {
-  --accent-color: {{primary_text}};
-  --accent-bg-color: {{primary_fill}};
-  --accent-fg-color: {{on_primary}};
-  --window-bg-color: {{bg}};
-  --window-fg-color: {{fg}};
-  --view-bg-color: {{bg_alt}};
-  --view-fg-color: {{fg}};
-  --headerbar-bg-color: {{surface}};
-  --headerbar-fg-color: {{fg}};
-  --headerbar-backdrop-color: {{bg_alt}};
-  --sidebar-bg-color: {{bg_alt}};
-  --sidebar-fg-color: {{fg}};
-  --secondary-sidebar-bg-color: {{bg}};
-  --card-bg-color: {{surface}};
-  --card-fg-color: {{fg}};
-  --popover-bg-color: {{overlay}};
-  --popover-fg-color: {{fg}};
-  --dialog-bg-color: {{surface}};
-  --dialog-fg-color: {{fg}};
-  --overview-bg-color: {{bg}};
-  --thumbnail-bg-color: {{surface}};
-  /* the status fills are light here, so their labels are dark (libadwaita defaults to white) */
-  --destructive-bg-color: {{error}};
-  --destructive-fg-color: {{on_primary}};
-  --destructive-color: {{error}};
-  --success-bg-color: {{primary_fill}};
-  --success-fg-color: {{on_primary}};
-  --success-color: {{primary_text}};
-  --warning-bg-color: {{warn}};
-  --warning-fg-color: {{on_primary}};
-  --warning-color: {{warn}};
-  --error-bg-color: {{error}};
-  --error-fg-color: {{on_primary}};
-  --error-color: {{error}};
+  --accent-color: @digitalis_primary_text;
+  --accent-bg-color: @digitalis_primary_fill;
+  --accent-fg-color: @digitalis_on_primary;
+  --window-bg-color: @digitalis_bg;
+  --window-fg-color: @digitalis_fg;
+  --view-bg-color: @digitalis_bg_alt;
+  --view-fg-color: @digitalis_fg;
+  --headerbar-bg-color: @digitalis_surface;
+  --headerbar-fg-color: @digitalis_fg;
+  --headerbar-backdrop-color: @digitalis_bg_alt;
+  --sidebar-bg-color: @digitalis_bg_alt;
+  --headerbar-border-color: @digitalis_border;
+  /* a window without the focus has colours of its own for these: Yaru's greys, unless they are
+     set */
+  --sidebar-fg-color: @digitalis_fg;
+  --sidebar-backdrop-color: @digitalis_bg_alt;
+  --sidebar-border-color: @digitalis_border;
+  --secondary-sidebar-bg-color: @digitalis_bg;
+  --secondary-sidebar-fg-color: @digitalis_fg;
+  --secondary-sidebar-backdrop-color: @digitalis_bg;
+  --secondary-sidebar-border-color: @digitalis_border;
+  --card-bg-color: @digitalis_surface;
+  --card-fg-color: @digitalis_fg;
+  --popover-bg-color: @digitalis_overlay;
+  --popover-fg-color: @digitalis_fg;
+  --dialog-bg-color: @digitalis_surface;
+  --dialog-fg-color: @digitalis_fg;
+  --overview-bg-color: @digitalis_bg;
+  --thumbnail-bg-color: @digitalis_surface;
+  /* the status fills are light, so their labels are dark; libadwaita's default is white */
+  --destructive-bg-color: @digitalis_error;
+  --destructive-fg-color: @digitalis_on_primary;
+  --destructive-color: @digitalis_error;
+  --success-bg-color: @digitalis_primary_fill;
+  --success-fg-color: @digitalis_on_primary;
+  --success-color: @digitalis_primary_text;
+  --warning-bg-color: @digitalis_warn;
+  --warning-fg-color: @digitalis_on_primary;
+  --warning-color: @digitalis_warn;
+  --error-bg-color: @digitalis_error;
+  --error-fg-color: @digitalis_on_primary;
+  --error-color: @digitalis_error;
 }
 
-/* Square windows: Hyprland draws every window's frame and rounds it (3 px). A window
-   that rounds itself as well (libadwaita's message dialogs: zenity's questions, "Save changes?")
-   showed its 13 px corners inside that frame, with darker wedges behind them. */
+/* Square windows, because Hyprland frames every window and rounds it by 3 px. libadwaita's
+   message dialogs round themselves by 13 px, which would leave dark wedges in the frame's
+   corners. */
 window { border-radius: 0; }
 
-/* Menus and tooltips inside GTK 4 apps (Files' and the terminal's right-click menus, every header
-   bar's menu) in the desktop's own shape: libadwaita's are 15 px bubbles beside 3 px cards. The
-   panels' card: 3 px corners and a 1 px edge; rows as the menus' rows; tooltips as the panels'. */
-popover > contents { border-radius: 3px; border: 1px solid {{border_strong}}; padding: 4px; }
-popover > arrow { border: 1px solid {{border_strong}}; }
-popover.menu modelbutton, popover.menu row { border-radius: 2px; }
-tooltip { background: {{surface}}; border: 1px solid {{border_strong}}; border-radius: 3px; box-shadow: none; }
-tooltip label { color: {{fg}}; }
+/* Menus and tooltips inside GTK 4 apps look like the panels' cards: 3 px corners, a 1 px edge,
+   and the menus' rows. libadwaita's have 15 px corners. */
+popover > contents { background-color: @digitalis_overlay; border-radius: 3px; border: 1px solid @digitalis_border_strong; padding: 4px; }
+popover > arrow { background-color: @digitalis_overlay; border: 1px solid @digitalis_border_strong; }
+tooltip { background: @digitalis_surface; border: 1px solid @digitalis_border_strong; border-radius: 3px; box-shadow: none; }
+tooltip label { color: @digitalis_fg; }

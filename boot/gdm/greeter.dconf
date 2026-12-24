@@ -6,9 +6,8 @@
 [org/gnome/login-screen]
 logo='@DIR@/logo.png'
 
-# the still behind the login screen: the boot splash's first frame. Ubuntu's own setting for the
-# greeter's background (GNOME Shell's screenShield reads it), so it shows with or without the
-# extension; the extension's rain covers it, monitor by monitor
+# The still behind the login screen, from Ubuntu's own setting for the greeter's background. It
+# shows with or without the extension, whose rain covers it on each monitor.
 [com/ubuntu/login-screen]
 background-picture-uri='file://@DIR@/background.png'
 background-size='cover'
@@ -20,3 +19,6 @@ color-scheme='prefer-dark'
 font-name='@UI@ 11'
 clock-format='24h'
 clock-show-weekday=true
+# The mode's cursor, as a copy that the greeter can read. The desktop then takes over with the same
+# pointer.
+@CURSOR@

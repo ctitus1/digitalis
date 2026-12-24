@@ -11,6 +11,7 @@ harmonised status/ANSI colours, and an APCA + WCAG contrast report.
 """
 from __future__ import annotations
 
+import functools
 import math
 import os
 import subprocess
@@ -66,7 +67,7 @@ def hex_to_oklch(h: str):
 
 
 def oklch_to_hex(L: float, C: float, h: float) -> str:
-    """Gamut-map into sRGB by lowering chroma at constant L and h (binary search)."""
+    """Map a colour into sRGB by lowering its chroma. L and h stay (binary search)."""
     def lin(c):
         a, b = c * math.cos(math.radians(h)), c * math.sin(math.radians(h))
         return oklab_to_linrgb(L, a, b)
@@ -86,7 +87,7 @@ def oklch_to_hex(L: float, C: float, h: float) -> str:
 
 # ───────────────────────────────────────────── contrast
 def apca_lc(text: str, bg: str) -> float:
-    """APCA-W3 0.0.98G-4g. Positive = dark text on light, negative = light on dark."""
+    """Return the APCA contrast (0.0.98G-4g). Light text on a dark ground gives a negative one."""
     def Y(h):
         r, g, b = hex_to_rgb(h)
         y = 0.2126729 * r ** 2.4 + 0.7151522 * g ** 2.4 + 0.0721750 * b ** 2.4
@@ -142,7 +143,8 @@ def build_mode(name: str, m: dict) -> tuple[dict, list]:
         hh = harmonize(h, aH)
         far = abs(hue_delta(h, aH)) > 120
         c = hz["ansi_C_far"] if far else hz["ansi_C"]
-        if abs(hue_delta(h, aH)) < 25:  # the accent's own ANSI slot is the accent itself, at the ANSI lightness
+        # The accent's own ANSI colour is the accent, at the lightness of ANSI colours.
+        if abs(hue_delta(h, aH)) < 25:
             ansi[k] = oklch_to_hex(hz["ansi_L"], aC, aH)
             ansi[k + "_br"] = oklch_to_hex(hz["ansi_L_br"], aC * 0.85, aH)
         else:
@@ -150,28 +152,31 @@ def build_mode(name: str, m: dict) -> tuple[dict, list]:
             ansi[k + "_br"] = oklch_to_hex(hz["ansi_L_br"], c * 0.85, hh)
 
     n, a = neutral, accent
-    # pick the text colour that reads best on the solid accent
+    # Use the text colour with the higher contrast on the solid accent.
     on_accent = n[0] if abs(apca_lc(n[0], a[9])) >= abs(apca_lc(n[11], a[9])) else n[11]
 
     tok = {
-        "label": m["label"], "glyph": m["glyph"], "anchor": m["anchor"], "blurb": m.get("blurb", ""),
+        "label": m.get("label", ""), "glyph": m["glyph"], "anchor": m["anchor"],
         # grounds and fills
         "bg": n[0], "bg_alt": n[1], "surface": n[2], "overlay": n[3], "active": n[4],
         # borders
         "border": n[5], "border_strong": n[6], "border_focus": a[7],
         # text
         "fg": n[11], "fg_dim": n[10], "muted": n[8], "faint": n[7],
-        # the one accent
-        # primary_hover: a solid accent fill under the pointer, one step lighter than the fill
-        "primary": a[8], "primary_fill": a[9], "primary_hover": a[10], "primary_text": a[10], "primary_hi": a[11],
+        # The accent. primary_hover is a solid fill under the pointer, one step lighter.
+        "primary": a[8], "primary_fill": a[9], "primary_hover": a[10], "primary_text": a[10],
+        # The palest accent text. Step 12 of the scale has fg's lightness, so hi_L sets this one's.
+        "primary_hi": oklch_to_hex(cv["hi_L"], aC * cv["hi_Cf"], aH),
         "primary_soft": a[2], "primary_soft_hover": a[3], "primary_border": a[6],
         "on_primary": on_accent,
-        "selection": a[4], "cursor": a[8],
+        "selection": a[4], "cursor": a[9],
         # status (harmonised)
         "error": status["error"], "warn": status["warn"], "info": a[10], "ok": a[8],
         "error_soft": status_soft["error"], "warn_soft": status_soft["warn"],
-        # the one colour that belongs to no mode: window shadows, Qt's Shadow role
+        # The same in every mode: window shadows, and Shadow in Qt.
         "shadow": "#000000",
+        # A recording's red is the same in every mode, because everybody knows the sign.
+        "record": oklch_to_hex(*SPEC["record"]),
         # terminal
         "c0": n[1], "c1": ansi["red"], "c2": ansi["green"], "c3": ansi["yellow"], "c4": ansi["blue"],
         "c5": ansi["magenta"], "c6": ansi["cyan"], "c7": n[10],
@@ -181,9 +186,8 @@ def build_mode(name: str, m: dict) -> tuple[dict, list]:
     for i in range(12):
         tok[f"n{i + 1}"] = n[i]
         tok[f"a{i + 1}"] = a[i]
-    # sequential colormap (point-cloud intensity, meters, sparklines): lightness rises
-    # monotonically and chroma arrives late, so low values stay grey and only the
-    # top of the range wears the accent.
+    # A sequential colormap for point clouds, meters and sparklines. Lightness always rises, and
+    # chroma comes late: low values stay grey, and only the top wears the accent.
     cm = []
     for i in range(16):
         t = i / 15
@@ -196,38 +200,43 @@ def build_mode(name: str, m: dict) -> tuple[dict, list]:
 
 
 def score(tok: dict) -> list:
-    """One row per pair in spec.toml [contrast]: (label, text, ground, text hex, ground hex, score,
-    WCAG 2 ratio, target, passed). Text is scored with APCA; edges by their lightness difference."""
+    """Return a row for each pair in spec.toml [contrast].
+
+    A row is (label, text, ground, text hex, ground hex, score, WCAG 2 ratio, target, passed). Text
+    is scored with APCA, edges by their difference in lightness.
+    """
     rows = []
     for t, b, need, label in SPEC["contrast"]["text"]:
         lc = apca_lc(tok[t], tok[b])
         rows.append((label, t, b, tok[t], tok[b], lc, wcag(tok[t], tok[b]), need, abs(lc) >= need))
-    for t, b, need, label in SPEC["contrast"]["edges"]:  # perceptual lightness difference (ΔL in OKLCH)
+    for t, b, need, label in SPEC["contrast"]["edges"]:  # ΔL in OKLCH
         dl = abs(hex_to_oklch(tok[t])[0] - hex_to_oklch(tok[b])[0])
         rows.append((label + " (ΔL)", t, b, tok[t], tok[b], dl * 100, wcag(tok[t], tok[b]), need * 100, dl >= need))
     return rows
 
 
 # ───────────────────────────────────────────── custom modes: any hue, built at run time
-CUSTOM_L, CUSTOM_C = 0.72, 0.19      # anchor: as bright and vivid as the built-ins (gamut permitting)
-ERROR_HUES = (22, 8, 36, 350, 340, 330, 40)   # red, then the nearest reds that clear the accent
+CUSTOM_L, CUSTOM_C = 0.72, 0.19      # anchor: as bright and vivid as the built-in modes'
+ERROR_HUES = (22, 8, 36, 350, 340, 330, 40)   # red, then the nearest reds clear of the accent
 WARN_HUES = (72, 98, 58, 112, 45)    # amber, then yellows and oranges
-STATUS_SEP = (30, 25)                # degrees: status from the accent, error from warning
+STATUS_SEP = (30, 25)                # degrees: status from accent, error from warning
 
 
 def free_status_hues(aH: float) -> dict:
-    """Errors stay red and warnings amber unless the accent sits on them: then each takes the first
-    hue of its family at least 30° from the accent (and 25° from the other), so neither reads as it.
-    A red that leaves no free warning hue (a gold accent: amber and yellow are both taken, and
-    orange sits on the usual red) gives way to the next red; the pair is always checked together."""
-    def sep(h, other):               # measured after the harmonising pull toward the accent
+    """Return hues for error and warning that can't be taken for the accent.
+
+    They stay red and amber if they can. Otherwise each takes the first hue of its family that is
+    30° from the accent, with 25° between the two. The pairs are checked together: with a gold
+    accent, the usual red leaves no hue for a warning, so the next red is tried.
+    """
+    def sep(h, other):               # after the pull towards the accent
         return abs(hue_delta(harmonize(h, aH), other))
     reds = [h for h in ERROR_HUES if sep(h, aH) >= STATUS_SEP[0]]
     for err in reds:
         for warn in WARN_HUES:
             if sep(warn, aH) >= STATUS_SEP[0] and sep(warn, harmonize(err, aH)) >= STATUS_SEP[1]:
                 return {"error": err, "warn": warn}
-    # nothing clears every distance: the pair that comes closest to doing so
+    # If no pair keeps every distance, take the one that comes closest.
     return max(({"error": e, "warn": w} for e in ERROR_HUES for w in WARN_HUES),
                key=lambda p: min(sep(p["error"], aH) / STATUS_SEP[0], sep(p["warn"], aH) / STATUS_SEP[0],
                                  sep(p["warn"], harmonize(p["error"], aH)) / STATUS_SEP[1]))
@@ -236,29 +245,42 @@ def free_status_hues(aH: float) -> dict:
 def _custom(name: str, hue: float) -> tuple[dict, list]:
     hue = round(hue) % 360
     m = {"label": name.upper()[:14], "glyph": "◢", "neutral_hue": hue, "neutral_C": 0.006,
-         "blurb": f"Custom accent, hue {hue}°", "status_hues": free_status_hues(hue)}
+         "status_hues": free_status_hues(hue)}
     c = CUSTOM_C
-    while True:          # vivid pinks miss the label-on-accent target by a hair: ease chroma until it passes
+    # Vivid pinks just miss the contrast of a label on the accent. Lower the chroma until it passes.
+    # The other rows don't depend on it: hue_sweep checks them.
+    while True:
         m["anchor"] = oklch_to_hex(CUSTOM_L, c, hue)
         tok, rows = build_mode(name, m)
         if all(r[-1] for r in rows if r[1] == "on_primary" and r[2] == "primary_fill") or c < 0.08:
-            break                # (the other rows don't turn on the accent's chroma: hue_sweep checks them)
+            break
         c *= 0.95
     tok["hue"] = hue
     return tok, rows
 
 
 def custom_mode(name: str, hue: float) -> dict:
-    """A full mode (the same tokens as the built-ins) from one hue: the accent at the shared lightness
-    curve, graphite neutrals tinted toward it, status colours moved off it."""
+    """Return a full mode from one hue, with the same tokens as the built-in modes.
+
+    It has the shared lightness curve, greys tinted towards the hue, and status colours clear of it.
+    """
+    return dict(_kept(name, round(hue) % 360))
+
+
+@functools.lru_cache(maxsize=32)
+def _kept(name: str, hue: int) -> dict:
+    """Return the mode from a cache. IRIDIUM and the slider ask for the saved modes at every hue."""
     return _custom(name, hue)[0]
 
 
 def hue_sweep() -> list[str]:
-    """Every custom hue, 0-359, built and checked: all contrast rows pass, and the status colours as
-    built (after gamut mapping) keep their distance from the accent and from each other. Returns
-    one line per failing hue. A degree of slack: gamut mapping and 8-bit rounding move a hue by up
-    to that."""
+    """Build and check every custom hue.
+
+    Return a line for each that fails.
+
+    All contrast rows must pass. The status colours must keep their distance from the accent and
+    from each other, with a degree of slack for gamut mapping and 8-bit rounding.
+    """
     bad = []
     for h in range(360):
         tok, rows = _custom("x", h)
@@ -273,7 +295,11 @@ def hue_sweep() -> list[str]:
 
 
 def generate() -> tuple[str, str, list[str]]:
-    """digitalis.toml and report.md as text, and the report's failing lines."""
+    """Return digitalis.toml and report.md as text, and the report's failing lines."""
+    # Not at the top: a panel loads this file for custom modes, and a panel from before an update
+    # has the old `common`.
+    sys.path.insert(0, str(HERE.parent / "widgets"))
+    from common.labels import MODE_NAMES
     out = ["# DIGITALIS palette. GENERATED by palette/build.py from palette/spec.toml. Do not edit.\n",
            "[meta]", 'name = "Digitalis"', 'default_mode = "' + next(iter(SPEC["mode"])) + '"', ""]
     out.append("[fonts]")
@@ -286,17 +312,17 @@ def generate() -> tuple[str, str, list[str]]:
     out.append("")
     report = ["# Digitalis palette report", "",
               "Generated by `palette/build.py`. APCA Lc is the WCAG 3 draft contrast metric "
-              "(|Lc| 90 preferred body text, 75 minimum body, 60 UI text, 30 placeholder). Non-text pairs (ΔL rows) "
+              "(|Lc| 90 preferred body text, 75 minimum body, 60 UI text, 30 disabled text). Non-text pairs (ΔL rows) "
               "are scored by OKLCH lightness difference ×100, since APCA clamps very dark pairs to 0. WCAG 2 ratio for reference. "
               "The pairs are the ones `palette/spec.toml` lists under [contrast]: what the templates draw.", ""]
     for mode, m in SPEC["mode"].items():
-        tok, rows = build_mode(mode, m)
+        tok, rows = build_mode(mode, {**m, "label": MODE_NAMES[mode]})
         out.append(f"[mode.{mode}]")
         for k, v in tok.items():
             out.append(f"{k} = [{', '.join(chr(34) + x + chr(34) for x in v)}]" if isinstance(v, list) else f'{k} = "{v}"')
         out.append("")
         L, C, H = hex_to_oklch(tok["primary"])
-        report += [f"## {mode} · {m['label']}", "", f"Anchor `{m['anchor']}` → solid accent `{tok['primary']}` "
+        report += [f"## {mode} · {tok['label']}", "", f"Anchor `{m['anchor']}` → solid accent `{tok['primary']}` "
                    f"(oklch {L:.3f} {C:.3f} {H:.1f}). Neutral hue {m['neutral_hue']}°, chroma ≤ {m['neutral_C']}.", "",
                    "| Pair | Text | Ground | APCA Lc | WCAG 2 | Target | |", "|---|---|---|---:|---:|---:|---|"]
         for label, t, b, th, bh, lc, wr, need, ok in rows:
@@ -308,7 +334,7 @@ def generate() -> tuple[str, str, list[str]]:
             report.append(f"| {i+1} | {tok[f'n{i+1}']} ({nl[0]:.3f} {nl[1]:.3f} {nl[2]:.0f}) | "
                           f"{tok[f'a{i+1}']} ({al[0]:.3f} {al[1]:.3f} {al[2]:.0f}) |")
         report.append("")
-    # fixed swatches: every mode's anchor and pure references, for boot art and docs
+    # Fixed swatches for boot art and docs: every mode's anchor, black and white.
     out += ["[swatch]", *(f'{k} = "{v["anchor"]}"' for k, v in SPEC["mode"].items()),
             'void = "#0b0b0d"', 'white = "#f4f4f6"', ""]
     sweep = hue_sweep()
@@ -320,8 +346,7 @@ def generate() -> tuple[str, str, list[str]]:
 
 
 def write_atomic(path: Path, text: str) -> None:
-    """Beside the file, then renamed over it: a theme switch reading the palette meanwhile gets the
-    old file or the new one, never half of one."""
+    """Write beside the file, then rename. A theme switch that reads it never gets half a file."""
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         tmp.write_text(text)
@@ -338,13 +363,14 @@ def main() -> None:
     for f in fails:
         print("  ", f, flush=True)
     if fails and not force:
-        # every `digitalis theme` reads digitalis.toml: a spec that fails its checks doesn't reach it
+        # Every `digitalis theme` reads digitalis.toml, so a palette that fails its checks isn't
+        # written.
         sys.exit(f"{len(fails)} failed checks: palette/digitalis.toml and report.md left as they were "
                  "(--force writes them anyway)")
     write_atomic(HERE / "digitalis.toml", toml)
     write_atomic(HERE / "report.md", report)
     print(f"wrote palette/digitalis.toml + palette/report.md · {len(fails)} failed checks", flush=True)
-    # the style sheet shows these colours and scores: keep it in step
+    # The style guide shows these colours and scores, so build it again.
     style = HERE.parent / "docs" / "style" / "build.py"
     rc = subprocess.run([sys.executable, str(style)], check=False).returncode if style.exists() else 0
     if fails or rc:

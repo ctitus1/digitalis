@@ -1,58 +1,66 @@
 #!/usr/bin/env bash
 # DIGITALIS · boot and login screens: GRUB theme, Plymouth code rain, GDM login screen. Opt-in
-# (install/install.sh --with-boot runs it; the plain install leaves the boot screens stock).
-# Run as your user; it asks for your password itself. Safe to re-run: unchanged pieces are left
-# alone, and a file of the system's it edits is copied to /var/backups/digitalis/<time>/ first.
+# (install/install.sh --with-boot runs it). Run it as your user: it asks for the password itself.
+# A second run leaves unchanged pieces alone. A system file that it edits is copied to
+# /var/backups/digitalis/<time>/ first.
 #
 #   install/boot.sh --dry-run          what it would change; changes nothing and asks for nothing
 #   install/boot.sh                    everything (orange / SODIUM)
 #   install/boot.sh grub plymouth      just those (any of: grub plymouth login)
 #   install/boot.sh --mode current     follow the desktop's mode instead of orange
 #   install/boot.sh --size 1920x1080   draw GRUB for this mode (normally the built-in panel's own)
-#   install/boot.sh --undo [STEP...]   back to the system's own screens: everything above taken out
+#   install/boot.sh --undo [STEP...]   back to the system's own screens
 #
-# What it changes, all of it put back by --undo:
-#   plymouth  /usr/share/plymouth/themes/digitalis and the default.plymouth alternative; on a laptop whose
-#             panel hangs on an Intel or AMD GPU beside an NVIDIA one, also UseSimpledrm=0 in
-#             /etc/plymouth/plymouthd.conf and /etc/dracut.conf.d/90-digitalis-kms.conf. Rebuilds the
-#             initramfs of every installed kernel.
-#   grub      /boot/grub/themes/digitalis, /etc/grub.d/05_digitalis, /etc/default/grub.d/99-digitalis.cfg
-#             (/etc/default/grub itself is not edited); runs update-grub. Only where GRUB boots the
-#             machine and the screen's mode is known: the theme is drawn for that mode, pixel for pixel.
-#   login     (GDM only) /usr/share/gnome-shell/extensions/digitalis-rain@digitalis (the greeter's rain,
-#             stylesheet and pictures), /usr/share/gdm/dconf/95-digitalis and 96-digitalis-rain,
-#             /usr/local/share/fonts/digitalis
+# What it changes, with the commands that undo it by hand:
+#   plymouth  /usr/share/plymouth/themes/digitalis and the default.plymouth alternative. See
+#             hybrid_panel for /etc/plymouth/plymouthd.conf and /etc/dracut.conf.d/90-digitalis-kms.conf.
+#             Rebuilds the initramfs of every installed kernel.
+#               sudo update-alternatives --remove default.plymouth /usr/share/plymouth/themes/digitalis/digitalis.plymouth
+#               sudo rm -r /usr/share/plymouth/themes/digitalis /etc/dracut.conf.d/90-digitalis-kms.conf
+#               delete the "# digitalis:" line and the UseSimpledrm=0 under it in /etc/plymouth/plymouthd.conf
+#               sudo update-initramfs -u -k all
+#   grub      /boot/grub/themes/digitalis, /etc/grub.d/05_digitalis, /etc/default/grub.d/99-digitalis.cfg.
+#             /etc/default/grub is not edited. Runs update-grub. Only if GRUB boots the machine and the
+#             screen's mode is known, because the theme is drawn for that mode, pixel for pixel.
+#               sudo rm -r /etc/default/grub.d/99-digitalis.cfg /etc/grub.d/05_digitalis /boot/grub/themes/digitalis
+#               sudo update-grub
+#   login     Only GDM. /usr/share/gnome-shell/extensions/digitalis-rain@digitalis (rain, stylesheet and
+#             pictures), /usr/share/gdm/dconf/95-digitalis and 96-digitalis-rain,
+#             /usr/share/icons/Digitalis-Cursor-Login, /usr/local/share/fonts/digitalis
+#               sudo rm -r /usr/share/gdm/dconf/9[56]-digitalis* /usr/share/gnome-shell/extensions/digitalis-rain@digitalis \
+#                 /usr/share/icons/Digitalis-Cursor-Login /usr/local/share/fonts/digitalis && sudo /usr/share/gdm/generate-config
 #
-# Undo by hand (what --undo does):
-#   plymouth  sudo update-alternatives --remove default.plymouth /usr/share/plymouth/themes/digitalis/digitalis.plymouth
-#             sudo rm -r /usr/share/plymouth/themes/digitalis /etc/dracut.conf.d/90-digitalis-kms.conf
-#             delete the "# digitalis:" line and the UseSimpledrm=0 under it in /etc/plymouth/plymouthd.conf
-#             sudo update-initramfs -u -k all
-#   grub      sudo rm -r /etc/default/grub.d/99-digitalis.cfg /etc/grub.d/05_digitalis /boot/grub/themes/digitalis
-#             sudo update-grub
-#   login     sudo rm -r /usr/share/gdm/dconf/9[56]-digitalis* /usr/share/gnome-shell/extensions/digitalis-rain@digitalis \
-#               /usr/local/share/fonts/digitalis && sudo /usr/share/gdm/generate-config
+# Design: docs/decisions/0018-boot-and-login-frame.md
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 B="$REPO/boot/build"
 
+h() { if [[ -t 1 ]]; then printf '\033[38;2;255;130;0m» %s\033[0m\n' "$*"; else printf '» %s\n' "$*"; fi; }
 usage() {
-  echo "usage: install/boot.sh [grub] [plymouth] [login] [--mode orange|green|purple|blue|pink|rainbow|current]"
-  echo "                       [--size WxH] [--dry-run] [--undo]"
+  echo "usage: install/boot.sh [grub] [plymouth] [login] [--mode MODE]
+                       [--size WIDTHxHEIGHT] [--dry-run] [--undo]
+  Puts Digitalis on the boot menu, the boot splash and the login screen, or on
+  the ones you name. Every account sees them.
+  --dry-run  List what it would change, and change nothing.
+  --mode     sodium (the default), radium, argon, neon, lithium or iridium, or
+             current for the mode the desktop is in.
+  --size     The resolution to draw the boot menu for, such as 1920x1080. It
+             takes the screen's own if you leave this out. At least 1024x640.
+  --undo     Give those screens back to the system."
 }
 steps=() mode=() size="" undo=0 DRY=0
 args=("$@")
 while (($#)); do
   case "$1" in
-    --mode) [[ $# -ge 2 ]] || { echo "boot.sh: --mode needs a value: orange, green, purple, blue, pink, rainbow or current" >&2; exit 2; }
+    --mode) [[ $# -ge 2 ]] || { echo "boot.sh: --mode needs a mode: sodium, radium, argon, neon, lithium, iridium or current." >&2; exit 2; }
             mode=(--mode "$2"); shift ;;
-    --size) [[ $# -ge 2 && "$2" =~ ^[0-9]+x[0-9]+$ ]] || { echo "boot.sh: --size needs WIDTHxHEIGHT, e.g. 1920x1080" >&2; exit 2; }
+    --size) [[ $# -ge 2 && "$2" =~ ^[0-9]+x[0-9]+$ ]] || { echo "boot.sh: --size needs a resolution, such as --size 1920x1080." >&2; exit 2; }
             size="$2"; shift ;;
     --undo) undo=1 ;;
     --dry-run|-n) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
     grub|plymouth|login) steps+=("$1") ;;
-    *) usage >&2; exit 2 ;;
+    *) echo "boot.sh: There's nothing called '$1' here." >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
@@ -60,7 +68,8 @@ set -- "${args[@]}"
 ((${#steps[@]})) || steps=(grub plymouth login)
 want() { [[ " ${steps[*]} " == *" $1 "* ]]; }
 
-# under sudo, start again as the user (the assets are built as the user, fonts come from ~)
+# Under sudo, start again as the user: the pictures are built as the user, with fonts from the home
+# folder.
 if [[ $EUID -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != root ]]; then
   exec sudo -u "$SUDO_USER" -- "$0" "$@"
 fi
@@ -69,22 +78,27 @@ fi
 # DIGITALIS_SYSFS=/some/dir: read the GPUs and screens from a copy of /sys instead (tests).
 ROOT="${DIGITALIS_ROOT:-}"
 SYS="${DIGITALIS_SYSFS:-/sys}"
-# Ask for the password once, up front (not for a dry run). In a terminal, sudo asks; without one (a
-# `!` line in Claude Code, a launcher) the whole script runs again through pkexec, whose password
-# dialog comes from the session's polkit agent and names this script. Either way it is one prompt,
-# and nothing carries on unasked.
+# Ask for the password once, at the start. In a terminal, sudo asks. Without one (a `!` line in
+# Claude Code, a launcher), the whole script runs again through pkexec, whose dialog comes from the
+# session's polkit agent. If the user refuses, nothing runs.
 if ((!DRY)) && [[ -z "$ROOT" && $EUID -ne 0 ]]; then
   if [[ -t 0 ]]; then
     sudo -v || exit 1
   elif command -v pkexec >/dev/null; then
     exec pkexec "$(readlink -f "$0")" "$@"
   else
-    echo "boot.sh needs root: run it in a terminal, e.g. ~/digitalis/install/boot.sh" >&2
+    echo "boot.sh: This needs your password, and there's no terminal and no pkexec to ask with. Run it in a terminal." >&2
     exit 1
   fi
 fi
-# as root through pkexec (which says who asked in PKEXEC_UID): the assets are still built as you,
-# and your fonts come from your home
+# Only one run at a time, because two would move each other's half-written files into place. The
+# lock is on a folder that always exists. It is the same for root and user, and ends with this
+# process.
+if ((!DRY)); then
+  exec 9<"${ROOT:-/etc}"
+  flock -n 9 || { echo "boot.sh: Another one is running. Let it finish first." >&2; exit 1; }
+fi
+# Under pkexec (PKEXEC_UID says who asked), the pictures are still built as that user.
 RUN_AS="" UHOME="$HOME"
 if [[ $EUID -eq 0 && -n "${PKEXEC_UID:-}" ]]; then
   RUN_AS="$(id -nu "$PKEXEC_UID")"
@@ -95,7 +109,7 @@ as_user() { if [[ -n "$RUN_AS" ]]; then runuser -u "$RUN_AS" -- env HOME="$UHOME
 # change: a change to the system (only printed in a dry run). sys: a system tool (only printed in a
 # test run into DIGITALIS_ROOT, where the files land in the scratch tree but nothing is rebuilt)
 change() {
-  if ((DRY)); then echo "  would run: $*"
+  if ((DRY)); then echo "  Would run $*"
   elif [[ -n "$ROOT" || $EUID -eq 0 ]]; then "$@"
   else sudo "$@"; fi
 }
@@ -114,6 +128,7 @@ SHELL_THEME="$ROOT/usr/share/gnome-shell/theme"   # where older versions put the
 GDM_DCONF="$ROOT/usr/share/gdm/dconf/95-digitalis"
 RAIN_DCONF="$ROOT/usr/share/gdm/dconf/96-digitalis-rain"      # switches the greeter's extension on
 RAIN_EXT="$ROOT/usr/share/gnome-shell/extensions/digitalis-rain@digitalis"
+GDM_CURSOR="$ROOT/usr/share/icons/Digitalis-Cursor-Login"   # the greeter's cursor (it can't read your ~/.icons)
 FONTS="$ROOT/usr/local/share/fonts/digitalis"
 STATE="$ROOT/var/lib/digitalis/boot.state"      # what was there before: the splash that was chosen
 BKROOT="$ROOT/var/backups/digitalis"
@@ -121,14 +136,35 @@ BK="$BKROOT/$(date +%Y%m%d-%H%M%S)"
 BK_KEEP=5                                       # runs whose backups are kept
 
 # ─────────────────────────────────────────────────────────────── files
-# ours: in a folder of ours, named for us, or a file that says so in its first lines
-ours() { [[ "$1" == */digitalis || "$1" == */digitalis/* || "$1" == *digitalis-* ]] || head -c 400 "$1" 2>/dev/null | grep -q DIGITALIS; }
+# A step that fails ends the run and says so. The functions below are called as `put_… &&
+# changed=1`, which switches `set -e` off inside them. So they check each step themselves: with
+# /boot full, half a theme would otherwise replace a working one. Nothing is removed before its
+# replacement is complete.
+fail() { echo "boot.sh: $1, so it stopped here. ${2:-What was installed before is as it was.}" >&2; exit 1; }
+recover() {  # recover DST: a run cut short between swap_in's two moves left what works in DST.old alone
+  [[ ! -e "$1" && -e "$1.old" ]] || return 0
+  change mv "$1.old" "$1" || fail "Couldn't restore ${1#"$ROOT"}" "The previous copy is in ${1#"$ROOT"}.old."
+}
+# swapped DST: whether swap_in replaces this folder, with a .new and a .old beside it.
+swapped() { [[ "$1" == "$PLY_DIR" || "$1" == "$GRUB_DIR" || "$1" == "$RAIN_EXT" || "$1" == "$GDM_CURSOR" ]]; }
+swap_in() {  # swap_in DST: DST.new, complete, takes the place of DST
+  recover "$1"
+  change rm -rf "$1.old" || fail "Couldn't remove ${1#"$ROOT"}.old"
+  if [[ -e "$1" ]]; then change mv "$1" "$1.old" || fail "Couldn't move ${1#"$ROOT"} aside"; fi
+  if ! change mv "$1.new" "$1"; then
+    if [[ ! -e "$1.old" ]] || change mv "$1.old" "$1"; then fail "Couldn't replace ${1#"$ROOT"}"; fi
+    fail "Couldn't replace ${1#"$ROOT"}" "What was there before is in ${1#"$ROOT"}.old, and the next run puts it back."
+  fi
+  change rm -rf "$1.old" || true
+}
+# ours: a path named after Digitalis, or a file with the mark in its first 400 bytes.
+ours() { [[ "$1" == */digitalis || "$1" == */digitalis/* || "$1" == *digitalis-* || "$1" == */Digitalis-* ]] || grep -q DIGITALIS < <(head -c 400 "$1" 2>/dev/null); }
 backup() {  # backup PATH: copy a file of the system's (not one of ours) under $BK, keeping its path
   [[ -e "$1" ]] && ! ours "$1" || return 0
-  ((DRY)) && { echo "  would save the old ${1#"$ROOT"} in ${BK#"$ROOT"}"; return 0; }
-  change install -d "$BK$(dirname "${1#"$ROOT"}")"
-  change cp -a "$1" "$BK${1#"$ROOT"}"
-  echo "  saved the old ${1#"$ROOT"} in ${BK#"$ROOT"}"
+  ((DRY)) && { echo "  Would keep a copy of ${1#"$ROOT"} in ${BK#"$ROOT"}"; return 0; }
+  { change install -d "$BK$(dirname "${1#"$ROOT"}")" && change cp -a "$1" "$BK${1#"$ROOT"}"; } ||
+    fail "Couldn't back up ${1#"$ROOT"}"
+  echo "  Kept a copy of ${1#"$ROOT"} in ${BK#"$ROOT"}"
 }
 prune_backups() {  # keep the newest BK_KEEP runs' backups (the folders sort by their time)
   local ds=("$BKROOT"/*/) i
@@ -136,47 +172,73 @@ prune_backups() {  # keep the newest BK_KEEP runs' backups (the folders sort by 
   for ((i = 0; i < ${#ds[@]} - BK_KEEP; i++)); do change rm -rf "${ds[i]%/}"; done
 }
 put_tree() {  # put_tree SRC DST: make DST hold exactly SRC's files (all ours: no backup); 0 = changed
-  if ((DRY)); then echo "  would install ${2#"$ROOT"}"; return 0; fi
-  if [[ -d "$2" ]] && diff -rq "$1" "$2" >/dev/null 2>&1; then echo "  ${2#"$ROOT"}: up to date"; return 1; fi
-  change rm -rf "$2.new"
-  change install -d -m 755 "$2.new"
-  change install -m 644 "$1"/* "$2.new/"
-  change rm -rf "$2"
-  change mv "$2.new" "$2"
-  echo "  ${2#"$ROOT"}: installed"
+  if ((DRY)); then echo "  Would install ${2#"$ROOT"}"; return 0; fi
+  recover "$2"
+  if [[ -d "$2" ]] && diff -rq "$1" "$2" >/dev/null 2>&1; then echo "  ${2#"$ROOT"} is up to date"; return 1; fi
+  if ! { change rm -rf "$2.new" && change install -d -m 755 "$2.new" && change install -m 644 "$1"/* "$2.new/"; }; then
+    change rm -rf "$2.new" || true
+    fail "Couldn't prepare ${2#"$ROOT"}"
+  fi
+  swap_in "$2"
+  echo "  Installed ${2#"$ROOT"}"
+}
+put_dir() {  # put_dir SRC DST: as put_tree, with folders and links (a cursor theme's aliases); 0 = changed
+  if ((DRY)); then echo "  Would install ${2#"$ROOT"}"; return 0; fi
+  recover "$2"
+  if [[ -d "$2" ]] && diff -rq --no-dereference "$1" "$2" >/dev/null 2>&1; then echo "  ${2#"$ROOT"} is up to date"; return 1; fi
+  # -R copies links as links
+  if ! { change rm -rf "$2.new" && change install -d -m 755 "$(dirname "$2")" &&
+         change cp -R --no-preserve=ownership "$1" "$2.new" && change chmod -R u=rwX,go=rX "$2.new" &&
+         { [[ -n "$ROOT" ]] || change chown -R root:root "$2.new"; }; }; then
+    change rm -rf "$2.new" || true
+    fail "Couldn't prepare ${2#"$ROOT"}"
+  fi
+  swap_in "$2"
+  echo "  Installed ${2#"$ROOT"}"
+}
+replace() {  # replace SRC DST [MODE]: DST is SRC, whole, or stays what it was (a file of yours is saved first)
+  backup "$2"
+  change install -D -m "${3:-644}" "$1" "$2.digitalis-new" && change mv -f "$2.digitalis-new" "$2" || {
+    change rm -f "$2.digitalis-new" || true
+    fail "Couldn't write ${2#"$ROOT"}"
+  }
 }
 put_file() {  # put_file SRC DST [MODE]: 0 = changed
-  if cmp -s "$1" "$2" 2>/dev/null; then echo "  ${2#"$ROOT"}: up to date"; return 1; fi
-  if ((DRY)); then echo "  would write ${2#"$ROOT"}"; return 0; fi
-  backup "$2"
-  change install -D -m "${3:-644}" "$1" "$2"
-  echo "  ${2#"$ROOT"}: installed"
+  if cmp -s "$1" "$2" 2>/dev/null; then echo "  ${2#"$ROOT"} is up to date"; return 1; fi
+  if ((DRY)); then echo "  Would write ${2#"$ROOT"}"; return 0; fi
+  replace "$1" "$2" "${3:-644}"
+  echo "  Wrote ${2#"$ROOT"}"
 }
 remove() {  # remove PATH...: take out what we installed (a file of the system's is backed up first)
   local p
   for p in "$@"; do
+    # Remove what an interrupted run left beside a Digitalis folder, and do it first: recover would
+    # put a .old without its folder back. Beside any other file, a .old or .new belongs to someone
+    # else.
+    if ((!DRY)) && swapped "$p" && [[ -e "$p.old" || -e "$p.new" ]]; then change rm -rf "$p.old" "$p.new"; fi
     [[ -e "$p" || -L "$p" ]] || continue
     backup "$p"
+    if ((DRY)); then echo "  Would remove ${p#"$ROOT"}"; continue; fi
     change rm -rf "$p"
-    ((DRY)) || echo "  ${p#"$ROOT"}: removed"
+    echo "  Removed ${p#"$ROOT"}"
   done
 }
 TMPD="$(mktemp -d)"
 trap 'rm -rf "$TMPD"' EXIT
 tmpfile() { mktemp -p "$TMPD"; }
 
-# a fact about the system as it was before the first install, kept for --undo (root-owned)
+# A fact about the system before the first install, kept for --undo in a file of root's.
 state_get() { [[ -f "$STATE" ]] || return 0; sed -n "s/^$1=//p" "$STATE" | tail -n1; }
 state_set() {
   if ((DRY)) || [[ -z "$2" ]]; then return 0; fi
   [[ -n "$(state_get "$1")" ]] && return 0                 # the first one is the one that counts
   local t; t="$(tmpfile)"
   { cat "$STATE" 2>/dev/null || true; echo "$1=$2"; } >"$t"
-  change install -D -m 644 "$t" "$STATE"
+  replace "$t" "$STATE"
 }
 
 # ─────────────────────────────────────────────────────────────── the machine
-# the built-in panel: a connected eDP (or LVDS) connector
+# The built-in panel: a connected eDP or LVDS connector.
 panel() {
   local c
   for c in "$SYS"/class/drm/card*-eDP-* "$SYS"/class/drm/card*-LVDS-*; do
@@ -184,8 +246,8 @@ panel() {
   done
   return 0
 }
-# the screen GRUB draws on: the panel's preferred mode (the first line of its modes), else the first
-# connected screen's; nothing if no screen says (no KMS driver, a headless machine)
+# The screen that GRUB draws on: the panel's preferred mode (the first in its list), else that of
+# the first connected screen. Prints nothing without one (no KMS driver, a headless machine).
 screen_mode() {
   local c
   [[ -n "$size" ]] && { echo "$size"; return; }
@@ -207,19 +269,18 @@ has_nvidia() {
   for v in "$SYS"/class/drm/card[0-9]*/device/vendor; do [[ "$(cat "$v" 2>/dev/null)" == 0x10de ]] && return 0; done
   return 1
 }
-# The splash used to start twice with a black screen between: Ubuntu starts plymouth on the
-# firmware's framebuffer (simpledrm, UseSimpledrm=1) inside the initramfs, which holds no real
-# display driver, and about three seconds later i915 loads, takes the screen from simpledrm and
-# sets a mode under the running splash. UseSimpledrm=0 is the distribution's own switch for the
-# other order: Ubuntu's dracut plymouth module reads it and then packs the machine's KMS driver
-# into the initramfs, and plymouth waits for that driver (DeviceTimeout, 8 s, then it takes
-# whatever there is) while GRUB's picture, the splash's first frame, stays on screen.
-# dracut's "drm" module would pack the NVIDIA driver and 200 MB of its firmware too (the initramfs
-# grew from 41 to 236 MB in a test build); 90-digitalis-kms.conf keeps the discrete GPU's drivers
-# out, as they are today (55 MB with i915 and its firmware). Only done where it was tested: a
-# laptop whose panel hangs on an Intel or AMD GPU beside an NVIDIA one, with dracut building the
-# initramfs. Everything else is left as the distribution has it, and a re-run on a machine that no
-# longer fits (a MUX switched to the discrete GPU alone) puts the distribution's settings back.
+# Whether the initramfs should carry the panel's display driver, with UseSimpledrm=0.
+#
+# By default, Ubuntu starts plymouth on the firmware's framebuffer (simpledrm). The initramfs holds
+# no display driver, so i915 loads seconds later and sets a mode under the running splash: the
+# screen goes black and the splash starts again. With UseSimpledrm=0, dracut's plymouth module packs
+# the KMS driver, and plymouth waits for it for up to 8 s (DeviceTimeout). GRUB's picture stays
+# until then.
+#
+# dracut would pack the NVIDIA driver and its firmware too, about 200 MB, so 90-digitalis-kms.conf
+# leaves the discrete GPU's drivers out. This is done only where it was tested: with dracut, on a
+# laptop whose panel is on an Intel or AMD GPU beside an NVIDIA one. A later run on a machine that
+# doesn't fit any more, such as one with its MUX on the discrete GPU, restores the defaults.
 hybrid_panel() {
   { [[ -n "$ROOT" ]] || command -v dracut >/dev/null; } || return 1
   case "$(panel_driver)" in i915|xe|amdgpu) has_nvidia ;; *) return 1 ;; esac
@@ -228,11 +289,12 @@ has_grub() { [[ -f "$GRUB_CONF" ]] && { [[ -n "$ROOT" ]] || command -v update-gr
 has_plymouth() { [[ -d "$ROOT/usr/share/plymouth/themes" ]] && { [[ -n "$ROOT" ]] || command -v update-alternatives >/dev/null; }; }
 
 # ─────────────────────────────────────────────────────────────── plymouthd.conf
-# Only our two lines are ours: the "# digitalis:" note and the UseSimpledrm under it. A setting of
-# yours is kept as "#digitalis-was: UseSimpledrm=…" while ours stands, and given back with --undo.
+# Digitalis owns two lines in this file: the "# digitalis:" note and the UseSimpledrm under it. A
+# UseSimpledrm that was there before is kept as "#digitalis-was: UseSimpledrm=…", and --undo
+# restores it.
 ply_conf_clean() {  # the file without our lines, yours given back
   [[ -e "$PLY_CONF" ]] || return 0
-  # a [Daemon] header with nothing under it but our two lines is the one we added: it goes too
+  # If a [Daemon] header has only these two lines under it, Digitalis added it, so remove it too.
   awk '{ L[NR] = $0 }
        END {
          for (i = 1; i <= NR; i++) {
@@ -251,15 +313,15 @@ ply_conf_with() {  # the file with UseSimpledrm=$1 in [Daemon]
     END { if (!done) { print "[Daemon]"; print note; print "UseSimpledrm=" v } }'
 }
 ply_kms() {  # ply_kms 0: wait for the real driver; ply_kms "": as it was. 0 = changed
-  local t; t="$(tmpfile)"
-  if [[ -n "$1" ]]; then ply_conf_with "$1" >"$t"; else ply_conf_clean >"$t"; fi
+  local t; t="$(tmpfile)" || fail "Couldn't create a temporary file for Plymouth"
+  if [[ -n "$1" ]]; then ply_conf_with "$1" >"$t"; else ply_conf_clean >"$t"; fi ||
+    fail "Couldn't prepare ${PLY_CONF#"$ROOT"}"
   if cmp -s "$t" "$PLY_CONF" 2>/dev/null || { [[ ! -e "$PLY_CONF" && ! -s "$t" ]]; }; then return 1; fi
   if ((DRY)); then
-    if [[ -n "$1" ]]; then echo "  would set UseSimpledrm=$1 in ${PLY_CONF#"$ROOT"}"; else echo "  would put UseSimpledrm in ${PLY_CONF#"$ROOT"} back as it was"; fi
+    if [[ -n "$1" ]]; then echo "  Would set UseSimpledrm=$1 in ${PLY_CONF#"$ROOT"}, so the splash waits for the $(panel_driver) driver"; else echo "  Would put UseSimpledrm in ${PLY_CONF#"$ROOT"} back as it was"; fi
     return 0
   fi
-  backup "$PLY_CONF"
-  change install -D -m 644 "$t" "$PLY_CONF"
+  replace "$t" "$PLY_CONF"
 }
 dracut_conf() {
   cat <<'EOF'
@@ -279,40 +341,39 @@ unset _dg_c
 EOF
 }
 initramfs() {  # every installed kernel's: the splash and its settings live in each one
-  echo "  rebuilding the initramfs of every kernel (the splash lives there)"
+  if ((DRY)); then echo "  Would rebuild the initramfs of every kernel, where the splash lives (update-initramfs -u -k all)"; return; fi
+  echo "  Rebuilding the initramfs of every kernel, where the splash lives…"
   sys update-initramfs -u -k all
 }
 alt_query() { update-alternatives --query default.plymouth 2>/dev/null | sed -n "s/^$1: //p"; }
-# whether a splash is one of the alternatives (the list read whole first: `| grep -q` under pipefail
-# fails whenever grep stops reading before the writer is done)
+# Whether a splash is one of the alternatives. The list is read whole first: with pipefail, `| grep
+# -q` fails if grep stops reading before the writer is done.
 alt_has() { local l; l="$(update-alternatives --list default.plymouth 2>/dev/null)" || return 1; grep -Fxq -- "$1" <<<"$l"; }
 
 # ─────────────────────────────────────────────────────────────── /etc/default/grub (older versions)
-# Older versions of this script edited /etc/default/grub in place and kept its first state as
-# grub.pre-digitalis. Each line they wrote is put back as that copy had it, unless it was changed
-# since (then it is yours, and stays); everything else in the file is left alone.
+# Older versions edited /etc/default/grub in place and kept its first state as grub.pre-digitalis.
+# Restore each line that they wrote from that copy, unless it has changed since. Leave the rest
+# alone.
 GRUB_OURS=('GRUB_THEME="/boot/grub/themes/digitalis/theme.txt"' 'GRUB_TIMEOUT_STYLE=menu' 'GRUB_TIMEOUT=4'
            'GRUB_GFXMODE="2560x1600,1920x1200,auto"' 'GRUB_GFXPAYLOAD_LINUX=keep')
 grub_legacy() {  # 0 = changed (or would)
   local pre="$GRUB_CONF.pre-digitalis" t
   [[ -f "$pre" && -f "$GRUB_CONF" ]] || return 1
-  t="$(tmpfile)"
+  t="$(tmpfile)" || fail "Couldn't create a temporary file for GRUB"
   awk -v ours="$(printf '%s\n' "${GRUB_OURS[@]}")" '
     BEGIN { n = split(ours, o, "\n"); for (i = 1; i <= n; i++) { split(o[i], kv, "="); mine[o[i]] = kv[1] } }
-    FNR == NR { if (match($0, /^#?[ \t]*GRUB_[A-Z_]+=/)) { k = substr($0, RSTART, RLENGTH - 1); sub(/^#?[ \t]*/, "", k); was[k, ++cnt[k]] = $0 } next }
+    FILENAME == ARGV[1] { if (match($0, /^#?[ \t]*GRUB_[A-Z_]+=/)) { k = substr($0, RSTART, RLENGTH - 1); sub(/^#?[ \t]*/, "", k); was[k, ++cnt[k]] = $0 } next }
     ($0 in mine) { k = mine[$0]; if (++used[k] <= cnt[k]) print was[k, used[k]]; next }
-    { print }' "$pre" "$GRUB_CONF" >"$t"
+    { print }' "$pre" "$GRUB_CONF" >"$t" || fail "Couldn't prepare ${GRUB_CONF#"$ROOT"}"
   if ! cmp -s "$t" "$GRUB_CONF"; then
-    if ((DRY)); then echo "  would put back the lines older versions changed in /etc/default/grub"
+    if ((DRY)); then echo "  Would take what an older Digitalis wrote out of /etc/default/grub"
     else
-      backup "$GRUB_CONF"
-      change install -m 644 "$t" "$GRUB_CONF"
-      echo "  /etc/default/grub: the lines older versions changed are back as they were"
+      replace "$t" "$GRUB_CONF"
+      echo "  Took what an older Digitalis wrote out of /etc/default/grub"
     fi
   fi
-  ((DRY)) && { echo "  would move ${pre#"$ROOT"} to ${BK#"$ROOT"}"; return 0; }
-  change install -d "$BK/etc/default"
-  change mv "$pre" "$BK/etc/default/"
+  ((DRY)) && { echo "  Would move ${pre#"$ROOT"}, the copy it kept, to ${BK#"$ROOT"}"; return 0; }
+  { change install -d "$BK/etc/default" && change mv "$pre" "$BK/etc/default/"; } || fail "Couldn't move ${pre#"$ROOT"} to the backup folder"
   return 0
 }
 grub_timeout() {  # GRUB_TIMEOUT as grub-mkconfig will see it without our drop-in
@@ -327,53 +388,55 @@ grub_timeout() {  # GRUB_TIMEOUT as grub-mkconfig will see it without our drop-i
 # ─────────────────────────────────────────────────────────────── undo
 if ((undo)); then
   if want plymouth; then
-    echo "» plymouth: back to the system's splash"
+    h "Boot splash (Plymouth): back to the system's"
     changed=0
     if alt_has "$PLY_THEME"; then
       sys update-alternatives --remove default.plymouth "$PLY_THEME"
-      # the splash that was chosen by hand before is chosen again; otherwise the best one left (auto)
+      # Restore a splash that was chosen by hand before. Otherwise the best one left is used (auto).
       prev="$(state_get plymouth_prev)"
       if [[ "$(state_get plymouth_prev_status)" == manual && -n "$prev" && "$prev" != "$PLY_THEME" ]] && alt_has "$prev"; then
         sys update-alternatives --set default.plymouth "$prev"
       fi
       changed=1
     fi
-    ply_kms "" && { ((DRY)) || echo "  ${PLY_CONF#"$ROOT"}: UseSimpledrm as it was"; changed=1; }
+    ply_kms "" && { ((DRY)) || echo "  UseSimpledrm in ${PLY_CONF#"$ROOT"} is back as it was"; changed=1; }
     [[ -e "$DRACUT_KMS" || -e "$PLY_DIR" ]] && changed=1
     remove "$DRACUT_KMS" "$PLY_DIR"
-    if ((changed)); then initramfs; else echo "  nothing of ours here"; fi
+    if ((changed)); then initramfs; else echo "  Nothing of Digitalis here"; fi
   fi
   if want grub; then
-    echo "» grub: back to the system's menu"
+    h "Boot menu (GRUB): back to the system's"
     changed=0
     [[ -e "$GRUB_DROPIN" || -e "$GRUB_D" || -e "$GRUB_DIR" ]] && changed=1
     remove "$GRUB_DROPIN" "$GRUB_D" "$GRUB_DIR"
     grub_legacy && changed=1
-    if ((changed)) && has_grub; then sys update-grub; elif ((!changed)); then echo "  nothing of ours here"; fi
+    if ((changed)) && has_grub; then sys update-grub; elif ((!changed)); then echo "  Nothing of Digitalis here"; fi
   fi
   if want login; then
-    echo "» login screen: back to the stock one"
+    h "Login screen (GDM): back to the system's"
     changed=0
     legacy=()
     for f in "$SHELL_THEME/gdm-dark.css" "$SHELL_THEME/gdm-light.css"; do
       [[ -e "$f" ]] && ours "$f" && legacy+=("$f")
     done
-    for f in "$GDM_DCONF" "$RAIN_DCONF" "$RAIN_EXT" "$SHELL_THEME/digitalis" "${legacy[@]}"; do [[ -e "$f" ]] && changed=1; done
-    remove "$GDM_DCONF" "$RAIN_DCONF" "$RAIN_EXT" "$SHELL_THEME/digitalis" "${legacy[@]}"
+    for f in "$GDM_DCONF" "$RAIN_DCONF" "$RAIN_EXT" "$GDM_CURSOR" "$SHELL_THEME/digitalis" "${legacy[@]}"; do [[ -e "$f" ]] && changed=1; done
+    remove "$GDM_DCONF" "$RAIN_DCONF" "$RAIN_EXT" "$GDM_CURSOR" "$SHELL_THEME/digitalis" "${legacy[@]}"
     if [[ -e "$FONTS" ]]; then remove "$FONTS"; sys fc-cache -f /usr/local/share/fonts; fi
     if ((changed)) && [[ -x "$ROOT/usr/share/gdm/generate-config" || -n "$ROOT" ]]; then sys /usr/share/gdm/generate-config; fi
-    ((changed)) || echo "  nothing of ours here"
+    ((changed)) || echo "  Nothing of Digitalis here"
   fi
   if want plymouth && want grub && want login; then remove "$STATE"; fi
   prune_backups
-  if ((DRY)); then echo "dry run: nothing was changed"; else echo "done (the next boot and login screen are the system's own)"; fi
+  if [[ -n "${DIGITALIS_STEP:-}" ]]; then :
+  elif ((DRY)); then echo "That's everything. Nothing changed."
+  else echo "Done. Each screen changes back the next time you see it."; fi
   exit 0
 fi
 
 # ─────────────────────────────────────────────────────────────── build
 screen="$(screen_mode)"
 if [[ -n "$screen" ]] && { (( ${screen%x*} < 1024 || ${screen#*x} < 640 )); }; then
-  echo "» the screen's mode is $screen: too small for the boot screens' layout"; screen=""
+  echo "  $screen is too small to draw the boot menu for. It needs 1024x640."; screen=""
 fi
 dm="$(basename "$(readlink -f "$ROOT/etc/systemd/system/display-manager.service" 2>/dev/null || true)" .service)"
 gdm_here() { [[ -n "$ROOT" || "$dm" == gdm* ]]; }
@@ -381,12 +444,16 @@ gen=()
 want plymouth && has_plymouth && gen+=(plymouth)
 want grub && has_grub && [[ -n "$screen" ]] && gen+=(grub)
 want login && gdm_here && gen+=(gdm)
+m="${mode[1]:-${DIGITALIS_BOOT_MODE:-orange}}"                    # the mode by the name people know
+case "$m" in orange) m=SODIUM ;; green) m=RADIUM ;; purple) m=ARGON ;; blue) m=NEON ;; pink) m=LITHIUM ;;
+             rainbow) m=IRIDIUM ;; current) m="the desktop's mode" ;; *) m="${m^^}" ;; esac
 if ((DRY)); then
-  echo "» would build ${gen[*]:-nothing} (boot/generate.py ${mode[*]:-} ${screen:+--size $screen}) as $(id -un)"
+  ((${#gen[@]})) && echo "  Would draw the pictures for ${gen[*]} in $m${screen:+, at $screen}"
 elif ((${#gen[@]})); then
-  echo "» building ${gen[*]} ${mode[*]:-(orange)}${screen:+ for $screen}"
+  echo "  Drawing the pictures for ${gen[*]} in $m${screen:+, at $screen}…"
   if ! as_user python3 -c 'import numpy, PIL' 2>/dev/null; then
-    echo "boot.sh: the art needs Python's numpy and Pillow: sudo apt install python3-numpy python3-pil" >&2
+    echo "boot.sh: The pictures are drawn with NumPy and Pillow, and Python can't load them.
+  sudo apt install python3-numpy python3-pil" >&2
     exit 1
   fi
   as_user python3 "$REPO/boot/generate.py" "${gen[@]}" "${mode[@]}" ${screen:+--size "$screen"}
@@ -394,14 +461,14 @@ fi
 
 # ─────────────────────────────────────────────────────────────── plymouth
 if want plymouth; then
-  echo "» plymouth: code rain boot splash"
+  h "Boot splash (Plymouth)"
   if ! has_plymouth; then
-    echo "  plymouth isn't installed: skipped"
+    echo "  Plymouth isn't installed, so there's no splash to change"
   else
     changed=0
     put_tree "$B/plymouth" "$PLY_DIR" && changed=1
     if [[ "$(alt_query Value)" != "$PLY_THEME" ]]; then
-      # the splash chosen now, so --undo can choose it again
+      # the present splash, for --undo
       state_set plymouth_prev "$(alt_query Value)"
       state_set plymouth_prev_status "$(alt_query Status)"
       sys update-alternatives --install /usr/share/plymouth/themes/default.plymouth default.plymouth "$PLY_THEME" 200
@@ -413,35 +480,36 @@ if want plymouth; then
       dracut_conf >"$t"
       put_file "$t" "$DRACUT_KMS" && changed=1
       if ply_kms 0; then
-        ((DRY)) || echo "  ${PLY_CONF#"$ROOT"}: UseSimpledrm=0 (the splash waits for the $(panel_driver) driver: no black flash under it)"
+        ((DRY)) || echo "  Set UseSimpledrm=0 in ${PLY_CONF#"$ROOT"}, so the splash waits for the $(panel_driver) driver"
         changed=1
       else
-        echo "  ${PLY_CONF#"$ROOT"}: up to date"
+        echo "  ${PLY_CONF#"$ROOT"} is up to date"
       fi
     else
-      echo "  early display driver: left as the distribution has it (only changed on a laptop whose panel is on an Intel or AMD GPU beside an NVIDIA one, with dracut)"
-      # set on a run when the machine was such a laptop: no longer right for it
+      echo "  The splash starts on the display driver it does now. Digitalis changes that only where it was
+  tested: with dracut, on laptops whose own screen is on an Intel or AMD GPU beside an NVIDIA one."
+      # A run set this while the machine was such a laptop.
       if [[ -e "$DRACUT_KMS" ]] || grep -qs '^# digitalis:' "$PLY_CONF"; then
-        echo "  the panel's GPU has changed since the last run: UseSimpledrm and the drivers back to the distribution's"
+        echo "  An earlier run did change it here. Taking that back:"
         ply_kms "" || true
         remove "$DRACUT_KMS"
         changed=1
       fi
     fi
-    if ((changed)); then initramfs; else echo "  initramfs already has it"; fi
+    if ((changed)); then initramfs; else echo "  The initramfs already has it"; fi
     grep -qsE '^GRUB_CMDLINE_LINUX_DEFAULT=.*splash' "$GRUB_CONF" "$ROOT"/etc/default/grub.d/*.cfg ||
-      echo "  note: the kernel command line has no 'splash', so the boot shows text instead"
+      echo "  GRUB's settings don't say 'splash', so starting up may show text in its place"
   fi
 fi
 
 # ─────────────────────────────────────────────────────────────── grub
 if want grub; then
-  echo "» grub: theme"
+  h "Boot menu (GRUB)"
   if ! has_grub; then
-    echo "  GRUB doesn't boot this machine (no /etc/default/grub or update-grub): skipped"
+    echo "  This computer has no /etc/default/grub or no update-grub, so there's no GRUB menu to change"
   elif [[ -z "$screen" ]]; then
-    echo "  warning: no screen here says its mode (no KMS driver, or nothing connected), and GRUB's theme is" >&2
-    echo "  drawn for one exact mode: skipped. install/boot.sh grub --size WIDTHxHEIGHT draws it for that one." >&2
+    echo "boot.sh: The boot menu stays as it is: there's no resolution to draw it for.
+  install/boot.sh grub --size WIDTHxHEIGHT names one, of 1024x640 or more." >&2
   else
     changed=0
     grub_legacy && changed=1
@@ -455,47 +523,58 @@ if want grub; then
       echo "# so these win while it is here; /etc/default/grub itself is not changed."
       echo 'GRUB_THEME="/boot/grub/themes/digitalis/theme.txt"'
       echo "GRUB_TIMEOUT_STYLE=menu"
-      # yours is kept; a hidden menu (0) gets a few seconds, so the menu is seen at all
+      # Keep the timeout of the system, but give a hidden menu (0) a few seconds.
       [[ "$to" =~ ^-?[0-9]+$ && "$to" != 0 ]] || echo "GRUB_TIMEOUT=4"
-      # exactly the mode the picture was drawn for, so it shows 1:1 and the menu lies on its panel
+      # the mode that the picture was drawn for, so that it shows unscaled
       echo "GRUB_GFXMODE=$screen"
       echo "GRUB_GFXPAYLOAD_LINUX=keep"
     } >"$t"
     put_file "$t" "$GRUB_DROPIN" && changed=1
-    if ((changed)); then sys update-grub; else echo "  grub.cfg already uses it"; fi
+    if ((changed)); then sys update-grub; else echo "  GRUB already has it"; fi
   fi
 fi
 
 # ─────────────────────────────────────────────────────────────── login screen
 if want login; then
   if gdm_here; then
-    echo "» login screen (GDM): rain backdrop, console-style prompt"
+    h "Login screen (GDM)"
     changed=0
-    # the greeter's GNOME Shell extension: the rain, the panel's shadow, the stylesheet and every
-    # picture. Shell loads its stylesheet only while the extension runs, and only on the Shell
-    # version it lists: a Shell it doesn't know gives the stock login screen, not a broken one.
+    # The greeter's GNOME Shell extension: rain, panel shadow, stylesheet and pictures. GNOME Shell
+    # loads the stylesheet only while the extension runs, and that only on a listed Shell version.
+    # An unknown version shows the stock login screen, not a broken one.
     put_tree "$B/gdm/rain" "$RAIN_EXT" && changed=1
+    # The mode's cursor, where the greeter can read it (95-digitalis names it). The pointer then
+    # looks the same before and after the login.
+    if [[ -d "$B/gdm/Digitalis-Cursor-Login" ]]; then
+      put_dir "$B/gdm/Digitalis-Cursor-Login" "$GDM_CURSOR" && changed=1
+    elif ((!DRY)) && [[ -e "$GDM_CURSOR" ]]; then
+      remove "$GDM_CURSOR"; changed=1
+    fi
     put_file "$B/gdm/95-digitalis" "$GDM_DCONF" && changed=1
     put_file "$B/gdm/96-digitalis-rain" "$RAIN_DCONF" && changed=1
-    # older versions put the stylesheet into Shell's theme folder, where it loaded on any Shell
+    # Older versions put the stylesheet into GNOME Shell's theme folder, where any version loaded
+    # it.
     for f in "$SHELL_THEME/gdm-dark.css" "$SHELL_THEME/gdm-light.css"; do
       [[ -e "$f" ]] && ours "$f" && { remove "$f"; changed=1; }
     done
     [[ -e "$SHELL_THEME/digitalis" ]] && { remove "$SHELL_THEME/digitalis"; changed=1; }
-    # the greeter runs as the gdm user: it can't see fonts in your home
+    # The greeter runs as the user gdm, which can't read fonts in a home folder.
     fonts_changed=0
     for f in "$UHOME"/.local/share/fonts/digitalis/BarlowSemiCondensed-*.ttf; do
       [[ -e "$f" ]] || continue
       put_file "$f" "$FONTS/$(basename "$f")" >/dev/null && fonts_changed=1
     done
-    if ((fonts_changed)); then echo "  Barlow Semi Condensed -> /usr/local/share/fonts"; sys fc-cache -f /usr/local/share/fonts/digitalis; fi
+    if ((fonts_changed)); then echo "  $( ((DRY)) && echo Would copy || echo Copied) Barlow Semi Condensed to /usr/local/share/fonts/digitalis, where the login screen can read it"; sys fc-cache -f /usr/local/share/fonts/digitalis; fi
     if ((changed)) && [[ -x "$ROOT/usr/share/gdm/generate-config" || -n "$ROOT" ]]; then
       sys /usr/share/gdm/generate-config     # what gdm.service runs before it starts: compiles the greeter settings
     fi
-    echo "  shows the next time the login screen starts (log out, or reboot); your session is untouched"
+    ((DRY)) || echo "  You see it the next time the login screen starts"
   else
-    echo "» login screen: display manager is '${dm:-none}', not GDM; skipped"
+    h "Login screen"
+    echo "  Only GDM's can be changed, and this computer uses ${dm:-something else}"
   fi
 fi
 prune_backups
-if ((DRY)); then echo "dry run: nothing was changed"; else echo "done"; fi
+if [[ -n "${DIGITALIS_STEP:-}" ]]; then :
+elif ((DRY)); then echo "That's everything. Nothing changed."
+else echo "Done."; fi

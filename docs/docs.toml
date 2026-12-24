@@ -1,0 +1,71 @@
+# What the docs are, for tools/docs: the pages in reading order, and the areas of the code.
+
+# A page's title and description in the index are its own heading and first line.
+# A pattern takes every page it matches, in the order of their names.
+[[group]]
+name = "Start"
+pages = ["start/install.md", "start/first-day.md", "start/features.md", "start/what-it-changes.md", "start/undo.md"]
+
+# Guides: one thing that somebody wants to do, each.
+[[group]]
+name = "Every day"
+pages = ["guides/find-things.md", "guides/windows.md", "guides/settings.md", "guides/capture.md", "guides/music.md", "guides/second-screen.md", "guides/games.md", "guides/battery.md", "guides/lock-and-sleep.md", "guides/claude.md"]
+
+[[group]]
+name = "Make it yours"
+pages = ["guides/colour.md", "guides/wallpapers.md", "guides/shortcuts-and-input.md", "guides/terminal.md", "guides/keyboard-lights.md", "guides/boot-screens.md", "guides/extend.md", "guides/theme-an-app.md", "guides/write-an-effect.md"]
+
+[[group]]
+name = "Put it right"
+pages = ["guides/troubleshooting.md"]
+
+# Reference: what there is, with its numbers. No steps.
+[[group]]
+name = "Look it up"
+pages = ["reference/keys.md", "reference/commands.md", "reference/panels.md", "reference/menus.md", "reference/windows.md", "reference/wallpapers.md", "reference/effects.md", "reference/colours.md", "reference/lock.md", "reference/settings.md", "reference/files.md", "reference/hardware.md", "keyboard/README.md"]
+
+[[group]]
+name = "Change it"
+pages = ["develop/README.md", "develop/concepts.md", "develop/recipes.md", "develop/testing.md", "develop/debugging.md", "develop/writing.md", "develop/docs.md", "develop/release.md"]
+
+[[group]]
+name = "How it works inside"
+pages = ["develop/architecture.md", "develop/messages.md", "develop/mode-switch.md", "develop/wallpaper-engine.md", "develop/windows.md", "develop/keyboard-focus.md", "develop/lock-and-sleep.md", "develop/performance.md", "develop/security.md", "develop/upgrading.md", "decisions/README.md"]
+
+# Listed on the page `on`, and not in the index.
+[[group]]
+name = "The records"
+on = "docs/decisions/README.md"
+pages = ["decisions/[0-9]*.md"]
+
+# The areas of lib/digitalis, top to bottom. A module may import from its own area and from those below it.
+[[area]]
+name = "Entry"
+modules = ["cli", "whole"]
+[[area]]
+name = "Session"
+modules = ["session", "bootseq", "watch", "unseen", "idle", "closing", "doctor"]
+[[area]]
+name = "Menus"
+modules = ["menus", "windows", "status", "games", "docs"]
+[[area]]
+name = "Bar"
+modules = ["bar", "bar_text", "bar_media", "bar_modules", "peek"]
+[[area]]
+name = "Wallpaper"
+modules = ["wall", "wall_core", "wall_tools"]
+[[area]]
+name = "Modes"
+modules = ["theme", "switch", "live", "iridium", "render", "looks", "effects"]
+[[area]]
+name = "Lock"
+modules = ["lock", "guard"]
+[[area]]
+name = "Devices"
+modules = ["display", "brightness", "kbd", "media", "claude", "ollama"]
+[[area]]
+name = "Residents"
+modules = ["residents"]
+[[area]]
+name = "Core"
+modules = ["base", "commands", "services", "proc", "hypr", "state", "gpu", "palette"]

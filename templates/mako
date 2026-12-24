@@ -1,14 +1,13 @@
 # DIGITALIS generated, mode {{mode}}. Edit templates/mako
-# Cards: graphite panel, 1px edge, small-caps source line, title, body.
-# The card's corner radius and alpha are the quick panels' (templates/hud.css: --card-radius, --card-bg).
-# Font strings put a comma after the family: without it Pango reads "Barlow Semi Condensed SemiBold" as
-# the family "Barlow Semi" at condensed width, which isn't installed, and the tag fell back to another bold.
-font={{fonts.ui}}, 11
+# A graphite card with a 1 px edge: source line in small capitals, title, body. The corner radius and the
+# alpha are the quick panels' (--card-radius and --card-bg in templates/hud.css).
+# Font names need the comma after the family. Without it, Pango reads "Barlow Semi Condensed SemiBold" as
+# the family "Barlow Semi" at condensed width, which isn't installed, and draws another bold font.
+font={{fonts.ui}}, Medium 10
 width=380
 height=200
-# The cards start under the top-right window's title bar, not on it (hanging off the bar, like a
-# panel, they covered its close button, and a critical card never leaves), and keep the windows'
-# 10 px gap on the right; 10 px between cards.
+# The cards start under the top right window's title bar, because a critical card stays and would
+# cover its close button. They keep the windows' 10 px gap, on the right and between cards.
 margin=10
 padding=12,16,14,16
 border-size=1
@@ -16,10 +15,10 @@ border-radius=3
 outer-margin=40,0,0,0
 icons=1
 max-icon-size=40
-# Icons an app names instead of sending (notify-send -i, NetworkManager, updates): mako only looks in
-# hicolor and pixmaps by itself and follows no theme's parents, so nearly every named icon was
-# missing. The desktop's icon theme, then the stock ones.
-icon-path=/usr/share/icons/Papirus-Dark:/usr/share/icons/Adwaita:/usr/share/icons/Yaru
+# Icons that an app names and doesn't send (notify-send -i, NetworkManager, updates). By itself mako
+# looks only in hicolor and pixmaps, and it follows no theme's parents, so nearly every one would be
+# missing.
+icon-path={{home}}/.local/share/icons/{{icon_theme}}:/usr/share/icons/Papirus-Dark:/usr/share/icons/Adwaita:/usr/share/icons/Yaru
 icon-location=left
 layer=overlay
 anchor=top-right
@@ -31,61 +30,66 @@ background-color={{bg_alt|hexa(0.985)}}
 text-color={{fg_dim}}
 border-color={{border_strong}}
 progress-color=over {{primary_soft}}
-# Sizes are explicit points, never size="large": mako draws a 1.25 output at 2x through a scale
-# attribute over the whole text, and a span's relative size replaces that scale rather than
-# multiplying it, so the title came out at 60% of the body. letter_spacing is in buffer pixels
-# (1/1024ths), which that scale doesn't touch: 3072 is the panels' 1.5 px tag tracking at 2x
-# (3 px on a scale-1 screen).
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a</span>\n<span font_desc="{{fonts.ui}}, SemiBold 12" foreground="{{fg}}">%s</span>\n%b
+# Sizes are in points, never size="large". On a 1.25 screen mako draws at 2x through a scale
+# attribute over the whole text. A relative size in a span replaces that scale, so the title comes
+# out at 60% of the body. letter_spacing is in buffer pixels (1/1024), which that scale doesn't
+# touch: 3072 is the panels' 1.5 px at 2x, or 3 px on a screen at scale 1.
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
-# Sections apply in file order and a later match wins, so they run from general to specific. Each
+# Sections apply in file order and a later match wins, so they go from general to specific. Each
 # style comes twice: alone, and as the head of a group (group-by above), where the source line also
-# carries the count. Without the [grouped ...] ones mako's built-in "(2) title" format took over.
+# has the count. Without the [grouped ...] ones, mako's own "(2) title" format applies.
 [grouped]
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 12" foreground="{{fg}}">%s</span>\n%b
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
 [urgency=low]
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a</span>\n<span foreground="{{fg_dim}}" weight="600">%s</span>\n%b
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg_dim}}">%s</span>\n%b
 
 [grouped urgency=low]
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a · %g</span>\n<span foreground="{{fg_dim}}" weight="600">%s</span>\n%b
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg_dim}}">%s</span>\n%b
 
 [urgency=critical]
 border-color={{error}}
 default-timeout=0
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">%a · critical</span>\n<span font_desc="{{fonts.ui}}, SemiBold 12" foreground="{{fg}}">%s</span>\n%b
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">%a · critical</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
 [grouped urgency=critical]
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">%a · critical · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 12" foreground="{{fg}}">%s</span>\n%b
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">%a · critical · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
-# Digitalis' own messages (mode switched, captured, volume): the accent, and gone quickly
-[app-name=digitalis]
+# Digitalis's own messages get the accent and leave soon. They all send the desktop-entry hint. The
+# app name is the heading: what the card is about, such as BATTERY.
+[desktop-entry=digitalis]
 border-color={{primary}}
 default-timeout=2400
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{primary_text}}" text_transform="uppercase">digitalis</span>\n<span font_desc="{{fonts.ui}}, SemiBold 12" foreground="{{fg}}">%s</span>\n%b
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{primary_text}}" text_transform="uppercase">%a</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
-[app-name=digitalis grouped]
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{primary_text}}" text_transform="uppercase">digitalis · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 12" foreground="{{fg}}">%s</span>\n%b
+[desktop-entry=digitalis grouped]
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{primary_text}}" text_transform="uppercase">%a · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
-# ...except one that waits for a click ("click to open" on a capture): long enough to reach it
-[app-name=digitalis actionable=true]
+# ...but one that waits for a click ("click to open" on a capture) stays longer
+[desktop-entry=digitalis actionable=true]
 default-timeout=8000
 
-# ...and a failure (a screenshot or recording that didn't happen), which stays until dismissed.
-# Last, so it wins over both sections above.
-[app-name=digitalis urgency=critical]
+# ...and a failure, such as a screenshot that didn't work, stays until it is dismissed. This comes
+# last, so that it wins over both sections above.
+[desktop-entry=digitalis urgency=critical]
 border-color={{error}}
 default-timeout=0
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">digitalis · critical</span>\n<span font_desc="{{fonts.ui}}, SemiBold 12" foreground="{{fg}}">%s</span>\n%b
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">%a</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
-[app-name=digitalis grouped urgency=critical]
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">digitalis · critical · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 12" foreground="{{fg}}">%s</span>\n%b
+[desktop-entry=digitalis grouped urgency=critical]
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">%a · %g</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
-# the last card when more are waiting than max-visible shows: a count, set as the cards' source line
-# (it was mako's own "(1 more)" in body text)
+# The card that counts what waits beyond max-visible, like a source line. mako's own is "(1 more)".
 [hidden]
-format=<span font_desc="{{fonts.display}}, SemiBold 9.5" letter_spacing="3072" foreground="{{fg_dim}}">+ %h MORE</span>
+format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{fg_dim}}">+ %h MORE</span>
 
-# do not disturb (the switch in the TIME panel: makoctl mode -a dnd / -r dnd)
+# do not disturb: the switch in the TIME panel (makoctl mode -a dnd / -r dnd)
 [mode=dnd]
 invisible=1
+
+# ...but show the question before a log out, restart or shut down (confirm_end in
+# lib/digitalis/session.py), the only critical card with a click. If it is hidden, the command seems
+# to do nothing.
+[mode=dnd desktop-entry=digitalis urgency=critical actionable=true]
+invisible=0

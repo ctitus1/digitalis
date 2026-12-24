@@ -1,11 +1,11 @@
 #! /bin/sh
-# DIGITALIS · GRUB's terminal draws the boot splash's first frame instead of black (terminal.png: that
-# frame cut to the terminal's box, drawn 1:1 from the box's corner, so it meets the screen round it).
-# Installed by install/boot.sh as /etc/grub.d/05_digitalis (after 00_header, which loads the theme
-# and gfxterm); `install/boot.sh --undo grub` removes it. With a theme set, 00_header ignores
-# GRUB_BACKGROUND, so the terminal's background_image is set here: once an entry is picked the
-# menu goes and the terminal shows, and with no image it was a dark box on black for the seconds
-# the kernel and initramfs take to load. Prints nothing if the picture isn't there.
+# DIGITALIS · GRUB's terminal draws the boot splash's first frame instead of black (that frame cut to
+# the terminal's box, so it lines up with the background round it). terminal.png is the frame turned
+# down, for text to be read on it. loading.png is the frame at full brightness, for the seconds in
+# which GRUB loads a kernel.
+# install/boot.sh installs this as /etc/grub.d/05_digitalis, after 00_header, which loads the theme
+# and gfxterm. `install/boot.sh --undo grub` removes it. With a theme set, 00_header ignores
+# GRUB_BACKGROUND, so the picture is set here. Without the picture, this prints nothing.
 set -e
 
 prefix="/usr"
@@ -24,13 +24,17 @@ insmod png
 background_image -m normal "$(make_system_path_relative_to_its_root "$img")"
 EOF
 
-# The menu's last frame (the countdown at "STARTING IN 0 S") stayed in the framebuffer Linux takes
-# over (GRUB_GFXPAYLOAD_LINUX=keep) after the menu timed out, and the kernel showed that picture
-# for a moment when the login screen took the display. Every Linux entry calls load_video before
-# it loads the kernel: the same function (00_header's own, taken from its output so it stays what
-# Ubuntu ships) with a clear after it repaints the terminal, the plain first frame, first.
+# Every Linux entry calls load_video before it loads the kernel. Define it again so that it also
+# paints the clean first frame and clears the menu. GRUB_GFXPAYLOAD_LINUX=keep hands the framebuffer
+# to Linux, and the kernel would otherwise show the menu's last frame for a moment when the login
+# screen takes the display. The body comes from 00_header's own output, so it stays what Ubuntu
+# ships.
 lv="$(/etc/grub.d/00_header 2>/dev/null | sed -n '/^function load_video {$/,/^}$/p')"
 if [ -n "$lv" ] && [ "$(printf '%s\n' "$lv" | tail -n 1)" = "}" ]; then
   printf '%s\n' "$lv" | sed '$d'
+  loading="/boot/grub/themes/digitalis/loading.png"
+  if [ -f "$loading" ] && is_path_readable_by_grub "$loading"; then
+    printf '  background_image -m normal "%s"\n' "$(make_system_path_relative_to_its_root "$loading")"
+  fi
   printf '  clear\n}\n'
 fi

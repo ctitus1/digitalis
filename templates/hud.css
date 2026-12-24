@@ -1,35 +1,45 @@
 /* DIGITALIS generated, system console, mode {{mode}}. Edit templates/hud.css */
-/* One set of values for every card these sheets draw (console, quick panels, prompt).
-   templates/menu.css, templates/mako and widgets/osd/osd.css can't read them and carry the same numbers by hand:
-   3 px corners, 0.985 alpha. Motion: --fast for hover feedback, --panel for a card arriving
-   (widgets/common/labels.py holds the same two for the code-driven animations). */
+/* The colours that the panels' GTK theme names (Digitalis-panels, panel_theme in
+   widgets/common/env.py), in this mode. So what the theme draws, such as a selection or a
+   scrollbar, follows the mode. */
+{{gtk_panels}}
+/* The values for every card that these sheets draw: console, quick panels, password prompt.
+   templates/menu.css, templates/mako and widgets/osd/osd.css can't read them and have the same
+   numbers by hand (3 px corners, 0.985 alpha).
+
+   Motion: --fast for hover, --panel for a card that opens, --exit for one that closes.
+   widgets/common/labels.py has the last two for animations in code. */
 :root {
   --card-radius: 3px;
   --ctl-radius: 2px;
   --card-bg: {{bg_alt|rgba(0.985)}};
-  /* shadow and the dim behind a card that holds the keyboard: the shadow token, never a literal black */
+  /* the shadow, and the dim behind a card with the keyboard, both from the shadow token */
   --card-shadow: 0 14px 34px {{shadow|rgba(0.5)}};
   --scrim: {{shadow|rgba(0.45)}};
   --label-size: 11px;
   --tab-size: 11.5px;
   --fast: 120ms;
   --panel: 150ms;
+  --exit: 70ms;
 }
 tooltip { background: {{surface}}; border: 1px solid {{border_strong}}; border-radius: var(--card-radius); box-shadow: none; }
 tooltip label { color: {{fg}}; padding: 1px 2px; font-family: "{{fonts.ui}}"; font-size: 12px; }
 
-/* the console sits centred on a dimmed screen, like the password prompt: a click on the dim closes it */
-window.hud { background: transparent; transition: background-color var(--panel) ease-out; }
-window.hud.shown { background: var(--scrim); }
+/* The console is centred on a dimmed screen, like the password prompt, and a click on the dim
+   closes it. The dim comes with the card (--panel, easing out) and goes with it (--exit, easing
+   in): the transition is the one of the style that it goes to. rules.conf has no dim_around for
+   it. */
+window.hud { background: transparent; transition: background-color var(--exit) ease-in; }
+window.hud.shown { background: var(--scrim); transition: background-color var(--panel) ease-out; }
 .hud-frame {
   /* Medium, not Regular: at the 1.25 scale glyphs land between device pixels and FreeType can't hint
      scaled text, so a Regular horizontal bar (the top of a 5 or 7, E, T, z) renders as one crisp row
      plus a faint one and reads thinner than the stems. Medium balances them. Headings set their own. */
   font-weight: 500;
-  /* Not quite opaque, on purpose (and for .quick-card). Opaque, Hyprland stops repainting what is
-     behind, so only our own damage gets redrawn there; at 1.25x that damage is rounded a sliver
-     short of the glyphs, and digits that change every second (the clocks) kept bits of the old
-     ones. Translucent, the live wallpaper's frames repaint the whole area. No blur needed. */
+  /* Not quite opaque, on purpose (.quick-card too). Behind an opaque card Hyprland repaints
+     nothing, only the card's own damage. At 1.25 that damage is rounded a sliver short of the
+     glyphs, so digits that change each second keep bits of the old ones. Through a translucent
+     card, the live wallpaper's frames repaint the whole area. No blur is needed. */
   background: var(--card-bg);
   border: 1px solid {{border_strong}};
   border-radius: var(--card-radius);
@@ -38,34 +48,39 @@ window.hud.shown { background: var(--scrim); }
   font-family: "{{fonts.ui}}";
   font-size: 13px;
 }
-/* Tabular figures only where numbers change in place, never card-wide: Inter's "tnum" also swaps
-   the hyphen (40% wider, so "drop-down" read "drop - down"), brackets, colon, comma and full stop
-   for tabular forms. Barlow's touches the digits alone; mono is tabular already. */
+/* Tabular figures only where numbers change in place. Inter's "tnum" also widens the hyphen by
+   40% ("drop - down"), and swaps brackets, colon, comma and full stop. Barlow's changes only the
+   digits. The mono font is tabular already. */
 .hud-frame .big, .quick-big, .quick-tag, .quick-num { font-feature-settings: "tnum"; }
-.hud-title { padding: 0 14px 0 0; border-bottom: 1px solid {{border}}; min-height: 34px; }
-.hud-title .tab {
+/* the menu card's head (.menu-head in templates/menu.css): 30 px, 7 px for the tab, 11.5 px mono
+   status */
+.hud-title, .quick-head { min-height: 30px; border-bottom: 1px solid {{border}}; padding-right: 14px; }
+.hud-title .tab, .quick-tab {
   font-family: "{{fonts.display}}";
   font-weight: 600;
   letter-spacing: 3px;
   font-size: var(--tab-size);
   color: {{on_primary}};
-  padding: 8px 30px 8px 14px;
-  background-image: linear-gradient(110deg, {{primary_fill}} 86%, transparent 86%);
+  padding: 7px 30px 7px 14px;
+  /* A cut in px, or a short word loses its corner and a long one gets a wide cut. At 110 degrees
+     over 30 px, the corner is 30 x cos 70 = 10.3 px before the end. */
+  background-image: linear-gradient(110deg, {{primary_fill}} calc(100% - 11px), transparent calc(100% - 11px));
 }
-.hud-title .right { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 12px; }
+.hud-title .right, .quick-sub { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 11.5px; }
+.quick-sub.bad { color: {{error}}; }           /* the panel couldn't be read: why is the body's first line (Panel.fail) */
 .hud-body { padding: 14px; }
-/* the console's own classes are short words, so they live under .hud-frame: this sheet is also
-   loaded by the quick panels and the prompt, where .warn or .row mean other things */
+/* The console's classes are short words, so they are under .hud-frame. The quick panels and the
+   prompt also load this sheet, and there .warn or .row mean other things. */
 .hud-frame .panel {
   background: {{surface}};
   border: 1px solid {{border}};
   border-radius: var(--card-radius);
   padding: 10px 12px 12px 12px;
 }
-/* a card's heading row: its tag, and on the right what a click opens; the gap under it is the row's,
-   so the two labels share one line (on the tag alone it pushed the hint 3 px down) */
+/* A card's heading row: its tag, and on the right what a click opens. The gap below belongs to
+   the row, so that both labels share a line. */
 .panel-top { margin-bottom: 6px; }
-.panel-head {
+.panel-head, .hud-ctl-label, .quick-sec {
   font-family: "{{fonts.display}}";
   font-weight: 600;
   letter-spacing: 2px;
@@ -75,33 +90,39 @@ window.hud.shown { background: var(--scrim); }
 .hud-frame .k { color: {{fg_dim}}; }
 .hud-frame .v { color: {{fg}}; font-family: "{{fonts.mono}}"; font-size: 12.5px; }
 .hud-frame .big { font-family: "{{fonts.display}}"; font-weight: 500; font-size: 30px; color: {{fg}}; }
-/* a state in words (ASLEEP, IDLE, OFF, MUTED): quieter than a reading, still something to read, so
-   fg_dim (muted is for disabled controls only, spec.toml) */
+/* A state in words (ASLEEP, IDLE, OFF, MUTED) is quieter than a reading, but it is text to read,
+   so fg_dim. muted is only for disabled controls (palette/spec.toml). */
 .hud-frame .dim { color: {{fg_dim}}; }
 .hud-frame .warn { color: {{warn}}; }
-.hud-frame .hot { color: {{error}}; }
+.hud-frame .bad { color: {{error}}; }
 .hud-frame .ok { color: {{primary_text}}; }
-/* Yaru, the system GTK theme, outlines level-bar blocks in its own green and slider fills in
-   Ubuntu orange, makes blocks 9 px tall, and eases every slider change over 200 ms (so a dragged
-   slider trails the pointer). None of that here: flat bars in the accent, sliders that follow. */
-levelbar trough { background: {{overlay}}; border-radius: 0; min-height: 4px; border: none; padding: 0; box-shadow: none; }
+/* Yaru, the system's GTK theme, outlines level-bar blocks in green and slider fills in orange,
+   makes blocks 9 px tall, and eases each slider change over 200 ms, so a dragged slider trails
+   the pointer. Here bars are flat, and sliders follow at once. */
+/* an empty trough is `border`, because `overlay` hardly shows on the card */
+levelbar trough { background: {{border}}; border-radius: 0; min-height: 4px; border: none; padding: 0; box-shadow: none; }
 levelbar trough > block { border: none; border-radius: 0; min-height: 4px; box-shadow: none; outline: none; }
 levelbar trough > block.filled, levelbar trough > block.low, levelbar trough > block.high,
 levelbar trough > block.full { background: {{primary}}; }
 levelbar trough > block.empty { background: transparent; }
 progressbar trough, progressbar trough > progress { border: none; box-shadow: none; }
-/* the keyboard's place: a 1 px ring, like every other edge (the theme draws 2 px), on just what the
-   theme rings. Not on every focus-visible node: the focused widget's ancestors match too, and a
-   text field's inner text would get a ring inside the field's own focus border */
+/* Keyboard focus is a 1 px ring (the theme's is 2 px) on the widgets that the theme rings. Not
+   on every focus-visible node: the focused widget's ancestors match too, and a text field's
+   inner text would get a ring inside the field's border. */
 *:focus-visible { outline-color: {{border_focus}}; }
 button:focus-visible, switch:focus-visible, checkbutton:focus-visible, row:focus-visible,
-flowboxchild:focus-visible, scale:focus-visible > trough, calendar > grid > label:focus {
+flowboxchild:focus-visible, calendar > grid > label:focus {
   outline-width: 1px;
   outline-color: {{border_focus}};
 }
-/* the console's buttons: the caps every other button has (.quick-btn, .seg). At 13 px Medium with
-   1 px tracking MUTE and MIC read as the mono font beside them */
-button.ctl {
+/* a slider's ring is on its knob, which the arrows move; around the trough it touches the icon */
+scale:focus-visible > trough { outline: none; }
+scale:focus-visible > trough > slider { outline: 1px solid {{primary_text}}; outline-offset: 2px; }
+/* on a ground that is already lit, border_focus doesn't show */
+switch:checked:focus-visible { outline: 1px solid {{fg}}; outline-offset: 2px; }
+/* The console's buttons, in capitals like all others (.quick-btn, .seg). At 13 px Medium with 1
+   px tracking, MUTE and MIC look like the mono font beside them. */
+button.ctl, button.quick-btn {
   background: {{overlay}};
   color: {{fg_dim}};
   border: 1px solid {{border}};
@@ -115,17 +136,40 @@ button.ctl {
   box-shadow: none;
   transition: background-color var(--fast) ease-out, color var(--fast) ease-out, border-color var(--fast) ease-out;
 }
-button.ctl:hover { border-color: {{border_strong}}; color: {{fg}}; background: {{active}}; }
-button.ctl.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
-button.ctl.warn-on { background: {{warn}}; color: {{on_primary}}; border-color: {{warn}}; }
-/* the key hints: snap.css's chips (.snap-key, .snap-hint), right-aligned as in the menus */
-.hud-frame .footer { padding: 0 14px 12px 14px; }
-/* CONTROL: a small-caps label over each row, as in the quick panels */
-.hud-ctl-label { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: var(--label-size); color: {{fg_dim}}; }
+button.quick-btn { padding: 3px 12px; }
+button.ctl:hover, button.quick-btn:hover { border-color: {{border_strong}}; color: {{fg}}; background: {{active}}; }
+button.quick-btn.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
+/* a button that acts gets a neutral ground while held; the accent is for what is chosen or on */
+button.ctl:active { background: {{surface}}; color: {{fg}}; border-color: {{border_strong}}; }
+/* muted means off and isn't a warning: the button stays down and the slider is grey, as in the
+   volume indicator */
+button.ctl.off { background: {{surface}}; color: {{fg}}; border-color: {{border_strong}}; }
+button.ctl.off:hover { background: {{active}}; }
+.hud-frame scale.off highlight { background: {{muted}}; }
+.hud-frame scale.off slider { background: {{fg_dim}}; }
+.hud-frame scale.off slider:hover, .hud-frame scale.off slider:active { background: {{fg}}; }
+/* A button that acts is neutral while held, and one that selects gets primary_soft. So a held
+   CANCEL never looks like the lit default beside it. */
+button.quick-btn:active { background: {{surface}}; border-color: {{border_strong}}; color: {{fg}}; }
+button.quick-btn.on:hover:not(:disabled) { background: {{primary_soft}}; border-color: {{primary}}; color: {{fg}}; }
+button.quick-btn.on:active:not(:disabled) { background: {{selection}}; border-color: {{primary}}; color: {{fg}}; }
+button.quick-btn.on:focus-visible { outline-color: {{primary_text}}; }
+button.ctl:disabled, button.quick-btn:disabled { color: {{muted}}; background: {{surface}}; border-color: {{border}}; }
+/* the key hints: chips as in snap.css (.snap-key, .snap-hint), right-aligned under a rule as in
+   the menus */
+.hud-frame .footer { min-height: 30px; padding: 0 14px; border-top: 1px solid {{border}}; }
+/* a body longer than the screen fades at the edge where it goes on; its scrollbar is the menus' */
+.hud-fade { min-height: 12px; }
+.hud-fade.top { background-image: linear-gradient(to top, transparent, {{bg_alt}}); }
+.hud-fade.bottom { background-image: linear-gradient(to bottom, transparent, {{bg_alt}}); }
+.hud-frame .menu-scroll scrollbar { background: transparent; border: none; }
+.hud-frame .menu-scroll scrollbar slider { background: {{border_strong}}; min-width: 3px; min-height: 28px; border: none; border-radius: 1px; margin: 2px; }
+.hud-frame .menu-scroll scrollbar:hover slider, .hud-frame .menu-scroll scrollbar slider:active { background: {{fg_dim}}; }
+/* CONTROL */
 .hud-ctl-note { color: {{fg_dim}}; font-size: 12px; }
 .hud-ctl-note.warn { color: {{warn}}; }
 
-/* clickable panels and rows: an accent edge on hover, a "›" hint that lights up */
+/* clickable panels and rows: an accent edge on hover, and a "›" hint that lights up */
 .hud-frame .panel.clickable { transition: border-color var(--fast) ease-out, background-color var(--fast) ease-out; }
 .hud-frame .panel.clickable:hover { border-color: {{primary_border}}; background: {{overlay}}; }
 .panel-hint {
@@ -137,10 +181,12 @@ button.ctl.warn-on { background: {{warn}}; color: {{on_primary}}; border-color: 
   transition: color var(--fast) ease-out;
 }
 .hud-frame .panel.clickable:hover .panel-hint { color: {{primary_text}}; }
-/* reached with Tab (Enter opens it): the hover's look, and the keyboard's 1 px ring */
+/* reached with Tab (Enter opens it): the look of hover, and the 1 px ring */
 .hud-frame .panel.clickable:focus-visible { border-color: {{border_focus}}; background: {{overlay}}; outline: none; }
 .hud-frame .panel.clickable:focus-visible .panel-hint { color: {{primary_text}}; }
-.hud-frame .row { border-radius: var(--ctl-radius); padding: 1px 6px; margin: 0 -6px; }
+/* the hover ground reaches 8 px past the text on each side, as in a quick panel's row
+   (.quick-row) */
+.hud-frame .row { border-radius: var(--ctl-radius); padding: 1px 8px; margin: 0 -8px; }
 .hud-frame .row.clickable { transition: background-color var(--fast) ease-out; }
 .hud-frame .row.clickable:hover { background: {{active}}; }
 .hud-frame .row.clickable:hover .k { color: {{fg}}; }
@@ -149,18 +195,17 @@ button.ctl.warn-on { background: {{warn}}; color: {{on_primary}}; border-color: 
 
 /* now playing */
 .hud-frame .cover { background: {{overlay}}; border-radius: var(--ctl-radius); }
-/* no artwork: the glyph in a bordered tile, as the quick panels show it */
+/* no artwork: the glyph in a bordered tile, as in the quick panels */
 .hud-cover-glyph { font-family: "{{fonts.mono}}"; font-size: 40px; color: {{fg_dim}}; background: {{surface}};
                    border: 1px solid {{border}}; border-radius: var(--ctl-radius); }
 .media-title { font-size: 17px; font-weight: 600; color: {{fg}}; }
 .media-sub { color: {{fg_dim}}; }
 .hud-frame .time { font-family: "{{fonts.mono}}"; font-size: 12px; color: {{fg_dim}}; }
 button.ctl.icon { font-family: "{{fonts.mono}}"; font-weight: 500; letter-spacing: 0; font-size: 15px; padding: 3px 14px; }
-button.ctl:disabled { color: {{muted}}; background: {{surface}}; }
 
 /* volume */
 scale { padding: 6px 0; }
-scale trough { background: {{overlay}}; min-height: 4px; border-radius: 0; border: none; outline-width: 0; transition: none; }
+scale trough { background: {{border}}; min-height: 4px; border-radius: 0; border: none; outline-width: 0; transition: none; }
 scale trough > highlight, scale trough > fill { border: none; margin: 0; box-shadow: none; transition: none; }
 scale trough > fill { background: transparent; }
 scale highlight { background: {{primary}}; border-radius: 0; }
@@ -173,17 +218,24 @@ scale slider {
   box-shadow: none;
   transition: background-color var(--fast) ease-out;      /* colour only: the position never lags the pointer */
 }
-scale slider:hover { background: {{primary_text}}; }
-/* switched off: the fill goes grey, so a slider that does nothing doesn't look live */
-scale:disabled highlight { background: {{border_strong}}; }
-scale:disabled slider { background: {{fg_dim}}; }
-.seg button:disabled, switch:disabled { opacity: 0.5; }
+scale slider:hover, scale slider:active { background: {{primary_text}}; }
+/* Off, or its device muted (.off): the fill is grey, as in the volume indicator, so that a
+   slider without effect doesn't look live. */
+scale:disabled highlight, .quick-slider.off scale highlight { background: {{muted}}; }
+scale:disabled slider, .quick-slider.off scale slider { background: {{fg_dim}}; }
+.quick-slider.off scale slider:hover, .quick-slider.off scale slider:active { background: {{fg}}; }
+switch:disabled { opacity: 0.5; }
 
 /* ── quick settings (widgets/quick): panels that drop from the bar ───────── */
 window.quick { background: transparent; }
 .quick-card {
   font-weight: 500;            /* see .hud-frame */
-  margin: 3px 12px 28px 12px;
+  /* 4 px under the bar and not 3. Under the 30 px bar, the surface starts on a whole device
+     pixel (37.5 at 1.25, drawn from 38), and 4 logical px are 5 device px. So the card's top is
+     on a whole pixel too, and its bottom with a height in whole steps
+     (widgets/common/pixels.py). From 3 px, the bottom edge of every other panel is spread over
+     two faint rows. */
+  margin: 4px 12px 28px 12px;
   background: var(--card-bg);
   border: 1px solid {{border_strong}};
   border-radius: var(--card-radius);
@@ -193,51 +245,57 @@ window.quick { background: transparent; }
   font-size: 13px;
   transition: border-color var(--fast) ease-out;
 }
-/* opened with a key, the pointer elsewhere: it stays until the pointer has been on it (every other
-   panel goes when the pointer leaves) */
+/* Opened with a key while the pointer is elsewhere, it stays until the pointer has been on it.
+   Any other panel closes when the pointer leaves. */
 .quick-card.held { border-color: {{primary_border}}; }
-.quick-head { min-height: 30px; border-bottom: 1px solid {{border}}; padding-right: 12px; }
-.quick-tab {
-  font-family: "{{fonts.display}}";
-  font-weight: 600;
-  letter-spacing: 3px;
-  font-size: var(--tab-size);
-  color: {{on_primary}};
-  padding: 7px 30px 7px 14px;
-  background-image: linear-gradient(110deg, {{primary_fill}} 86%, transparent 86%);
-}
-.quick-sub { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 11.5px; }
 .quick-body { padding: 4px 14px 12px 14px; }
 .quick-sec-row { margin-top: 10px; min-height: 22px; }
-/* an icon button beside a heading (rescan) keeps to the row's 22 px: at its own 26 it pushed the
-   heading down 2 px, and NETWORK's first row sat lower than every other panel's */
+/* An icon button beside a heading (rescan) keeps the row's 22 px. Its own 26 would push the
+   heading down by 2 px, and NETWORK's first row would sit lower than other panels'. */
 .quick-sec-row button.quick-icon { min-height: 22px; }
-.quick-sec {
-  font-family: "{{fonts.display}}";
-  font-weight: 600;
-  letter-spacing: 2px;
-  font-size: var(--label-size);
-  color: {{fg_dim}};
-}
+/* last in its row, its glyph ends on the gutter; the 8 px belong to its hover ground */
+.quick-sec-row > button.quick-icon:last-child { margin-right: -8px; }
 .quick-big { font-family: "{{fonts.display}}"; font-weight: 500; font-size: 30px; color: {{fg}}; margin-top: 6px; }
+.quick-battery { margin-top: 10px; }           /* first in its panel; the space above is the row's: the words beside it are level with it */
+.quick-battery .quick-big { margin-top: 0; }
+.charge-mark { -gtk-icon-palette: success {{primary_text}}; }      /* widgets/common/charge.py */
+/* the figure has its meter's colour; no reading yet is a quiet dash */
+.quick-big.warn { color: {{warn}}; }
+.quick-big.bad { color: {{error}}; }
+.quick-big.none { color: {{fg_dim}}; }
 .quick-status { color: {{fg_dim}}; font-size: 12.5px; margin: 2px 0 4px 0; }
 .quick-status.bad { color: {{error}}; }
-/* text under 14 px is fg or fg_dim (muted is for disabled controls only): an empty list's one line,
-   and a note under a row or a control; .bad is something that went wrong */
+.quick-battery .quick-status { margin: 0; }    /* two lines, one block beside the figure */
+.quick-status.lead { margin-top: 10px; }      /* first in its panel: 14 px under the head, as a heading */
+/* Text under 14 px is fg or fg_dim, because muted is only for disabled controls: an empty list's
+   line, and a note under a row or control. .bad marks something that went wrong. */
 .quick-empty { color: {{fg_dim}}; font-size: 12.5px; padding: 6px 0; }
 .quick-note { color: {{fg_dim}}; font-size: 12px; margin: 2px 0 4px 0; }
 .quick-note.bad { color: {{error}}; }
 .quick-note.under-row { margin: 0 0 4px 28px; }
 .quick-note.lead { margin-top: 10px; }
-/* rows, chips and footers are buttons (Tab reaches them, Enter presses them) with none of a button's looks */
+/* rows, chips and footers are buttons (Tab and Enter work) that don't look like buttons */
 button.quick-press {
   background: none; border: none; box-shadow: none; outline-offset: -2px;
   min-height: 0; min-width: 0; padding: 0; margin: 0;
+  border-radius: var(--ctl-radius);
   font-weight: inherit; color: inherit;
 }
 .quick-val { font-family: "{{fonts.mono}}"; font-size: 12px; color: {{fg_dim}}; }
 .quick-val.warn { color: {{warn}}; }           /* a volume past 100 %: the bar and the indicator say it so */
+.quick-val.bad { color: {{error}}; }
 .quick-slider { min-height: 30px; }
+.quick-slider.lead { margin-top: 8px; }       /* first in its panel, without a heading */
+/* a setting and its control on one row, under a heading or a rule */
+.quick-rule { min-height: 1px; background: {{border}}; margin: 12px 0 6px 0; }
+.quick-opt { min-height: 30px; }
+.quick-cal + .quick-opt { margin-top: 2px; }
+.quick-opt .name { color: {{fg}}; }
+.quick-opt .about { color: {{fg_dim}}; font-size: 12px; }
+/* One column for all icons: 20 px from the gutter, then the text or the trough at 28 (a row's
+   glyph, a slider's icon, the hue's slant). The button is 28 wide for its hover ground, 4 px
+   more on each side. */
+.quick-slider > button.quick-icon { margin: 0 -4px; }
 button.quick-icon {
   font-family: "{{fonts.mono}}";
   font-size: 16px;
@@ -250,16 +308,26 @@ button.quick-icon {
   transition: background-color var(--fast) ease-out, color var(--fast) ease-out;
 }
 button.quick-icon:hover { background: {{active}}; color: {{primary_text}}; }
-button.quick-icon:disabled { color: {{muted}}; }
-button.quick-icon.off { color: {{warn}}; }
+button.quick-icon:active { background: {{primary_soft}}; }
+button.quick-icon.off { color: {{fg_dim}}; }          /* muted: off, not a warning */
+button.quick-icon.off:hover { color: {{primary_text}}; }
 button.quick-icon.spin { color: {{primary_text}}; }
+button.quick-icon:disabled { color: {{muted}}; }
+button.quick-icon.spin:disabled { color: {{primary_text}}; }    /* at work: lit, and not to be pressed again */
 .quick-row, button.quick-press.quick-row { padding: 4px 8px; margin: 0 -8px; border-radius: var(--ctl-radius); min-height: 24px; }
 .quick-row.clickable { transition: background-color var(--fast) ease-out; }
 .quick-row.clickable:hover { background: {{active}}; }
-.quick-row .glyph { font-family: "{{fonts.mono}}"; font-size: 14px; color: {{fg_dim}}; min-width: 18px; }
-.quick-row .name { color: {{fg}}; }
+.quick-row .glyph { font-family: "{{fonts.mono}}"; font-size: 14px; color: {{fg_dim}}; min-width: 20px; }
+.quick-row .name { color: {{fg}}; line-height: 18px; }   /* ours, not the font's (menu.css .menu-label): a name with Arabic in it made its row taller */
 .quick-row.current .glyph, .quick-row.current .name { color: {{primary_text}}; }
-.quick-row.current { box-shadow: inset 2px 0 {{primary}}; }
+/* square on the bar's side, because round corners bend the bar into a bracket */
+.quick-row.current, button.quick-press.quick-row.current { box-shadow: inset 2px 0 {{primary}}; border-radius: 0 2px 2px 0; }
+/* reached with Tab: the hover ground under the 1 px ring, as in the console's rows */
+button.quick-press.quick-row:focus-visible { background: {{active}}; }
+.quick-row.clickable:active { background: {{primary_soft}}; }
+.quick-row .name.standin { color: {{fg_dim}}; }       /* a hidden network: our word, not its name */
+.quick-row:disabled { opacity: 1; }
+.quick-row:disabled .glyph, .quick-row:disabled .name, .quick-row:disabled .quick-tag { color: {{muted}}; }
 .quick-tag {
   font-family: "{{fonts.display}}";
   font-weight: 600;
@@ -270,8 +338,15 @@ button.quick-icon.spin { color: {{primary_text}}; }
 .quick-tag.on { color: {{primary_text}}; }
 .quick-tag.warn { color: {{warn}}; }
 .quick-tag.bad { color: {{error}}; }
+/* the section's main figure has the text's own colour, unless it shows a state */
+.quick-tag.reading { font-family: "{{fonts.mono}}"; font-size: 12px; font-weight: 500; letter-spacing: 0; }
+.quick-tag.reading:not(.on):not(.warn):not(.bad):not(.none) { color: {{fg}}; }
+.quick-tag.check { font-family: "{{fonts.mono}}"; font-size: 12px; letter-spacing: 0; margin-right: 3px; }   /* as .menu-check; its ink ends on the gutter */
+.quick-tag.charge { font-family: "{{fonts.mono}}"; font-weight: 500; letter-spacing: 0; }
+.quick-reel { color: {{fg_dim}}; font-size: 12px; }
+.quick-tag.pos { font-family: "{{fonts.mono}}"; font-weight: 500; letter-spacing: 0; }      /* a place in a list, 1/3 */
 .quick-app { margin-top: 2px; }
-.quick-app-name { color: {{fg_dim}}; font-size: 12px; margin-left: 36px; margin-bottom: -6px; }
+.quick-app-name { color: {{fg_dim}}; font-size: 12px; margin-left: 28px; margin-bottom: -3px; }
 .seg { margin: 2px 0; }
 .seg button {
   font-family: "{{fonts.display}}";
@@ -286,15 +361,20 @@ button.quick-icon.spin { color: {{primary_text}}; }
   background: {{surface}};
   color: {{fg_dim}};
   box-shadow: none;
-  transition: background-color var(--fast) ease-out, color var(--fast) ease-out;
+  transition: background-color var(--fast) ease-out, color var(--fast) ease-out, border-color var(--fast) ease-out;
 }
 .seg button:first-child { margin-left: 0; border-radius: 2px 0 0 2px; }
 .seg button:last-child { border-radius: 0 2px 2px 0; }
+.seg button:only-child { border-radius: var(--ctl-radius); }
 .seg button:hover { color: {{fg}}; background: {{active}}; }
 .seg button.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
-/* neighbours overlap by 1 px to share a border, and each is drawn over the one before it: the next
-   button's left edge covered the lit one's right edge, so only the last in a row showed its whole
-   outline. The shared edge after a lit button is lit too */
+.seg button:active, .seg button.on:hover:not(:disabled) { background: {{primary_soft}}; color: {{fg}}; }
+.seg button.on:focus-visible { outline-color: {{primary_text}}; outline-offset: -3px; }
+/* keep the label at the palette's contrast for disabled text, also if the whole keyboard is
+   unavailable */
+.seg button:disabled { color: {{muted}}; opacity: 1; }
+/* Neighbours overlap by 1 px to share a border, and each is drawn over the one before it. So the
+   edge after a lit button is lit too, or that button's outline would miss its right side. */
 .seg button.on + button { border-left-color: {{primary_border}}; }
 switch {
   background: {{overlay}};
@@ -308,28 +388,15 @@ switch {
 switch:checked { background: {{primary_fill}}; border-color: {{primary_fill}}; }
 switch slider { background: {{fg}}; border-radius: 1px; min-width: 16px; min-height: 16px; box-shadow: none; border: none; }
 switch:checked slider { background: {{on_primary}}; }
+/* PERFORMANCE MODE on: the colour of PERF on the bar */
+switch.warn:checked { background: {{warn}}; border-color: {{warn}}; }
+switch.warn:checked slider { background: {{bg}}; }
 switch image { opacity: 0; }
-button.quick-btn {
-  background: {{overlay}};
-  color: {{fg_dim}};
-  border: 1px solid {{border}};
-  border-radius: var(--ctl-radius);
-  padding: 3px 12px;
-  min-height: 0;
-  font-family: "{{fonts.display}}";
-  font-weight: 600;
-  letter-spacing: 1.5px;
-  font-size: 10.5px;
-  box-shadow: none;
-  transition: background-color var(--fast) ease-out, color var(--fast) ease-out, border-color var(--fast) ease-out;
-}
-button.quick-btn:hover { color: {{fg}}; border-color: {{border_strong}}; background: {{active}}; }
-button.quick-btn.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
-button.quick-btn:disabled { color: {{muted}}; }
 .quick-pass { margin: 4px 0 6px 28px; }
+.quick-pass.ask { margin-left: 0; }             /* pairing's code: under its sentence, not under a row */
 .quick-name { margin: 2px 0; }
 /* one look for every text field in a card */
-.quick-pass entry, .quick-pass passwordentry, .quick-name entry {
+.quick-pass entry, .quick-name entry {
   background: {{surface}};
   border: 1px solid {{border_strong}};
   border-radius: var(--ctl-radius);
@@ -339,7 +406,13 @@ button.quick-btn:disabled { color: {{muted}}; }
   outline: none;
   transition: border-color var(--fast) ease-out;
 }
-.quick-pass entry:focus-within, .quick-pass passwordentry:focus-within, .quick-name entry:focus-within { border-color: {{primary}}; }
+.quick-pass entry:focus-within, .quick-name entry:focus-within { border-color: {{primary}}; }
+.quick-pass entry.bad, .quick-name entry.bad { border-color: {{error}}; }       /* it wants something typed */
+/* the caret, the hint and a selection look like the menus' search field, not like the GTK theme */
+.quick-pass text, .quick-name text { caret-color: {{primary}}; }
+/* opacity, because the theme halves a placeholder's */
+.quick-pass text > placeholder, .quick-name text > placeholder { color: {{fg_dim}}; opacity: 1; }
+.quick-pass text > selection, .quick-name text > selection { background: {{selection}}; color: {{fg}}; }
 /* custom mode: hue wheel, preview, saved colours */
 .quick-saved { margin: 6px 0 0 0; }
 .quick-saved flowboxchild { padding: 0; outline: none; background: none; }
@@ -347,35 +420,57 @@ button.quick-btn:disabled { color: {{muted}}; }
   background: {{surface}};
   border: 1px solid {{border}};
   border-radius: var(--ctl-radius);
-  padding: 2px 2px 2px 8px;
+  padding: 2px 0;
   min-height: 24px;
   transition: background-color var(--fast) ease-out, border-color var(--fast) ease-out;
 }
-button.quick-press.quick-chip-pick { padding: 2px 0; }
+/* the 8 px ends belong to the buttons, so the whole lit width takes a click */
+button.quick-press.quick-chip-pick { padding: 2px 8px; }
+button.quick-press.quick-chip-pick:not(:only-child) { padding-right: 0; }
 .quick-chip:hover { background: {{active}}; border-color: {{border_strong}}; }
 .quick-chip .dot { font-family: "{{fonts.mono}}"; font-size: 12px; }
 .quick-chip .name { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.2px; font-size: 10.5px; color: {{fg_dim}}; }
 .quick-chip.on { background: {{primary_soft}}; border-color: {{primary_border}}; }
 .quick-chip.on .name { color: {{primary_text}}; }
-.quick-chip.armed { border-color: {{primary_border}}; }
+button.quick-chip-pick:active { background: {{primary_soft}}; }
+/* the scenes: a picture for each, in the accent on the darkest ground, with the variant's name
+   below */
+.quick-scenes { margin: 6px 0 0 0; }
+.quick-scene .still {
+  border: 1px solid {{border}};
+  border-radius: 2px;
+  background: {{bg}};
+  color: {{primary|rgba(0.85)}};
+  transition: border-color var(--fast) ease-out, color var(--fast) ease-out;
+}
+.quick-scene .name { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.2px; font-size: 10.5px; color: {{fg_dim}}; }
+.quick-scene:hover .still { border-color: {{border_strong}}; color: {{primary}}; }
+.quick-scene:hover .name { color: {{fg}}; }
+.quick-scene.on .still { border-color: {{primary}}; color: {{primary}}; }
+.quick-scene.on .name { color: {{primary_text}}; }
+button.quick-press.quick-scene { outline-offset: 1px; }      /* round picture and name, not across either */
+/* armed (a second press removes it): the warning colour, like POWER's session buttons */
+.quick-chip.armed { border-color: {{warn}}; }
 button.quick-chip-x {
   background: none; border: none; box-shadow: none;
-  min-height: 0; min-width: 0; padding: 0 6px;
+  min-height: 0; min-width: 0; padding: 0 8px;
   color: {{fg_dim}}; font-size: 13px;
   transition: color var(--fast) ease-out;
 }
 button.quick-chip-x:hover { color: {{primary_text}}; }
 .quick-chip.armed button.quick-chip-x {
-  color: {{primary_text}}; font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.2px; font-size: 9.5px;
+  color: {{warn}}; font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.2px; font-size: 10.5px;
 }
+.quick-chip.armed button.quick-chip-x:focus-visible { outline-color: {{fg}}; }
 .quick-custom { margin-top: 6px; }
-.quick-hue-dot { font-family: "{{fonts.mono}}"; font-size: 15px; min-width: 22px; }
+.quick-hue-dot { font-family: "{{fonts.mono}}"; font-size: 15px; min-width: 20px; }
 scale.hue trough { min-height: 8px; border-radius: 1px; }
 scale.hue highlight { background: none; }
 scale.hue slider { min-width: 8px; min-height: 18px; margin: -6px 0; border: 1px solid {{bg}}; }
-/* the preview strip spans the slider above it: past the dot on the left, short of the value on the right */
-.quick-strip { margin: 0 48px 4px 30px; }
-.quick-session { margin-top: 2px; }
+/* the preview strip spans the slider above: past the dot on the left, short of the value on the
+   right */
+.quick-strip { margin: 0 44px 4px 28px; }
+.quick-acts { margin-top: 12px; }              /* AI's buttons, under the last section */
 button.quick-act {
   background: {{surface}};
   border: 1px solid {{border}};
@@ -386,41 +481,66 @@ button.quick-act {
   transition: background-color var(--fast) ease-out, border-color var(--fast) ease-out;
 }
 button.quick-act .glyph { font-family: "{{fonts.mono}}"; font-size: 17px; color: {{fg}}; }
-button.quick-act .word { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10px; }
+button.quick-act .word { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1px; font-size: 10.5px; }
 button.quick-act:hover { background: {{active}}; border-color: {{border_strong}}; }
 button.quick-act:hover .glyph { color: {{primary_text}}; }
+button.quick-act:active { background: {{primary_soft}}; color: {{fg}}; }
+button.quick-act:disabled { background: {{surface}}; border-color: {{border}}; color: {{muted}}; opacity: 1; }
+button.quick-act:disabled .glyph { color: {{muted}}; }
 button.quick-act.armed { background: {{warn}}; border-color: {{warn}}; color: {{on_primary}}; }
 button.quick-act.armed .glyph { color: {{on_primary}}; }
+/* on the filled button, a ring in the accent doesn't show */
+button.quick-act.armed:focus-visible { outline: 1px solid {{fg}}; outline-offset: 2px; }
 levelbar.quick-level { margin: 6px 0 2px 0; }
-levelbar.quick-level trough { min-height: 6px; background: {{overlay}}; border: none; border-radius: 1px; padding: 0; }
+levelbar.quick-level trough { min-height: 6px; background: {{border}}; border: none; border-radius: 1px; padding: 0; }
 levelbar.quick-level block { border: none; border-radius: 1px; min-height: 6px; }
 levelbar.quick-level block.filled { background: {{primary}}; }
 levelbar.quick-level block.empty { background: transparent; }
 levelbar.quick-level.warn block.filled { background: {{warn}}; }
-levelbar.quick-level.low block.filled, levelbar.quick-level.crit block.filled { background: {{error}}; }
+levelbar.quick-level.bad block.filled { background: {{error}}; }
+levelbar.quick-level:disabled block.filled { background: {{muted}}; }
 /* key · value lines (system, ai) */
 .quick-kv { min-height: 20px; }
 .quick-kv .k { color: {{fg_dim}}; font-size: 12px; min-width: 62px; }
 .quick-kv .v { color: {{fg}}; font-family: "{{fonts.mono}}"; font-size: 12px; }
+.quick-kv .v.warn { color: {{warn}}; }       /* colour is state: a value to look at */
+.quick-kv .v.bad { color: {{error}}; }
+.quick-kv .v.none { color: {{fg_dim}}; }
 .quick-spark { margin: 4px 0 4px 0; }
 .quick-limit { min-height: 22px; margin-top: 4px; }
-.quick-limit-name { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10.5px;
-                    color: {{fg_dim}}; min-width: 62px; }
+.quick-limit-name { color: {{fg_dim}}; font-size: 12px; min-width: 62px; }      /* a key, as in .quick-kv */
 .quick-limit levelbar.quick-level { margin: 0; }
 .quick-limit .quick-val { min-width: 40px; }
+.quick-limit .quick-val:not(.warn):not(.bad):not(.none) { color: {{fg}}; }
+/* the sign in front shows what is wrong, not the button at the end */
+.quick-row .glyph.warn { color: {{warn}}; }
+/* A long list in a part of your own (docs/guides/extend.md) scrolls in its own frame. The frame
+   reaches 8 px past the text on each side, like the rows' hover ground. The scrollbar is the
+   menus'. */
+.quick-list { margin: 0 -8px; }
+.quick-list > viewport > box { padding: 0 8px; }
+/* rows that go on past an end fade out over 12 px */
+.quick-list undershoot.top { background: linear-gradient(to bottom, {{bg_alt}}, {{bg_alt|rgba(0)}}) no-repeat 0 0 / 100% 12px; }
+.quick-list undershoot.bottom { background: linear-gradient(to top, {{bg_alt}}, {{bg_alt|rgba(0)}}) no-repeat 0 100% / 100% 12px; }
+.quick-list scrollbar { background: transparent; border: none; }
+.quick-list scrollbar slider { background: {{border_strong}}; min-width: 3px; min-height: 28px; border: none; border-radius: 1px; margin: 2px; }
+.quick-list scrollbar:hover slider, .quick-list scrollbar slider:active { background: {{fg_dim}}; }
 /* now playing: one slot for music, one for video */
 .quick-media-row { margin: 2px 0 0 0; }
-button.quick-press.quick-media-info { padding: 4px 6px 4px 4px; margin-left: -4px; border-radius: var(--ctl-radius);
+/* hover reaches 8 px past each side, as in a list row */
+button.quick-press.quick-media-info { padding: 4px 8px; margin-left: -8px; border-radius: var(--ctl-radius);
                                       transition: background-color var(--fast) ease-out; }
-.quick-media-info:hover { background: {{active}}; }
-.quick-media-info:hover .quick-media-title { color: {{primary_text}}; }
+button.quick-media-info:hover:not(:disabled), button.quick-media-info:focus-visible { background: {{active}}; }
+button.quick-media-info:hover:not(:disabled) .quick-media-title,
+button.quick-media-info:focus-visible .quick-media-title { color: {{primary_text}}; }
+button.quick-media-info:active:not(:disabled) { background: {{primary_soft}}; }
 .quick-media-info:disabled { opacity: 1; }
 .quick-art { border-radius: var(--ctl-radius); }
 .quick-art-glyph { font-family: "{{fonts.mono}}"; font-size: 20px; color: {{fg_dim}}; background: {{surface}};
                    border: 1px solid {{border}}; border-radius: var(--ctl-radius); min-width: 42px; min-height: 42px; }
 .quick-media-title { color: {{fg}}; font-weight: 600; }
-/* an empty slot: the same card, quieter (fg_dim, not muted: it is text to read). At the card's
-   weight: Regular made the title read dimmer than the hint under it */
+/* An empty slot is the same card, quieter: fg_dim and not muted, because it is text to read. It
+   has the card's weight, because Regular makes the title look dimmer than the hint below. */
 .quick-media.empty .quick-media-title { color: {{fg_dim}}; font-weight: 500; }
 .quick-media-sub { color: {{fg_dim}}; font-size: 12px; }
 .quick-media-time { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 11.5px; }
@@ -428,16 +548,42 @@ button.quick-press.quick-media-info { padding: 4px 6px 4px 4px; margin-left: -4p
 .quick-media-ctl button.quick-icon.play { font-size: 19px; color: {{primary_text}}; }
 .quick-media-ctl button.quick-icon:disabled { color: {{muted}}; }
 progressbar.quick-media-bar { margin: 6px 0 2px 0; }
-progressbar.quick-media-bar trough { min-height: 2px; min-width: 0; padding: 0; background: {{overlay}}; border: none; border-radius: 0; }
+progressbar.quick-media-bar trough { min-height: 2px; min-width: 0; padding: 0; background: {{border}}; border: none; border-radius: 0; }
 progressbar.quick-media-bar progress { min-height: 2px; min-width: 0; margin: 0; background: {{primary}}; border: none; border-radius: 0; }
 button.quick-press.quick-foot { border-top: 1px solid {{border}}; border-radius: 0; padding: 8px 14px; color: {{fg_dim}}; font-size: 12px;
                                 transition: background-color var(--fast) ease-out, color var(--fast) ease-out; }
 button.quick-press.quick-foot:hover { color: {{primary_text}}; background: {{overlay}}; }
+button.quick-press.quick-foot:active { color: {{fg}}; background: {{primary_soft}}; }
+button.quick-press.quick-foot:disabled { color: {{muted}}; background: none; opacity: 1; }
+/* a link beside a heading (MANAGE) is a .panel-hint, as on the console's cards */
+button.quick-link:hover .panel-hint, button.quick-link:focus-visible .panel-hint { color: {{primary_text}}; }
+button.quick-link:active .panel-hint { color: {{fg}}; }
+/* what pairing asks (BLUETOOTH): the sentence, the code on its own line, the answers */
+.quick-ask { margin: 6px 0 10px 0; }
+.quick-ask .quick-pass { margin: 2px 0 0 0; }
+.quick-ask .quick-note { color: {{fg}}; font-size: 13px; }
+.quick-code { font-family: "{{fonts.mono}}"; font-size: 20px; font-weight: 500; letter-spacing: 2px; margin: 4px 0 8px 0; }
+/* More above or below: the body scrolls between a head and a foot that stay, and fades at that
+   edge. The scrollbar is the menus' (.menu-scroll). */
+.quick-fade { min-height: 12px; }
+.quick-fade.top { background-image: linear-gradient(to top, transparent, {{bg_alt}}); }
+.quick-fade.bottom { background-image: linear-gradient(to bottom, transparent, {{bg_alt}}); }
+.quick-scroll scrollbar { background: transparent; border: none; }
+.quick-scroll scrollbar slider { background: {{border_strong}}; min-width: 3px; min-height: 28px; border: none; border-radius: 1px; margin: 2px; }
+.quick-scroll scrollbar:hover slider, .quick-scroll scrollbar slider:active { background: {{fg_dim}}; }
 calendar.quick-cal { background: transparent; border: none; color: {{fg}}; margin-top: 8px; padding: 0; }
-calendar.quick-cal > header { border-bottom: 1px solid {{border}}; padding-bottom: 4px; margin-bottom: 4px; }
-calendar.quick-cal > header > button { background: transparent; border: none; box-shadow: none; color: {{fg_dim}}; min-height: 0; padding: 2px 6px; }
-calendar.quick-cal > header > button:hover { color: {{primary_text}}; }
-/* month and year alike (the month's label sits a level deeper, in a stack) */
+/* The arrows' boxes reach 8 px past the text, like every icon button's, so the glyphs are on the
+   gutter. The rule belongs to the grid, which stays as wide as the text. */
+calendar.quick-cal > header { border: none; padding: 0; margin: 0 -8px 4px -8px; }
+calendar.quick-cal > grid { border-top: 1px solid {{border}}; padding-top: 4px; }
+calendar.quick-cal > header > button {
+  background: transparent; border: none; border-radius: var(--ctl-radius); box-shadow: none; color: {{fg_dim}};
+  min-width: 26px; min-height: 22px; padding: 0;
+  transition: background-color var(--fast) ease-out, color var(--fast) ease-out;
+}
+calendar.quick-cal > header > button:hover { background: {{active}}; color: {{primary_text}}; }
+calendar.quick-cal > header > button:active { background: {{primary_soft}}; }
+/* month and year look the same, though the month's label is one level deeper, in a stack */
 calendar.quick-cal > header label { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; text-transform: uppercase; }
 calendar.quick-cal > grid > label { padding: 4px; min-width: 26px; border-radius: var(--ctl-radius); }
 calendar.quick-cal > grid > label.day-name, calendar.quick-cal > grid > label.week-number {
@@ -448,16 +594,19 @@ calendar.quick-cal > grid > label.day-name, calendar.quick-cal > grid > label.we
   letter-spacing: 1px;
   text-transform: uppercase;
 }
+/* The days are to read and not to press, so nothing happens on hover. Today is lit, and a picked
+   day has only an outline. */
+calendar.quick-cal > grid > label.day-number { background: transparent; outline: none; }
 calendar.quick-cal > grid > label.day-number.other-month { color: {{muted}}; }
-calendar.quick-cal > grid > label.day-number:hover { background: {{active}}; }
-calendar.quick-cal > grid > label.today { box-shadow: inset 0 -2px {{primary}}; color: {{primary_text}}; font-weight: 700; }
-calendar.quick-cal > grid > label:selected { background: {{primary_soft}}; color: {{primary_text}}; }
+calendar.quick-cal > grid > label.day-number:selected { color: {{fg}}; box-shadow: inset 0 0 0 1px {{border_strong}}; }
+calendar.quick-cal > grid > label.day-number.other-month:selected { color: {{muted}}; }
+calendar.quick-cal > grid > label.day-number.today { background: {{primary_soft}}; box-shadow: inset 0 -2px {{primary}}; color: {{primary_text}}; font-weight: 700; }
 
 /* ── password prompt (widgets/auth): the session's polkit agent ─────────────── */
 window.auth { background: transparent; transition: background-color var(--panel) ease-out; }
 window.auth.shown { background: var(--scrim); }
 .quick-card.auth-card { margin: 0; }
-.auth-body { padding: 14px 16px 14px 16px; }
+.auth-body { padding: 14px; }                   /* the menu card's gutter, under the head's 14 px (menu.css) */
 .auth-message { color: {{fg}}; font-size: 13.5px; }
 .auth-command {
   margin-top: 8px;
@@ -483,7 +632,8 @@ window.auth.shown { background: var(--scrim); }
 }
 .auth-as { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 10px; color: {{fg_dim}}; }
 .auth-name { color: {{fg}}; font-size: 13.5px; }
-/* the identity picker: a control of ours, not the theme's rounded button; its list is a small card */
+/* the identity picker: a flat control, not the theme's rounded button, with its list in a small
+   card */
 .auth-pick { min-height: 24px; margin-top: 2px; }
 .auth-pick > button {
   background: {{surface}}; color: {{fg}};
@@ -492,19 +642,25 @@ window.auth.shown { background: var(--scrim); }
   transition: background-color var(--fast) ease-out, border-color var(--fast) ease-out;
 }
 .auth-pick > button:hover { background: {{active}}; border-color: {{border_strong}}; }
+.auth-pick > button:active, .auth-pick > button:checked { background: {{surface}}; border-color: {{border_strong}}; }
+.auth-pick > button:focus-visible { outline: 1px solid {{border_focus}}; outline-offset: -1px; }
 .auth-pick > popover > contents {
   background: {{bg_alt}}; color: {{fg}};
   border: 1px solid {{border_strong}}; border-radius: var(--card-radius);
-  box-shadow: none; padding: 3px;
+  box-shadow: none; padding: 6px 0;
 }
 .auth-pick > popover > arrow { background: {{bg_alt}}; border: 1px solid {{border_strong}}; }
-.auth-pick > popover row { border-radius: var(--ctl-radius); padding: 3px 8px; min-height: 0; }
-.auth-pick > popover row:hover, .auth-pick > popover row:selected { background: {{primary_soft}}; color: {{primary_text}}; }
+.auth-pick > popover listview { background: transparent; margin: 0; }
+.auth-pick > popover row { border-radius: 0; padding: 0 14px; min-height: 32px; font-size: 13.5px; font-weight: 500; outline: none; }
+.auth-pick > popover row:hover { background: {{active}}; color: {{fg}}; }
+.auth-pick > popover row:selected { background: {{primary_soft}}; color: {{fg}}; box-shadow: inset 2px 0 {{primary}}; }
+.auth-check { font-family: "{{fonts.mono}}"; font-size: 12px; color: {{primary_text}}; margin: 0 3px 0 12px; }
 .quick-pass.auth-pass { margin: 0; }
-.auth-pass passwordentry { min-height: 32px; }
-/* the status line takes room only while it says something (Checking…, a wrong password) */
+.quick-pass.auth-pass.alone { margin-top: 14px; }     /* no account row above it: that row's own gap */
+.auth-pass entry { min-height: 30px; }
+/* the status line takes room only while it has text (Checking…, a wrong password) */
 .auth-status { margin-top: 6px; color: {{fg_dim}}; font-size: 12px; }
 .auth-status.error { color: {{error}}; }
 .auth-acts { margin-top: 12px; }
-/* the two answers stand as tall as they matter, under a 32 px field */
+/* the two answers are lower than the 32 px field */
 .auth-acts button.quick-btn { min-height: 28px; padding: 0 16px; }

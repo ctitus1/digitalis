@@ -1,0 +1,253 @@
+#!/usr/bin/env python3
+"""See a change: away from the running desktop with shot and run, in it with reload.
+
+    tools/dev shot WHAT... [-o FILE|FOLDER] [--mode MODE] [--screen WxH[@SCALE]] [--set SETTING=VALUE]
+    tools/dev run WIDGET [ARG...]
+    tools/dev reload [NAME...]
+
+shot takes a picture of each WHAT in a sealed session with made-up readings (tests/session/shot.py).
+WHAT is `bar`, or a command of digitalis with a colon for each space:
+    quick:audio  menu  launcher  power  clip  emoji  keys  win  llm  hud  overview  shot  wall:rain  wall:manage
+    effect:NAME is a wallpaper effect or layer, drawn without a session on a model and on a video, or the one it's for.
+    Pictures go to ~/.cache/digitalis/shots unless -o says otherwise. --set gaps=false starts with that setting.
+
+run starts one widget (hud, or a path such as widgets/hud/hud.py) in a compositor of its own (tests/windows/nest.py), with its
+log in this terminal, until Ctrl+C. It prints the environment for grim, hyprctl and digitalis in another terminal.
+The readings are this machine's own: never publish a picture from there.
+
+reload is for the running desktop, after a merge. It restarts what still runs older code than its files, or each NAME
+(`digitalis doctor --json` has the names), renders the templates again if they changed, and waits until all of it answers.
+It leaves alone what is open or recording, the lock and the keyboard's lighting, and does nothing while the screen is locked.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis"
+SHOWN = ("bar", "quick", "menu", "launcher", "power", "clip", "emoji", "keys", "win", "llm", "hud", "overview", "shot", "wall", "effect")
+NEVER = {"kbd": "it writes to the keyboard's controller", "lock": "use widgets/lock/lock.py --preview",
+         "auth": "use tests/surfaces/test_auth.py"}
+UNTOUCHED = {"kbd": "it writes to the keyboard's controller", "lock": "it ends when you unlock"}
+RELOAD_S = 30           # the capture toolbar may take 15 to stop
+TELL = ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "DIGITALIS_REPO")
+
+
+def chosen(pairs: list[str]) -> dict:
+    """Return the settings of --set as state.json has them. Exit if there is no such setting or value."""
+    sys.path.insert(0, str(REPO / "widgets"))
+    from common.settings import BY_KEY, checked
+    out = {}
+    for pair in pairs:
+        key, _, text = pair.partition("=")
+        if key not in BY_KEY:
+            sys.exit(f"tools/dev: There's no setting called {key!r}. There are {', '.join(BY_KEY)}.")
+        try:
+            value = json.loads(text)
+        except ValueError:
+            value = text                         # a word, as in mode=neon
+        if checked(BY_KEY[key], value) is None:
+            sys.exit(f"tools/dev: {key} can't be {text!r}.\n  python3 tools/docs json settings {key} says what it can be.")
+        out[key] = value
+    return out
+
+
+def draw_effects(names: list[str], a: argparse.Namespace, folder: Path) -> list[Path]:
+    """Draw wallpaper effects and layers with wall.py, without a window. Return the pictures, in `folder`.
+
+    A model's variant and a video's can be two files with one ID, so an effect for both gets two pictures.
+    """
+    sys.path[:0] = [str(REPO / "widgets/wall"), str(REPO / "widgets")]
+    import lookmeta
+    from common import hw, labels
+    if not (display := os.environ.get("WAYLAND_DISPLAY")):
+        sys.exit("tools/dev: An effect is drawn with a Wayland display's OpenGL, and there is no display here.")
+    own = folder / "none"                        # nobody's own effects, library or colours
+    env = hw.igpu_env({k: v for k, v in os.environ.items() if k != "DIGITALIS_REPO"}) | {
+        "WAYLAND_DISPLAY": str(Path(os.environ["XDG_RUNTIME_DIR"]) / display),
+        **{f"XDG_{k}": str(folder / k.lower()) for k in ("CONFIG_HOME", "CACHE_HOME", "DATA_HOME", "STATE_HOME", "RUNTIME_DIR")}}
+    (folder / "runtime_dir").mkdir(mode=0o700)
+    pixels, _, scale = a.screen.partition("@")
+    items = {"mesh": {"kind": "mesh", "model": "teapot", "path": str(folder / "teapot.dgmesh"), "look": "ink", "rig": "still"},
+             "feed": {"kind": "feed", "path": str(folder / "clip.mp4"), "look": "grade"}}
+    jobs = []
+    for name in names:
+        found = {kind: (lookmeta.looks(kind, own) | lookmeta.layers(kind, own)).get(name) for kind in items}
+        if not any(found.values()):
+            sys.exit(f"tools/dev: There's no effect called {name!r}.\n  python3 tools/docs json effects shows them all.")
+        if broken := next((m.error for m in found.values() if m and m.error), ""):
+            sys.exit(f"tools/dev: The header of {name} is broken: {broken}")
+        for kind, meta in found.items():
+            if meta:
+                item = items[kind] | ({"layers": [name]} if meta.role == "layer" else {"look": name})
+                out = folder / f"effect-{name}-{'model' if kind == 'mesh' else 'video'}.png"
+                jobs.append({"item": item, "out": str(out), "size": pixels, "px": float(scale or 1), "mode": labels.MODE_ALIASES.get(a.mode, a.mode),
+                             "time": 1.0, "warm": 45})
+    subprocess.run([sys.executable, "-I", str(REPO / "widgets/wall/meshbake.py"), "--builtin", "teapot", items["mesh"]["path"]], check=True, capture_output=True)
+    if any(job["item"]["kind"] == "feed" for job in jobs):
+        # A slow move over the picture of a scene.
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-loop", "1", "-t", "4", "-r", "30", "-i", str(REPO / "widgets/wall/stills/lidar.webp"),
+                        "-vf", "scale=1280:800,crop=1152:720:32*t:0", "-threads", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", items["feed"]["path"]], check=True)
+    (folder / "jobs.json").write_text(json.dumps(jobs))
+    done = subprocess.run([sys.executable, str(REPO / "widgets/wall/wall.py"), "--render-batch", str(folder / "jobs.json"), "--no-audio", "--no-tag"],
+                          env=env, capture_output=True, text=True)
+    errors = [r["error"] for line in done.stdout.splitlines() if line.startswith("{") and (r := json.loads(line)).get("error")]
+    if done.returncode or errors:
+        print(*(errors or [done.stdout]), done.stderr, sep="\n", file=sys.stderr)
+    return [Path(job["out"]) for job in jobs]
+
+
+def shot(a: argparse.Namespace) -> int:
+    for what in a.what:
+        if what.partition(":")[0] not in SHOWN:
+            sys.exit(f"tools/dev: no picture of {what!r}. Choose from {', '.join(SHOWN)}.")
+    state = chosen(a.set)
+    to = a.output or CACHE / "shots"
+    one_file = len(a.what) == 1 and to.suffix == ".png"
+    effects = [what.partition(":")[2] for what in a.what if what.startswith("effect")]
+    widgets = [what for what in a.what if not what.startswith("effect")]
+    folder = to.parent if one_file else to       # an effect can have two pictures
+    folder.mkdir(parents=True, exist_ok=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="shot.", dir=CACHE) as d:
+        failed, pictures = False, draw_effects(effects, a, Path(d)) if effects else []
+        if widgets:
+            ask = json.dumps({"what": widgets, "state": {"mode": a.mode, **state}, "screen": a.screen})
+            env = {k: v for k, v in os.environ.items() if k != "DIGITALIS_REPO"} | {"BOX_KEEP": f"{d}/box"}
+            done = subprocess.run([sys.executable, str(REPO / "tests/session/shot.py"), ask], env=env, capture_output=True, text=True)
+            pictures += [Path(d, "box/say", f"{what.replace(':', '-')}.png") for what in widgets]
+            if failed := done.returncode != 0:
+                print(done.stdout + done.stderr, file=sys.stderr)
+        for picture in pictures:
+            if picture.exists():
+                print(shutil.copyfile(picture, to if one_file and len(pictures) == 1 else folder / picture.name))
+        if missing := [p.stem for p in pictures if not p.exists()]:
+            print(f"No picture of {', '.join(missing)}.", file=sys.stderr)
+    return 1 if failed or missing else 0
+
+
+def run(a: argparse.Namespace) -> int:
+    path = REPO / (a.widget if a.widget.endswith(".py") else f"widgets/{a.widget}/{a.widget}.py")
+    if why := NEVER.get(path.stem):
+        sys.exit(f"tools/dev: {path.stem} isn't run here: {why}.")
+    if not path.is_file():
+        sys.exit(f"tools/dev: no {path}")
+    sys.path.insert(0, str(REPO / "tests/windows"))
+    from nest import Nest, Unavailable
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        with Nest() as nest:
+            nest.screen("A", f"{a.screen.partition('@')[0]}@60,0x0,{a.screen.partition('@')[2] or 1}")
+            print("export", *(f"{k}={nest.env[k]}" for k in TELL if k in nest.env), flush=True)
+            return subprocess.run([sys.executable, str(path), *a.args], env=nest.env).returncode
+    except Unavailable as e:
+        sys.exit(f"tools/dev: {e}")
+    except KeyboardInterrupt:
+        return 0
+
+
+def doctor() -> dict:
+    """Return what `digitalis doctor` finds: `checkout`, `findings` and `programs`."""
+    done = subprocess.run([sys.executable, str(REPO / "bin/dg"), "doctor", "--json"], capture_output=True, text=True, timeout=30)
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        sys.exit(f"tools/dev: digitalis doctor said nothing:\n{done.stderr}")
+
+
+def hyprctl(*args: str) -> str:
+    return subprocess.run(["hyprctl", *args], capture_output=True, text=True, timeout=10).stdout
+
+
+def in_use(run: Path) -> dict[int, str]:
+    """Return the processes that shouldn't be interrupted, each with the reason."""
+    # A file in modal.d is named PID.STARTED, and is there while that process has the keyboard.
+    busy = {int(f.name.partition(".")[0]): "it's open" for f in (run / "modal.d").glob("[0-9]*")}
+    if (run / "recording").exists():
+        with contextlib.suppress(OSError, ValueError):
+            busy[int((run / "snap.pid").read_text())] = "it's recording"
+    return busy
+
+
+def reload(a: argparse.Namespace) -> int:
+    before = doctor()
+    if Path(before["checkout"]) != REPO:
+        sys.exit(f"tools/dev: The desktop runs from {before['checkout']}, not from here.\n"
+                 f"  Merge first, then run {before['checkout']}/tools/dev reload")
+    was = {p["name"]: p for p in before["programs"]}
+    if not was:
+        sys.exit("tools/dev: No Digitalis session here.")
+    if unknown := set(a.names) - set(was):
+        sys.exit(f"tools/dev: No program called {', '.join(sorted(unknown))}. There are {', '.join(was)}.")
+    if json.loads(hyprctl("-j", "locked"))["locked"]:
+        sys.exit("tools/dev: The screen is locked. Nothing was restarted.")
+    run, began = Path(os.environ["XDG_RUNTIME_DIR"]) / "digitalis", time.time()
+    busy, commands, waiting = in_use(run), {}, []
+    # The keyboard watcher first: new shortcuts may need the new one.
+    for name in sorted(a.names or [n for n, p in was.items() if p["old"]], key=lambda n: n != "modal"):
+        if why := UNTOUCHED.get(name) or busy.get(was[name]["pid"]) or ("" if was[name]["pid"] else "it isn't running"):
+            print(f"{name} is left alone: {why}.")
+        else:
+            commands[was[name]["restart"]] = None
+            waiting.append(name)
+    marker = run / "rendered"
+    render = not marker.exists() or any(f["id"] == "templates" for f in before["findings"])
+    if render:
+        commands["digitalis theme reload"] = None
+    # Through Hyprland, so that nothing of this shell's environment gets into the desktop.
+    for command in commands:
+        hyprctl("dispatch", "exec", f"~/.local/bin/{command}" if command.startswith("digitalis ") else command)
+
+    def left() -> list[str]:
+        now = {p["name"]: p for p in after["programs"]}
+        back = {n for n in waiting if now[n]["pid"] != was[n]["pid"] and now[n]["state"] in ("running", "off") and not now[n]["old"]}
+        return [n for n in waiting if n not in back] + ["the templates"] * (render and not (marker.exists() and marker.stat().st_mtime >= began))
+    after = before
+    while (missing := left()) and time.time() < began + RELOAD_S:
+        time.sleep(0.2)
+        after = doctor()
+    done = [n for n in waiting if n not in missing]
+    print(f"Restarted {', '.join(done)}." if done else "Nothing was restarted.")
+    if render and "the templates" not in missing:
+        print("The templates are rendered.")
+    if missing:
+        print(f"Not back after {RELOAD_S} s: {', '.join(missing)}.", file=sys.stderr)
+    for f in after["findings"]:
+        print(f"{f['what']}\n  {f['command']}", file=sys.stderr)
+    return 1 if missing else 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="tools/dev", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    does = ap.add_subparsers(required=True, metavar="shot | run | reload")
+    p = does.add_parser("shot")
+    p.add_argument("what", nargs="+", metavar="WHAT")
+    p.add_argument("-o", "--output", type=Path)
+    p.add_argument("--mode", default="sodium")
+    p.add_argument("--screen", default="1920x1080@1", metavar="WxH[@SCALE]")
+    p.add_argument("--set", action="append", default=[], metavar="SETTING=VALUE")
+    p.set_defaults(do=shot)
+    p = does.add_parser("run")
+    p.add_argument("--screen", default="1920x1080@1", metavar="WxH[@SCALE]")
+    p.add_argument("widget")
+    p.add_argument("args", nargs=argparse.REMAINDER)
+    p.set_defaults(do=run)
+    p = does.add_parser("reload")
+    p.add_argument("names", nargs="*", metavar="NAME")
+    p.set_defaults(do=reload)
+    a = ap.parse_args()
+    return a.do(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

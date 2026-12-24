@@ -1,92 +1,35 @@
 #!/usr/bin/env python3
-"""digitalis-zones: snap zones while a window is being dragged.
+"""digitalis-zones: shows where a dragged window can land, puts it there, and moves edges.
 
-Drag any window, by its title bar or with Super+drag, and an overlay shows where it can land:
-  screen edges   left / right half; top edge (the bar): fill the screen; corners: quarters
-  top centre     a layout strip just under the bar: halves, ⅓ + ⅔, ⅔ + ⅓, three columns, quarters,
-                 top / bottom, a centred ⅔ column, fill. Hover a cell to pick it.
-Let go over a zone and the window takes it (place.py). With other tiled windows on the workspace
-a half (or a third) goes through the layout: the window, floating or not, becomes one side of the
-root split and the rest share the other side. Zones a split can't express (quarters, a middle
-column), or a window alone, float it there. A floating window snapped this way gets its own size
-back when it is dragged out again. The edges catch the pointer 28 px out and hold it until it is
-64 px away, so a drop that wobbles still lands.
+- Drop zones: halves, quarters, fill and a strip of layouts (hit). place.py puts the window there.
+- Splits: a drop on a tiled window splits it on the nearest side (split_at). A tiled window shows
+  that at once, because Hyprland puts it back into the layout anyway. A floating one has to be held
+  still for DWELL first: letting go over a tile is how it is put somewhere, and must not split.
+- Edges and gaps (edge, tiles.py, edges.py): a drag moves the pressed edge or corner alone, and a
+  double-click on a gap evens the tiles out.
+- New windows open in front of floating ones, and a floated one gets a size that fits (on_open).
 
-Splitting, like Foxglove's panels: a dragged window over another (tiled) window splits it on the
-side the pointer is nearest (by the target's diagonals), so splits nest. The target says so while
-the drag is over it, and what it says is what a drop does at that moment:
-  a tiled window   goes back into the layout wherever it is let go (Hyprland does that itself), so
-                   its preview shows at once: the target outlined, the half it gives up lit, the
-                   label naming the half. We tell Hyprland the side beforehand (`layoutmsg
-                   preselect`, which it clears once used, and we clear whenever the preview goes),
-                   so it lands where the preview showed.
-  a floating one   stays floating unless it is held still over the target for DWELL. Until then the
-                   target shows a faint hint: outlined, the nearest half tinted, a HOLD TO SPLIT
-                   chip whose rail fills as the hold runs. The hint follows the pointer from side to
-                   side at once; moving on starts the hold again. Held, it becomes the same preview
-                   as above, and a drop puts the window in: the target focused, the side
-                   preselected, the window tiled.
-The hold stays (and stays 0.45 s) because letting go of a floating window on top of tiled ones is
-how it is put somewhere: a hand that stops and lets go takes a few hundred ms doing it, and none of
-those drops may split. A window travelling fast (a flick on its way to an edge or the strip) shows
-nothing on the windows it crosses.
+What it does is in docs/reference/windows.md. Hyprland reports no drags, so this compares the places
+of the focused window and the pointer. docs/decisions/0005-seeing-a-drag.md says how, and what was
+tried. During a drag, Hyprland's edge snapping is off and RUN/dragging is fresh.
 
-New windows open in front: a tiled window would open under any floating one, so a window that was
-snapped to a half while alone (floated there) joins the layout in its half when another opens on
-its workspace, and a new window that would still be mostly hidden under a floating one floats,
-centred, in front of it.
-
-While a drag is on, RUN/dragging is kept fresh: the bar's hover panels stay shut under a drag.
-
-Edges and gaps (tiles.py; Zones.edge): a press on a window's edge resizes along that edge only
-(Hyprland's own border resize always takes a corner), a press on a corner both ways, and a corner
-reaches a quarter of each side from its end (40 to 96 px). The edge is the gap outside the window
-and a band inside it (5 px; 8 of a terminal's padding; the top 4 px of a title bar), so two
-windows 12 px apart have 22 to 28 px to grab between them. A double-click on the gap between two
-tiled windows evens the workspace's tiled windows out. The cursor says which a press will be:
-over every strip where it is ours, edges.py keeps a surface that asks for that edge's or
-corner's fan, and keeps it for as long as the drag lasts (Hyprland shows a border's cursor only
-where it has a border, and none while a button is down).
-
-Seeing a drag without reading input devices: Hyprland exposes no drag events, and the title-bar
-plugin swallows the presses, so this process watches the focused window (20 Hz, ~0.03 ms a look;
-5 Hz once the pointer and the window have been still for REST s; once a second, without a look,
-while the session is locked or every screen is off).
-A window that moves, or a tiled one that turns floating, is watched: it is a drag once it has kept
-its place relative to the pointer over 8 px of pointer travel. A window a key put somewhere stands
-still while the pointer moves on, and is let be. A Super+drag ends the moment the button comes up
-(two binds that consume nothing report the left button on Hyprland's event socket, binds.conf). A
-title-bar drag ends when a tiled window drops back into the layout, or when the window stops
-following the pointer; a pointer held still is nudged by three pixels (back and forth): during a drag
-the window moves with it, so a window that doesn't move has been let go. That nudge is the only way
-to tell for a title-bar drag (the plugin keeps the release from the binds too), so it is kept to
-where nothing else tells: never for a Super+drag until its release is overdue, and not while a
-floating window is held over a tiled one for a split (the window would shake under the hint): there
-one nudge comes as the hold completes, hidden in the preview that comes up, and a window that
-doesn't follow it was let go before the hold was done (no split). The zone taken is the one
-where the button came up (where the window stopped), not where the pointer went on to. Pushed up
-into the bar, the window fills the screen. (The bar sits on the bottom layer: the title-bar plugin
-takes no release over a top or overlay layer, and a drag let go over a top-layer bar never ended.)
-Hyprland's own edge snapping is paused for the length of a drag (it would hold the window still and
-look like a release), and the next run puts it back if this one is killed mid-drag.
-
-Signals: SIGUSR2 re-read palette · SIGTERM quit
+Signals: SIGUSR2 reads the palette again, SIGTERM quits.
+Set DIGITALIS_ZONES_DEBUG=1 to log each step of a drag.
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
 import signal
-import socket
 import sys
 import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/: common
-from common import env as _env  # noqa: E402  (first: gtk4-layer-shell must load before GTK)
+from common import env as _env  # noqa: E402 - first: gtk4-layer-shell must load before GTK
+from common import hypr as ipc  # noqa: E402
 
 _env.preload_layer_shell()
 
@@ -96,75 +39,62 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
-
-try:                                    # GLib 2.80 moved its Unix helpers to GLibUnix; the old names warn
-    gi.require_version("GLibUnix", "2.0")
-    from gi.repository import GLibUnix  # noqa: E402
-    unix_signal_add, unix_fd_add_full = GLibUnix.signal_add, GLibUnix.fd_add_full
-except (ValueError, ImportError):
-    unix_signal_add, unix_fd_add_full = GLib.unix_signal_add, GLib.unix_fd_add_full
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import cairo  # noqa: E402
 
+from common.apps import app_name  # noqa: E402
+from common import resident, words  # noqa: E402
+from common.settings import json_object, read as read_settings  # noqa: E402
 import edges  # noqa: E402
 import place  # noqa: E402
 import tiles  # noqa: E402
-from place import Geo, batch, has_bar, hj, hypr, option, split_plan  # noqa: E402
+from overlay import LAYOUTS, TG, TH, TPAD, TW, View, frac_label  # noqa: E402
+from place import Geo, above, batch, hj, hypr, option, split_plan  # noqa: E402
 
-try:
-    gi.require_version("Gtk4LayerShell", "1.0")
-    from gi.repository import Gtk4LayerShell as LayerShell  # noqa: E402
-except (ValueError, ImportError):
-    LayerShell = None
+LayerShell = _env.layer_shell()
 
 HOME = Path.home()
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
 CURRENT = CONF / "digitalis" / "current"
 STATE = CONF / "digitalis" / "state.json"
 RUN = _env.runtime_dir()
+SOCK = RUN / "zones.sock"
 
-T = 1 / 3
-LAYOUTS = [  # (fx, fy, fw, fh) of each cell, as fractions of the usable area
-    [(0, 0, .5, 1), (.5, 0, .5, 1)],
-    [(0, 0, T, 1), (T, 0, 2 * T, 1)],
-    [(0, 0, 2 * T, 1), (2 * T, 0, T, 1)],
-    [(0, 0, T, 1), (T, 0, T, 1), (2 * T, 0, T, 1)],
-    [(0, 0, .5, .5), (.5, 0, .5, .5), (0, .5, .5, .5), (.5, .5, .5, .5)],
-    [(0, 0, 1, .5), (0, .5, 1, .5)],
-    [(T / 2, 0, 2 * T, 1)],
-    [(0, 0, 1, 1)],
-]
-TW, TH, TG, TPAD = 78, 50, 10, 10                       # layout strip: tile size, gap, padding
-EDGE = 28                                               # px from a screen edge that catches the pointer
-HOLD = 64                                               # ... and how far it may then wander and stay caught
+EDGE = 28                                               # px from a screen's edge that catch the pointer
+HOLD = 64                                               # px to which it then stays caught
+# ms between two looks: while idle, in a drag, and once the pointer and the window have been still
+# for REST seconds.
 IDLE_MS, DRAG_MS = 50, 16
-REST_MS, REST = 200, 10.0                               # idle once the pointer and the window have been still REST s
-DARK_MS = 1000                                          # the session locked, or every screen off: nothing to drag
-# events after which a window's edge, or a panel over one, may be somewhere else (Zones.strips)
+REST_MS, REST = 200, 10.0
+DARK_MS = 1000                                          # locked, or every screen is off
+# Events after which a window's edge, or a panel over one, may be somewhere else (Zones.strips).
 MOVES = (b"openwindow>>", b"closewindow>>", b"movewindowv2>>", b"changefloatingmode>>", b"fullscreen>>", b"workspacev2>>",
          b"activespecialv2>>", b"focusedmonv2>>", b"activewindowv2>>", b"pin>>", b"togglegroup>>", b"moveintogroup>>",
          b"moveoutofgroup>>", b"openlayer>>", b"closelayer>>", b"monitoraddedv2>>", b"monitorremovedv2>>", b"configreloaded>>")
-IDLE_SLOW_MS = 250                                      # idle under a fullscreen window (a game): nothing to drag
+IDLE_SLOW_MS = 250                                      # under a fullscreen window
 TOP_REACH = 10                                          # px under the bar that still count as the top edge
-HELD_FRESH = 1.5                                        # s: a press older than this didn't start this drag
-DWELL = 0.45                                            # s a floating window is held over another before a drop splits it
-HINT_REST = 0.1                                         # s of that hold before its rail starts to fill
-HINT_STEPS = 12                                         # steps the hold's rail fills in (a redraw each)
-SIDES = {"l": "LEFT", "r": "RIGHT", "u": "TOP", "d": "BOTTOM"}   # a split's half of its target, as frac_label words it
-DRAG_MARK = RUN / "dragging"                            # fresh while a drag is on: the bar's hover holds off
-MARK_FRESH = 1.5                                        # s: how old a mark the bar still counts (quick.py)
-MARK_TAIL = 0.35                                        # s the mark still counts after a drop
+HELD_FRESH = 1.5                                        # s: an older press didn't start this drag
+# Seconds that a floating window is held over a tile before a drop splits it. 0.3 s caught
+# ordinary pauses.
+DWELL = 0.45
+HINT_REST = 0.1                                         # s of that before its progress line starts
+# The half of its target that a split takes, in the words of frac_label.
+SIDES = {"l": "LEFT", "r": "RIGHT", "u": "TOP", "d": "BOTTOM"}
+DRAG_MARK = RUN / "dragging"                            # fresh during a drag: the bar opens no panel
+# Seconds that such a mark counts. widgets/quick/panels has the same number.
+MARK_FRESH = 1.5
+MARK_TAIL = 0.35                                        # s that it still counts after a drop
 SNAP_FILE = RUN / "zones.snap"                          # there while edge snapping is off for a drag
 DEBUG = bool(os.environ.get("DIGITALIS_ZONES_DEBUG"))
-# Windows that draw their own title bar and so get none from hyprbars (the no-bar rules in
-# templates/hypr-plugins.conf) are dragged by a part of themselves (Zones.grip):
-# (class, title, how many px from the top drag; 0 = the whole window)
+# Windows without a title bar are dragged by a part of themselves (Zones.grip). An entry is (class,
+# title, how many px from the top), with 0 for the whole window.
 GRIPS = (
-    (re.compile(r""), place.PIP, 0),                    # picture-in-picture: the video is the handle
+    (re.compile(r""), place.PIP, 0),                    # the video
 )
-GRIP_TRAVEL = 6                                         # px the pointer goes with the button down before it is a drag
-DOUBLE_MS, DOUBLE_PX = 400, 5                           # two presses are a double-click (GTK's own settings, when it tells)
+GRIP_TRAVEL = 6                                         # px of travel that make a press a drag
+# What makes two presses a double-click, if GTK doesn't tell its own settings.
+DOUBLE_MS, DOUBLE_PX = 400, 5
 
 
 def log(*a) -> None:
@@ -172,14 +102,14 @@ def log(*a) -> None:
         print(f"{time.monotonic():.3f}", *a, file=sys.stderr, flush=True)
 
 
-# orange's own colours and the display face: what the overlay draws in without a rendered palette
+# The colours and font without a rendered palette: SODIUM's.
 FALLBACK = {"primary": "#f17b00", "primary_fill": "#ff984f", "on_primary": "#171514", "fg": "#f0ece9",
             "fg_dim": "#bfbbb8", "bg": "#171514", "bg_alt": "#1d1b19", "border": "#3a3736", "border_strong": "#4a4745",
             "overlay": "#2b2827", "font": "Barlow Semi Condensed"}
 
 
 def locked() -> bool:
-    """The session is locked: `digitalis lock` is running (its pid file names a live one)."""
+    """Return whether the session is locked: `digitalis lock` runs, by its PID file."""
     try:
         pid = int((RUN / "lock.pid").read_text())
         return b"lock" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
@@ -188,70 +118,41 @@ def locked() -> bool:
 
 
 def palette() -> dict:
-    """The current mode's colours, plus "font": the palette's display face."""
-    try:
-        pal = json.loads((CURRENT / "palette.json").read_text())
-    except (OSError, ValueError):
-        return dict(FALLBACK)
-    try:
-        mode = json.loads(STATE.read_text()).get("mode")
-    except (OSError, ValueError, AttributeError):
-        mode = None
+    """Return the colours of the current mode, with the display font as "font"."""
+    pal = json_object(CURRENT / "palette.json")
     modes = pal.get("modes") or {}
-    m = modes.get(mode or pal.get("mode") or "orange") or modes.get("orange") or {}
+    mode = read_settings(STATE, mode=pal.get("mode"))["mode"]
+    m = modes.get(mode) or modes.get("orange") or {}
     return {**FALLBACK, **m, "font": (pal.get("fonts") or {}).get("display") or FALLBACK["font"]}
-
-
-def rgba(hexs: str, a: float = 1.0) -> Gdk.RGBA:
-    c = Gdk.RGBA()
-    c.parse(hexs or "#888888")
-    c.alpha = max(0.0, min(1.0, a))
-    return c
-
-
-def rect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
-    return Graphene.Rect().init(x, y, max(0.0, w), max(0.0, h))
-
-
-def frac_label(f: tuple) -> str:
-    fx, fy, fw, fh = f
-    if fw > .99 and fh > .99:
-        return "FILL"
-    size = {.25: "¼", .5: "½", round(T, 3): "⅓", round(2 * T, 3): "⅔", round(T / 2, 3): "⅙"}.get(round(fw * fh, 3), "")
-    h = "" if fw > .99 else "LEFT" if fx < .01 else "RIGHT" if fx + fw > .99 else "CENTRE"
-    v = "" if fh > .99 else "TOP" if fy < .01 else "BOTTOM"
-    return " ".join(p for p in (v, h, size) if p)
 
 
 class Drag:
     def __init__(self, w: dict, c: tuple, tiled: bool):
         self.addr, self.cls, self.ws = w["address"], w.get("class", ""), w["workspace"]["id"]
         self.tiled = tiled
-        self.w0, self.c0 = tuple(w["at"]), c   # window and pointer the drag is measured from
-        self.wb, self.cb = self.w0, c          # ... and the watch (before it is known to be a drag)
-        self.held = False                      # the binds saw the press (a Super+drag): its release ends it
+        self.w0, self.c0 = tuple(w["at"]), c   # where the window and the pointer were at the start
+        self.wb, self.cb = self.w0, c          # the same while it is watched
+        self.held = False                      # the binds saw the press, so they see the release too
         self.held_at = 0.0
         self.t0 = time.monotonic()
-        self.zone: dict | None = None          # the zone under the pointer when the window last followed it
+        self.zone: dict | None = None          # the zone when the window last followed the pointer
         self.last_c = c
         self.last_t = time.monotonic()         # when last_c was read (watch)
-        self.dwell_at = c                      # where the pointer settled over a split target
-        self.trail: list[tuple] = []           # (time, x, y) of the last looks: how fast it travels
+        self.dwell_at = c                      # where the pointer came to rest over a tile
+        self.trail: list[tuple] = []           # (time, x, y) of the last looks, for the speed
         self.still_since = time.monotonic()
-        self.nudge: tuple | None = None        # cursor position we nudged to, awaiting the window
-        self.nudge_dir = 1
         self.nudges = 0
-        self.proved = 0.0                      # when the window last took a nudge (the button still down)
-        self.prove = False                     # a split hold is done: prove the button is down before arming
-        self.hinting = False                   # a split hold is running (its hint is up): no nudges
-        self.snapped = False                   # a floating window we had snapped before this drag
-        self.tiles: list[dict] = []            # the workspace's other tiled windows (split targets)
+        self.proved = 0.0                      # when a nudge last showed the button down
+        self.prove = False                     # the hold is complete: nudge before arming
+        self.hinting = False                   # a hold runs, so don't nudge
+        self.snapped = False                   # a floating window that was snapped before
+        self.tiles: list[dict] = []            # the other tiled windows, as split targets
         self.tiles_at = 0.0
-        self.over: str | None = None           # the window the pointer is over (a split target)
+        self.over: str | None = None           # the tile under the pointer
         self.over_since = 0.0
-        self.armed = False                     # its split preview is showing (a drop splits)
-        self.left_at = 0.0                     # when the pointer last left a target while armed
-        self.presel: str | None = None         # the side we told Hyprland (tiled drags), or None
+        self.armed = False                     # a drop splits now, and the preview shows it
+        self.left_at = 0.0                     # when the pointer left a target while armed
+        self.presel: str | None = None         # the side set in Hyprland (tiled drags)
 
 
 class Zones(Gtk.Application):
@@ -260,35 +161,39 @@ class Zones(Gtk.Application):
         self.mode = "idle"                      # idle | watch | drag
         self.prev: dict | None = None
         self.drag: Drag | None = None
-        self.mem: dict[str, dict] = {}          # address -> {"orig": (w, h), "rect": (x, y, w, h)} we snapped
+        # Snapped windows, by address: {"orig": (w, h), "rect": (x, y, w, h)}.
+        self.mem: dict[str, dict] = {}
         self.cooldown = 0.0
         self.ms = IDLE_MS
         self.mon: dict | None = None
         self.mons: list[dict] = []
         self.snap_was = 1
         self.marked = 0.0
-        self.slow = False                       # poll at IDLE_SLOW_MS (a fullscreen window is up)
-        self.still_since = time.monotonic()     # when the pointer or the active window last changed
-        self.last_c: tuple | None = None        # the pointer at the last idle look
-        self.dark = False                       # locked, or every screen off: no looks at all
+        self.slow = False                       # a fullscreen window is in front (IDLE_SLOW_MS)
+        self.still_since = time.monotonic()     # when the pointer or the focused window changed
+        self.last_c: tuple | None = None        # the pointer at the last look while idle
+        self.dark = False                       # locked, or every screen is off: no looks
         self.dark_at = 0.0                      # when that was last asked
-        self.floats_overlap = True              # two floating windows overlap: focus changes which is on top
-        self.btn_down = self.btn_up = 0.0       # the left button, as the binds report it
-        self.grip_up = threading.Event()        # set while it is up (grip)
+        self.floats_overlap = True              # if not, a change of focus moves no edge
+        self.btn_down = self.btn_up = 0.0       # times of the left button, from the binds
+        self.grip_up = threading.Event()        # set while the button is up (grip)
         self.presses = 0                        # how many presses the binds have reported (edge)
-        self.modpress = 0.0                     # when a press with Super was reported (binds.conf: digitalis:modpress)
-        self.gap_press: tuple | None = None     # the last press on a gap between tiled windows: (when, where, workspace)
+        self.modpress = 0.0                     # when one with Super was reported
+        # The last press on a gap between tiled windows: (time, place, workspace).
+        self.gap_press: tuple | None = None
         self.double = (DOUBLE_MS / 1000, DOUBLE_PX)
-        self.snap_at = 0.0                      # a snap key moved a window (and the pointer with it)
-        self.pending: dict[str, int] = {}       # windows that opened out of sight: address -> workspace
-        self.edges = edges.Edges(lambda *a: print("zones:", *a, file=sys.stderr, flush=True))   # the cursor on our edges
-        self.edges_due = threading.Event()      # the windows may have moved: work the strips out again
+        self.snap_at = 0.0                      # when a snap key moved a window, with the pointer
+        self.pending: dict[str, int] = {}       # hidden new windows: address -> workspace
+        self.edges = edges.Edges(lambda *a: print("zones:", *a, file=sys.stderr, flush=True))
+        self.edges_due = threading.Event()      # the windows may have moved (strips)
         self.pal = palette()
         self.connect("activate", self.build)
 
     # ui ---------------------------------------------------------------------
     def build(self, _app) -> None:
         self.hold()
+        _env.steady_icons()
+        _env.steady_theme()                  # this draws nothing of the theme's
         css = Gtk.CssProvider()
         css.load_from_string("window.zones { background: transparent; }")
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
@@ -306,31 +211,32 @@ class Zones(Gtk.Application):
         self.view = View(self)
         win.set_child(self.view)
         win.set_can_target(False)
-        # pointer input goes straight through: the overlay must never take the drag's pointer
+        # The overlay must never take the pointer from the drag.
         win.connect("map", lambda w: w.get_surface().set_input_region(cairo.Region()))
         self.win = win
         RUN.mkdir(parents=True, exist_ok=True)
-        (RUN / "zones.pid").write_text(str(os.getpid()))
         if SNAP_FILE.exists():
-            self.snap_on()                      # a run killed mid-drag left Hyprland's edge snapping off
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self.on_reload)
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (self.quit(), False)[1])
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (self.quit(), False)[1])
+            self.snap_on()                      # the last run was killed in a drag
+        resident.on_signal(signal.SIGUSR2, self.on_reload, stay=True)
+        resident.on_signal(signal.SIGTERM, self.quit)
+        resident.on_signal(signal.SIGINT, self.quit)
+        resident.write_pid("zones")
         self.timer = GLib.timeout_add(self.ms, self.tick)
         st = Gtk.Settings.get_default()
         if st:
             self.double = ((st.props.gtk_double_click_time or DOUBLE_MS) / 1000, st.props.gtk_double_click_distance or DOUBLE_PX)
         threading.Thread(target=self.events, daemon=True).start()
+        words.serve(SOCK, self.key, worker=True)
         self.edges.start()
         threading.Thread(target=self.strips, daemon=True).start()
         self.edges_due.set()
 
     def strips(self) -> None:
-        """Where a press on an edge is ours, for the cursor there (edges.py; a thread of its own):
-        worked out again whenever the windows may have changed, and once more when they have
-        settled (an event comes before the layout has answered it). Not while an edge is being
-        dragged: the strips the drag began in stay until the button comes up (edges.py), and the
-        drag would only be slowed."""
+        """Keep the strips of edges.py where the edges are. This is the work of a thread.
+
+        They are worked out after each change of the windows, and once more 0.4 s later, because an
+        event comes before the layout has settled. During an edge drag they stay as they are.
+        """
         again = 0.0
         while True:
             if not self.edges_due.wait(max(0.05, again - time.monotonic()) if again else None):
@@ -338,7 +244,7 @@ class Zones(Gtk.Application):
             else:
                 time.sleep(0.03)                                # a burst of events is one change
                 if self.edges.held:
-                    time.sleep(0.05)                            # after the drag (still due)
+                    time.sleep(0.05)                            # after the drag, for it is still due
                     continue
                 self.edges_due.clear()
                 again = time.monotonic() + 0.4
@@ -348,7 +254,7 @@ class Zones(Gtk.Application):
                     sc = tiles.Scene(clients, mons, layers, tiles.geo())
                     self.floats_overlap = sc.floats_overlap()
                     self.edges.set(sc.strips(), mons)
-            except Exception as e:  # noqa: BLE001 - a look that failed: the next change looks again
+            except Exception as e:  # noqa: BLE001 - the next change looks again
                 print("zones: strips:", repr(e), file=sys.stderr, flush=True)
 
     def on_reload(self) -> bool:
@@ -360,11 +266,11 @@ class Zones(Gtk.Application):
     def tick(self) -> bool:
         try:
             self.step()
-        except Exception as e:  # noqa: BLE001 - never die mid-drag with edge snapping off
+        except Exception as e:  # noqa: BLE001 - never end in a drag, with edge snapping off
             print("zones:", repr(e), file=sys.stderr, flush=True)
             try:
                 self.finish()
-            except Exception as e2:  # noqa: BLE001 - an error here would end the timer: zones gone
+            except Exception as e2:  # noqa: BLE001 - an error here would end the timer
                 print("zones: finish:", repr(e2), file=sys.stderr, flush=True)
                 self.mode, self.drag, self.prev = "idle", None, None
         if self.mode != "idle":
@@ -381,34 +287,39 @@ class Zones(Gtk.Application):
             return False
         return True
 
+    def wake(self) -> bool:
+        """Look every IDLE_MS again, because the left button went down.
+
+        A drag with Super may start now, and at rest its overlay would come up to REST_MS late. The
+        binds report every press but those on a title bar.
+        """
+        self.still_since = time.monotonic()
+        if self.mode == "idle" and self.ms > IDLE_MS and not self.dark and not self.slow:
+            GLib.source_remove(self.timer)
+            self.ms = IDLE_MS
+            self.timer = GLib.timeout_add(IDLE_MS, self.tick)
+        return False
+
     def cursor(self) -> tuple[float, float]:
         c = hj("cursorpos") or {}
         return float(c.get("x", 0)), float(c.get("y", 0))
 
     def look(self) -> tuple[tuple[float, float] | None, dict | None]:
-        """The pointer and the active window from one request. Hyprland answers a batch in one go,
-        so the two always agree (three separate requests took 13-27 ms, time in which a moving
-        pointer made them disagree and the look was thrown away); one takes about 0.02 ms. A
-        compositor that doesn't answer within 0.3 s is a look that failed (this is the UI thread)."""
+        """Return the pointer and the focused window, or (None, None) if Hyprland doesn't answer.
+
+        One request asks for both, so that they agree while the pointer moves. This is the main
+        thread, so the look ends after 0.3 s.
+        """
         try:
-            r = hypr("[[BATCH]]j/cursorpos;j/activewindow", timeout=0.3)
-        except OSError:
+            c, w = ipc.answers("cursorpos", "activewindow", timeout=0.3)
+        except (OSError, ValueError):
             return None, None
-        dec, out, i = json.JSONDecoder(), [], 0
-        while len(out) < 2:
-            while i < len(r) and r[i].isspace():
-                i += 1
-            try:
-                obj, i = dec.raw_decode(r, i)
-            except ValueError:
-                break
-            out.append(obj)
-        if len(out) < 2 or not isinstance(out[0], dict) or "x" not in out[0]:
+        if not isinstance(c, dict) or "x" not in c:
             return None, None
-        return (float(out[0]["x"]), float(out[0]["y"])), (out[1] if isinstance(out[1], dict) else None)
+        return (float(c["x"]), float(c["y"])), (w if isinstance(w, dict) else None)
 
     def darkness(self, now: float) -> bool:
-        """Is the session locked or every screen off? Asked once a second at most."""
+        """Return whether the session is locked or every screen is off, asked once a second."""
         if now - self.dark_at >= 1.0:
             self.dark_at = now
             if locked():
@@ -433,16 +344,16 @@ class Zones(Gtk.Application):
             self.edges.pointer(c)
             keys = ("at", "size", "floating", "fullscreen", "pinned") + (("address",) if self.floats_overlap else ())
             if (w is None) != (p is None) or (w and any(w.get(k) != p.get(k) for k in keys)):
-                self.edges_due.set()                            # no event tells of a window moved or resized
-            self.slow = bool(w and int(w.get("fullscreen") or 0) >= 2)   # real fullscreen, not filled
+                self.edges_due.set()                            # no event reports a move or a resize
+            self.slow = bool(w and int(w.get("fullscreen") or 0) >= 2)   # fullscreen, not maximised
             if not w or not p or w["address"] != p["address"] or w.get("fullscreen") or now < self.cooldown:
                 return
             if w["floating"] != p["floating"] or w["at"] != p["at"]:
                 log("idle: change", w["address"], p["floating"], "->", w["floating"], p["at"], "->", w["at"], w["size"])
             if w["floating"] and not p["floating"]:
-                self.watch(w, tiled=True)                       # a tiled window was just picked up
+                self.watch(w, tiled=True)                       # a tiled window was picked up
             elif w["floating"] and w["size"] == p["size"] and w["at"] != p["at"]:
-                self.watch(w, tiled=False)                      # a floating window is moving
+                self.watch(w, tiled=False)                      # a floating window moves
             return
 
         d = self.drag
@@ -459,17 +370,15 @@ class Zones(Gtk.Application):
             if self.mode == "watch":
                 return self.finish()
             log("tiled drop")
-            # dropped back into the layout: the zone where the button came up (the pointer is still
-            # there; the window's own place now is the layout's). A flick reaches the edge a few ms
-            # before it lets go, after the last look, so the zone shown last can be from mid-flight
+            # It is back in the layout, so its own place says nothing, but the pointer is still
+            # where the button came up. A flick reaches the edge after the last look, so look for
+            # the zone again.
             return self.release(w, c, exact=True)
         if self.mode == "watch":
-            # a drag keeps the window where it was relative to a moving pointer: over 8 px of pointer,
-            # the window went the same way. A window a key put somewhere stands still while the
-            # pointer moves on; one Hyprland is placing (a tiled one picked up re-centres under the
-            # pointer) moves without it: measure again from there
-            # A pointer that jumps (no hand moves it 150 px between two looks) was put there: a
-            # snap key carries it along with the window it moved, which would look just like a drag
+            # In a drag, the window keeps its place at the pointer over 8 px. One that a key moved
+            # stands still while the pointer goes on. One that Hyprland places, as when it centres a
+            # tiled one under the pointer, moves without it: measure from there. After a jump too,
+            # because no hand moves the pointer by 150 px between two looks. A snap key does.
             jump = now - self.snap_at < 0.6 or (
                 math.hypot(c[0] - d.last_c[0], c[1] - d.last_c[1]) > 150 and now - d.last_t < 0.04)
             d.last_c, d.last_t = c, now
@@ -493,8 +402,8 @@ class Zones(Gtk.Application):
             return
 
         if d.held and self.btn_up > d.held_at:
-            # the binds saw the button come up (a Super+drag). A tiled window drops back into the
-            # layout with it (the branch above, next look); a floating one stops where it is
+            # The binds saw the release. A tiled window returns to the layout with it (above, at the
+            # next look). A floating one stops where it is.
             if not d.tiled:
                 log("button up: released")
                 return self.release(w, self.release_point(w, c), exact=True)
@@ -504,23 +413,12 @@ class Zones(Gtk.Application):
         wdx, wdy = w["at"][0] - d.w0[0], w["at"][1] - d.w0[1]
         cdx, cdy = c[0] - d.c0[0], c[1] - d.c0[1]
         follows = max(abs(wdx - cdx), abs(wdy - cdy)) <= 2.5
-        if d.nudge is not None:
-            step, wx0 = d.nudge
-            if (w["at"][0] - wx0) * step <= 0:
-                # the window didn't take the pointer's step with it: the button is up
-                log("nudge not followed: released")
-                return self.release(w, d.last_c)
-            d.nudge = None                                      # still held: the window took the nudge
-            d.proved, d.prove = now, False
-            d.last_c = c                                        # (our pixel, not the user moving)
-            self.track(w, c)
-            return
         if not follows:
             still = abs(wdx) <= 1 and abs(wdy) <= 1
             if d.tiled:
-                # a tiled window being dragged follows exactly; it ends by dropping into the layout.
-                # Moved otherwise, Hyprland re-placed it: measure from there. Standing still while
-                # the pointer goes on, it isn't being dragged (any more)
+                # A tiled window in a drag follows exactly, and ends by returning to the layout. If
+                # it moved otherwise, Hyprland placed it, so measure from there. If it stands still
+                # while the pointer goes on, it isn't in a drag.
                 if not still:
                     d.w0, d.c0 = tuple(w["at"]), c
                 elif math.hypot(cdx, cdy) >= 24:
@@ -536,30 +434,56 @@ class Zones(Gtk.Application):
             d.nudges = 0
         d.last_c = c
         self.track(w, c)
-        # held still: nudge the pointer to learn whether the button is still down (a
-        # Super+drag reports its release; for it this is only a fallback). Not while a split hold
-        # runs (the hint is up, not yet armed): the hold ends with one, to prove the button is down
+        # The pointer rests, so nudge it to learn whether the button is still down. With Super the
+        # binds tell, and this is only a fallback. During the hold for a split there is no nudge,
+        # but one at its end proves the button. Tiled drags need it too: a window that a key floated
+        # just before looks like one, but stays floating when it is released.
         wait = 1.0 if d.held else 0.09 if d.nudges == 0 else 0.3
         due = d.prove or (not d.hinting and now - d.still_since > wait)
-        if not d.tiled and (d.prove or not moved) and due:
+        if (d.prove or not moved) and due:
             m = self.mon
-            # 3 px, first towards the middle of the screen (a pointer pinned to an edge can't go
-            # further out), then back. Not 2: Hyprland moves a dragged window only once the pointer
-            # is a whole pixel from where it last moved it, and a hand slowing to a stop leaves the
-            # pointer up to a pixel short of that point. We read its place rounded down, so a 2 px
-            # step from there could come to less than one (a window held still left of the middle,
-            # reached from the right, was taken for let go: every other hold-to-split ended there)
-            step = (3 if c[0] < m["x"] + m["lw"] / 2 else -3) * d.nudge_dir
-            d.nudge_dir = -d.nudge_dir
+            # Go 3 px towards the middle, because a pointer at a screen's edge can't go outwards.
+            # Not 2 px: Hyprland moves the window only when the pointer is a whole pixel from where
+            # it last moved it. The place read is rounded down, so 2 px could be less than that, and
+            # a held window counted as released.
+            step = 3 if c[0] < m["x"] + m["lw"] / 2 else -3
             d.nudges += 1
             d.still_since = now
-            d.nudge = (step, w["at"][0])
-            hypr(f"dispatch movecursor {round(c[0]) + step} {round(c[1])}")
-            log("nudge", step, "zone", d.zone and d.zone["label"])
+            took = self.nudge(c, step, w["at"][0])
+            log("nudge", step, "taken" if took else "not taken", "zone", d.zone and d.zone["label"])
+            if took is False:
+                # The window didn't follow, so the button is up.
+                return self.release(w, c)
+            if took:
+                d.proved, d.prove = now, False
+                d.last_c = (round(c[0]), round(c[1]))           # where the warp back left it, which is no move
+
+    def nudge(self, c: tuple, step: int, wx0: float) -> bool | None:
+        """Return whether the button is still down, or None if that couldn't be asked.
+
+        The pointer goes `step` px sideways and back in one request, with a look at the window in
+        between. In a drag, the window follows each warp at once (misc:animate_mouse_windowdragging
+        is off). Hyprland draws nothing until the request is done, so nobody sees it move.
+        """
+        # WORKAROUND(hyprland 0.53, docs/decisions/0005-seeing-a-drag.md): Hyprland reports no drag,
+        # and its title bar plugin keeps the release of the button to itself.
+        x, y = round(c[0]), round(c[1])
+        try:
+            k = next(iter(ipc.ask(f"dispatch movecursor {x + step} {y}", "j/activewindow",
+                                  f"dispatch movecursor {x} {y}", timeout=0.3)), None)
+        except OSError:
+            return None
+        if not isinstance(k, dict) or "at" not in k or k.get("address") != self.drag.addr:
+            return None
+        if not k.get("floating", True):
+            return None                     # back in the layout: the next look sees that drop
+        return (k["at"][0] - wx0) * step > 0
 
     def release_point(self, w: dict, c: tuple) -> tuple[float, float]:
-        """Where the button came up: the window stopped there, at its offset from the pointer (the
-        pointer itself may have gone on since)."""
+        """Return where the button came up, from where the window stopped.
+
+        The pointer may have moved on since.
+        """
         d = self.drag
         if not w["floating"]:
             return c
@@ -567,16 +491,18 @@ class Zones(Gtk.Application):
 
     def watch(self, w: dict, tiled: bool) -> None:
         self.drag = d = Drag(w, self.cursor(), tiled)
-        # a press the binds saw and no release since: a Super+drag (a title-bar press never reaches
-        # the binds). Only a fresh one: the release of a click that ends a stuck title-bar drag is
-        # swallowed by the plugin, and a press left over from it must not mark the next drag
+        # A press without a release that the binds saw is a drag with Super. Take only a fresh one:
+        # the plugin keeps some releases to itself, and a press left over from one must not mark
+        # this drag.
         d.held = self.btn_down > self.btn_up and time.monotonic() - self.btn_down < HELD_FRESH
         d.held_at = self.btn_down
         self.mode = "watch"
 
     def mark(self) -> None:
-        """RUN/dragging, kept fresh while a drag may be on (the bar reads its age, so one left
-        behind by a crash stops counting within 1.5 s)."""
+        """Touch RUN/dragging, which keeps the bar's panels closed.
+
+        The bar goes by its age, so one left by a crash stops counting after MARK_FRESH.
+        """
         self.marked = time.monotonic()
         try:
             DRAG_MARK.touch()
@@ -592,12 +518,7 @@ class Zones(Gtk.Application):
         m = self.mem.get(d.addr)
         d.snapped = bool(m and not d.tiled and abs(m["rect"][2] - w["size"][0]) <= 2
                          and abs(m["rect"][3] - w["size"][1]) <= 2)
-        self.mons = hj("monitors") or []
-        for mo in self.mons:
-            sc = mo.get("scale") or 1.0
-            mo["lw"], mo["lh"] = mo["width"] / sc, mo["height"] / sc
-            if mo.get("transform", 0) % 2:
-                mo["lw"], mo["lh"] = mo["lh"], mo["lw"]
+        self.read_mons()
         self.geo = g = Geo()
         self.go, self.gi, self.border, self.bar = g.go, g.gi, g.border, g.bar
         self.snap_was = int(option("general:snap:enabled", 0))
@@ -613,9 +534,18 @@ class Zones(Gtk.Application):
         self.view.begin()
         self.win.set_visible(True)
 
+    def read_mons(self) -> None:
+        """Read the screens with their exact logical size.
+
+        place.logical() has the reason. A screen taken for 5 px wider got drops of the next one.
+        """
+        self.mons = [place.logical(mo) for mo in hj("monitors") or []]
+
     def rescue(self, addr: str) -> None:
-        """A floating window let go with its title bar in the bar's band would cover the bar (it
-        sits on the bottom layer): bring the title bar back out, as Hyprland would for a new window."""
+        """Move a floating window down if it was dropped with its title bar over the bar.
+
+        It would cover the bar. Hyprland does the same for a new window.
+        """
         if self.mode != "idle":
             return
         k = next((k for k in hj("clients") or [] if k["address"] == addr), None)
@@ -627,7 +557,7 @@ class Zones(Gtk.Application):
             return
         rt = (mo.get("reserved") or [0, 0, 0, 0])[1]
         g = Geo()
-        bar = g.bar if has_bar(k) else 0
+        bar = above(k, g)
         top = mo["y"] + rt
         if rt <= 0 or k["at"][1] - bar - g.border >= top:
             return
@@ -656,8 +586,10 @@ class Zones(Gtk.Application):
         return (m["lw"] - sw) / 2, rt + 10, sw, 2 * TPAD + TH
 
     def hit(self, m: dict, c: tuple, prev: dict | None = None) -> tuple[dict | None, bool, tuple | None]:
-        """(zone, strip open?, (tile, cell) hovered) for the pointer at c. An edge catches the pointer
-        EDGE px out; the zone it showed (prev) holds until the pointer is HOLD px away."""
+        """Return (zone, whether the strip is open, (tile, cell) under the pointer).
+
+        An edge catches the pointer at EDGE px, and the zone that it showed (prev) holds to HOLD px.
+        """
         x, y = c[0] - m["x"], c[1] - m["y"]
         W, H = m["lw"], m["lh"]
         rt = m.get("reserved", [0, 0, 0, 0])[1]
@@ -675,7 +607,7 @@ class Zones(Gtk.Application):
                 return z((.5, 0, .5, .5), sd="t"), near_strip, None
             return z((0, 0, 1, 1), sd="t"), near_strip, None
         if near_strip and y >= sy - 4 and sx - 10 <= x <= sx + sw + 10 and y <= sy + sh + 28:
-            # over the strip or just under it: the tile under the pointer, the cell nearest it
+            # Over the strip or just under it: the tile at the pointer, and its nearest cell.
             i = min(len(LAYOUTS) - 1, max(0, int((x - sx - TPAD + TG / 2) // (TW + TG))))
             tx, ty = sx + TPAD + i * (TW + TG), sy + TPAD
             lx, ly = min(max(x - tx, 0), TW - 1), min(max(y - ty, 0), TH - 1)
@@ -737,7 +669,7 @@ class Zones(Gtk.Application):
             plan = split_plan(zone["frac"], self.geo)
             tiled_n = self.tiled_count(zone["ws"]) if plan else 0
             if zone["frac"] == (0, 0, 1, 1):
-                zone["sub"] = ""                       # FILL says it
+                zone["sub"] = ""                       # FILL says it already
             elif plan and tiled_n >= 1:
                 zone["sub"] = "SPLIT"
             else:
@@ -745,12 +677,15 @@ class Zones(Gtk.Application):
         self.view.update(m, zone, strip, hover, self.frame_of(w), hint)
 
     def split_at(self, m: dict, c: tuple) -> tuple[dict | None, dict | None]:
-        """What the window under the pointer shows (see the docstring): (zone, None) when a drop
-        here splits it, (None, hint) while a floating window's hold runs, else (None, None)."""
+        """Return what the tile under the pointer shows, as (zone, hint).
+
+        (zone, None) means that a drop splits it, (None, hint) that a floating window's hold runs,
+        and (None, None) that nothing shows.
+        """
         d = self.drag
         now = time.monotonic()
         if not self.geo.dwindle:
-            return None, None                              # another layout: no splits of ours to offer
+            return None, None                              # another layout has no splits to offer
         if now - d.tiles_at > .15:
             ws = (m.get("activeWorkspace") or {}).get("id", d.ws)
             d.tiles = [k for k in hj("clients") or [] if k["workspace"]["id"] == ws and not k["floating"]
@@ -759,8 +694,8 @@ class Zones(Gtk.Application):
             d.tiles_at = now
         x, y = c
         d.trail = [q for q in d.trail if now - q[0] < .15] + [(now, x, y)]
-        # travelling (over 800 px/s): passing over windows, not choosing one. Nothing shows, a drop
-        # now is no split of ours, and a floating window's hold starts again when it comes to rest
+        # Over 800 px/s, the pointer passes over windows and chooses none. Then nothing shows, a
+        # drop splits nothing, and a hold starts again when it comes to rest.
         fast = math.hypot(x - d.trail[0][1], y - d.trail[0][2]) > 120
         if fast:
             d.armed, d.over_since, d.dwell_at = False, now, c
@@ -775,7 +710,7 @@ class Zones(Gtk.Application):
                 d.over, d.left_at = None, now
             return None, None
         if t["address"] != d.over:
-            # straight on from another target (or back within .8 s) while armed: still armed
+            # Still armed if it came straight from another target, or is back within 0.8 s.
             keep = d.armed and (d.over is not None or now - d.left_at < .8)
             d.over = t["address"]
             if not keep:
@@ -783,7 +718,7 @@ class Zones(Gtk.Application):
         if fast:
             return None, None
         fx, fy, fw, fh = fr
-        # the side by the target's diagonals: the half the pointer is nearest
+        # The side by the target's diagonals: the half that the pointer is nearest to.
         dx, dy = (x - (fx + fw / 2)) / fw, (y - (fy + fh / 2)) / fh
         side = ("r" if dx > 0 else "l") if abs(dx) >= abs(dy) else ("d" if dy > 0 else "u")
         g = self.gi
@@ -792,29 +727,28 @@ class Zones(Gtk.Application):
         half = tuple(round(v) for v in half)
         if not d.armed and not d.tiled:
             if math.hypot(x - d.dwell_at[0], y - d.dwell_at[1]) > 24:
-                d.over_since, d.dwell_at = now, c          # still moving across it: not a hold
+                d.over_since, d.dwell_at = now, c          # still moving across it
             held = now - d.over_since
             if held < DWELL or (not d.held and d.proved < d.over_since + DWELL):
-                # the rail starts once the pointer has rested HINT_REST: a hand still moving (it
-                # leaves a 24 px circle sooner than that) would make it flicker, a redraw each time.
-                # A title-bar drag says nothing when its button comes up, and no nudge shakes the
-                # window while the hold runs: at its end one nudge proves the button still down
-                # before the preview arms (step), so a window let go during the hold never splits
+                # The progress line starts after HINT_REST, or it would flicker under a moving hand.
+                # Without the binds, the window could have been released during the hold. So one
+                # nudge has to prove the button at its end (step), before the preview arms.
                 d.prove = held >= DWELL and not d.held
                 shown = max(0.0, min(1.0, (held - HINT_REST) / (DWELL - HINT_REST)))
                 return None, {"frame": fr, "rect": half, "side": side, "prog": shown}
-        # a tiled window needs no hold: Hyprland puts it back into the layout right here whatever
-        # we show, so the preview (and the side we preselect with it) is simply the truth
+        # A tiled window needs no hold: Hyprland puts it back into the layout here whatever shows.
         d.armed = True
-        name = (t.get("class") or "window").split(".")[-1].replace("-", " ").upper()[:18]
-        # the half of the target it takes, worded as the edge zones are ("LEFT ½"), its name on the chip
+        name = (app_name(t.get("class") or "") or "window").upper()          # cut to fit as it is drawn
+        # Named like the zones at the edges ("LEFT ½"), with the target's name on the chip.
         return {"mon": m, "frac": None, "label": f"{SIDES[side]} ½", "how": "split", "side": None, "dir": side,
                 "target": t["address"], "rect": half, "frame": fr,
                 "sub": f"SPLIT · {name}"}, None
 
     def preselect(self, side: str | None) -> None:
-        """Tell Hyprland's layout the side the dragged (tiled) window will take when let go, or
-        take it back (any other letter resets it)."""
+        """Set the side that the dragged tiled window will take, or clear it with None.
+
+        Any other letter than a side clears it in Hyprland.
+        """
         d = self.drag
         if d is None or side == d.presel:
             return
@@ -825,7 +759,7 @@ class Zones(Gtk.Application):
             pass
 
     def frame_of(self, w: dict) -> list[float]:
-        b, bar = self.border, (self.bar if has_bar(w) else 0)
+        b, bar = self.border, above(w, self.geo)
         return [w["at"][0] - b, w["at"][1] - b - bar, w["size"][0] + 2 * b, w["size"][1] + 2 * b + bar]
 
     def tiled_count(self, ws: int) -> int:
@@ -845,19 +779,19 @@ class Zones(Gtk.Application):
                 log("release: track", repr(e))
         zone = d.zone
         log("release; zone", zone and zone["label"], "snapped" if d.snapped else "")
-        # a tiled window is back in the layout by now (Hyprland took the preselect, if any); one
-        # left unused must not steer the next window that opens
+        # A tiled window is back in the layout now, and has used the side set for it. An unused one
+        # would steer the next window that opens.
         self.preselect(None)
         self.finish()
         self.cooldown = time.monotonic() + 0.5
         if zone:
-            # a tiled window is in the layout already, moving to wherever Hyprland put it: at once
+            # A tiled window is on its way to a place in the layout, so be quick.
             GLib.timeout_add(0 if d.tiled else 10, lambda: (self.apply(d, zone), False)[1])
         elif d.snapped and not d.tiled:
             GLib.timeout_add(30, lambda: (self.unsnap(d, c), False)[1])
 
     def snap_on(self, tries: int = 3) -> bool:
-        """Hyprland's edge snapping back on after a drag (retried: left off, it stays off)."""
+        """Turn Hyprland's edge snapping on again. Try 3 times, because it would stay off."""
         try:
             hypr("keyword general:snap:enabled 1")
             SNAP_FILE.unlink(missing_ok=True)
@@ -870,7 +804,7 @@ class Zones(Gtk.Application):
         d = self.drag
         if d is not None and d.presel:
             self.preselect(None)
-        self.btn_up = max(self.btn_up, self.btn_down)       # this drag's press, if any, is used up
+        self.btn_up = max(self.btn_up, self.btn_down)       # this drag's press is used up
         if d is not None and not d.tiled:
             GLib.timeout_add(250, lambda a=d.addr: (self.rescue(a), False)[1])
         if self.mode == "drag" and self.snap_was:
@@ -880,9 +814,9 @@ class Zones(Gtk.Application):
         self.prev = None
         self.view.end()
         self.edges_due.set()
-        # the mark stays fresh a moment past the drop, not gone: away from the bar the bar's hover
-        # looks only every 150 ms, and a flick into the bar can start and end between two looks.
-        # Seen, the drag's end keeps the panel under a pointer left on the bar shut until it leaves
+        # Let the mark count for MARK_TAIL more. The bar looks only every 150 ms while the pointer
+        # is away, and a flick into it can begin and end between two looks. Once seen, it keeps the
+        # panel under the pointer closed until that leaves.
         try:
             t = time.time() - (MARK_FRESH - MARK_TAIL)
             os.utime(DRAG_MARK, (t, t))
@@ -891,22 +825,29 @@ class Zones(Gtk.Application):
 
     def apply(self, d: Drag, zone: dict) -> None:
         k = next((k for k in hj("clients") or [] if k["address"] == d.addr), None)
-        m = zone["mon"]
         if not k:
             return
         self._tc = (None, 0, 0)
         if zone["how"] == "split":
             return self.split_drop(d, k, zone)
+        self.read_mons()
+        m = next((m for m in self.mons if m["name"] == zone["mon"]["name"]), None)
+        if m is None:
+            log("drop: its screen has gone")       # unplugged since: the window stays where it is
+            return
         if zone["sub"] == "FLOAT":
             if d.addr not in self.mem:
                 self.mem[d.addr] = {"orig": tuple(k["size"])}
-            self.mem[d.addr]["rect"] = place.content(zone["rect"], {**k, "floating": True}, self.geo)
+            self.mem[d.addr]["rect"] = place.content(self.cell(m, zone["frac"]), {**k, "floating": True}, self.geo)
         place.put(k, zone["frac"], m, self.geo)
 
     def split_drop(self, d: Drag, k: dict, zone: dict) -> None:
-        """The dragged window into the target's place, on the side shown. A tiled one is there
-        already if Hyprland took our preselect; anything else is put in: target focused, side
-        preselected, window tiled."""
+        """Put the dragged window beside the target, on the side that showed.
+
+        A tiled one is there already if Hyprland used the side set for it. Any other goes in with
+        one request, so that the layout moves once: focus the target, set the side, tile the window.
+        The target stays unlit meanwhile (place.hop).
+        """
         side, tgt = zone["dir"], zone["target"]
         t = next((c for c in hj("clients") or [] if c["address"] == tgt), None)
         if t is None or t["floating"]:
@@ -914,16 +855,15 @@ class Zones(Gtk.Application):
         if not k["floating"] and self.beside(k, t, side):
             place.focus(d.addr)
             return
-        if not k["floating"]:
-            hypr(f"dispatch setfloating address:{d.addr}")     # landed elsewhere: out, and in again
-        place.focus(tgt)
-        batch(f"dispatch layoutmsg preselect {side}", f"dispatch settiled address:{d.addr}")
-        place.focus(d.addr)
+        still, back = place.hop(tgt, d.addr)
+        # A tiled one that landed elsewhere has to float first.
+        batch(*([] if k["floating"] else [f"dispatch setfloating address:{d.addr}"]), *still,
+              f"dispatch layoutmsg preselect {side}", f"dispatch settiled address:{d.addr}", *back)
         self.mem.pop(d.addr, None)
 
     @staticmethod
     def beside(k: dict, t: dict, side: str) -> bool:
-        """k sits on that side of t, sharing its span (as a split of t's old place leaves them)."""
+        """Return whether k is on that side of t and shares its span, as after a split."""
         (kx, ky), (kw, kh) = k["at"], k["size"]
         (tx, ty), (tw, th) = t["at"], t["size"]
         if side in ("l", "r"):
@@ -942,60 +882,76 @@ class Zones(Gtk.Application):
         a = f"address:{d.addr}"
         batch(f"dispatch resizewindowpixel exact {ow} {oh},{a}", f"dispatch movewindowpixel exact {nx} {y},{a}")
 
+    # keys ----------------------------------------------------------------------
+    def key(self, said: list[str]) -> None:
+        """Place the focused window or even out the tiles, for a word from a key (zones.sock).
+
+        This runs on the thread of the socket.
+        `digitalis snap` and `digitalis equalize` do the same without zones, but Python needs 40 ms
+        to start.
+        """
+        if said[0] == "snap" and said[1:2] and said[1] in place.HALVES:
+            place.half_key(said[1])
+        elif said[0] == "equalize":
+            log("key:", tiles.equalize())
+
     # new windows ---------------------------------------------------------------
     def events(self) -> None:
-        """Hyprland's event socket (on its own thread): the left button (binds.conf), windows
-        opening and closing, workspace switches."""
-        sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
-        path = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "hypr" / sig / ".socket2.sock"
-        while True:
-            try:
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as so:
-                    so.connect(str(path))
-                    buf = b""
-                    while chunk := so.recv(8192):
-                        buf += chunk
-                        *lines, buf = buf.split(b"\n")
-                        for ln in lines:
-                            if ln.startswith(b"custom>>digitalis:"):
-                                if ln.endswith(b":snap"):
-                                    self.snap_at = time.monotonic()
-                                elif ln.endswith(b":press"):
-                                    self.btn_down = time.monotonic()
-                                    self.grip_up.clear()
-                                    self.presses += 1
-                                    threading.Thread(target=self.grip, daemon=True).start()
-                                    threading.Thread(target=self.edge, args=(self.presses, self.btn_down), daemon=True).start()
-                                elif ln.endswith(b":release"):
-                                    self.btn_up = time.monotonic()
-                                    self.grip_up.set()
-                                elif ln.endswith(b":modpress"):
-                                    self.modpress = time.monotonic()
-                            elif ln.startswith(b"openwindow>>"):
-                                addr = "0x" + ln[12:].split(b",", 1)[0].decode(errors="replace")
-                                GLib.idle_add(lambda a=addr: (self.on_open(a), False)[1])
-                            elif ln.startswith(b"closewindow>>"):
-                                addr = "0x" + ln[13:].decode(errors="replace").strip()
-                                GLib.idle_add(lambda a=addr: (self.forget(a), False)[1])
-                            elif ln.startswith(b"workspacev2>>"):
-                                GLib.timeout_add(60, lambda: (self.on_workspace(), False)[1])
-                            if ln.startswith(MOVES) and not ln.endswith(b">>" + edges.NS.encode()) \
-                                    and not (ln.startswith(b"activewindowv2>>") and not self.floats_overlap):
-                                # (focus changes what is on top only where floating windows overlap)
-                                self.edges_due.set()
-            except OSError:
-                pass
-            time.sleep(2)
+        """Follow Hyprland's events on this thread: the button, windows, workspaces, screens."""
+        ipc.follow(self.heard, self.missed, "zones: events")
+
+    def missed(self) -> None:
+        """Handle a gap in the events, in which a release may be lost and any window have moved.
+
+        An edge or grip lets go. A drag finds out by itself (step).
+        """
+        self.grip_up.set()
+        self.edges_due.set()
+
+    def heard(self, ln: bytes) -> None:
+        if ln.startswith(b"custom>>digitalis:"):
+            if ln.endswith(b":snap"):
+                self.snap_at = time.monotonic()
+            elif ln.endswith(b":press"):
+                self.btn_down = time.monotonic()
+                GLib.idle_add(self.wake)
+                self.grip_up.clear()
+                self.presses += 1
+                threading.Thread(target=self.grip, daemon=True).start()
+                threading.Thread(target=self.edge, args=(self.presses, self.btn_down), daemon=True).start()
+            elif ln.endswith(b":release"):
+                self.btn_up = time.monotonic()
+                self.grip_up.set()
+            elif ln.endswith(b":modpress"):
+                self.modpress = time.monotonic()
+        elif ln.startswith(b"openwindow>>"):
+            addr = "0x" + ln[12:].split(b",", 1)[0].decode(errors="replace")
+            GLib.idle_add(lambda a=addr: (self.on_open(a), False)[1])
+        elif ln.startswith(b"closewindow>>"):
+            addr = "0x" + ln[13:].decode(errors="replace").strip()
+            GLib.idle_add(lambda a=addr: (self.forget(a), False)[1])
+        elif ln.startswith(b"changefloatingmode>>") and ln.endswith(b",1"):
+            addr = "0x" + ln[20:].split(b",", 1)[0].decode(errors="replace")
+            GLib.idle_add(lambda a=addr: (self.on_float(a), False)[1])
+        elif ln.startswith(b"workspacev2>>"):
+            GLib.timeout_add(60, lambda: (self.on_workspace(), False)[1])
+        elif ln.startswith(b"configreloaded>>"):
+            GLib.idle_add(self.on_config)
+        elif ln.startswith((b"monitoraddedv2>>", b"monitorremovedv2>>")):
+            GLib.idle_add(self.on_screens)
+        if ln.startswith(MOVES) and not ln.endswith(b">>" + edges.NS.encode()) \
+                and not (ln.startswith(b"activewindowv2>>") and not self.floats_overlap):
+            # Focus changes what is on top only where floating windows overlap.
+            self.edges_due.set()
 
     def grip(self) -> None:
-        """The left button went down (on the event thread's behalf, in a thread of its own): if that
-        was on the handle of a window in GRIPS, a drag from there moves the window. Such a window
-        has no title bar of ours to drag, and a picture-in-picture video dragged by itself stays
-        where it is (as an X11 app's own move request does: Hyprland 0.53 says it supports
-        _NET_WM_MOVERESIZE and then ignores it). So the move is started here, the way the
-        title-bar plugin starts its own, once the pointer has gone GRIP_TRAVEL px with the button
-        still down (a click stays a click), and ended when the button comes up. From there it is
-        a drag like any other: the zones show, a drop snaps."""
+        """Move a window in GRIPS after a press on its handle. This runs on its own thread.
+
+        It has no title bar to drag. The move begins after GRIP_TRAVEL px, so that a click stays
+        a click, and ends with the button. Then it is a drag like any other, with zones.
+        """
+        # WORKAROUND(hyprland 0.53, docs/decisions/0005-seeing-a-drag.md): Hyprland lists
+        # _NET_WM_MOVERESIZE as supported and ignores it, so an app's own move does nothing.
         try:
             p, w = self.look()
             if not p or not w or w.get("fullscreen"):
@@ -1015,40 +971,34 @@ class Zones(Gtk.Application):
                 if math.hypot(c[0] - p[0], c[1] - p[1]) >= GRIP_TRAVEL:
                     break
             else:
-                return                                          # let go before it went anywhere: a click
+                return                                          # released before it moved: a click
             log("grip: drag", w["address"], w.get("class"))
             hypr("dispatch mouse 1movewindow")
             self.grip_up.wait(300)
             hypr("dispatch mouse 0movewindow")
-        except Exception as e:  # noqa: BLE001 - a look that failed is a press that drags nothing
+        except Exception as e:  # noqa: BLE001 - without a look, the press drags nothing
             print("zones: grip:", repr(e), file=sys.stderr, flush=True)
 
     def edge(self, n: int, t: float) -> None:
-        """The left button went down (press n, at t; a thread of its own, like grip): on an edge
-        of a window, or in the gap between tiled ones?
+        """Handle a press (number n, at time t) on an edge or a gap. This runs on its own thread.
 
-        An edge drag moves that edge only, a corner drag the two that meet there. Hyprland's
-        border resize (general:resize_on_border) knows corners alone: a press anywhere on a
-        border takes the corner of the quarter it is in, so dragging the side of a floating
-        window changed its height too, and the line between two tiled windows took the split
-        across it along. So the edges follow the pointer from here (tiles.drag_line,
-        tiles.drag_float), to where the pointer is each time. The press lands on our own
-        surface over the edge (edges.py), from which Hyprland starts no resize; should that
-        surface be away (a menu over the gap had it taken down), the band inside the window
-        is the app's again and Hyprland's resize is ended as it begins.
+        tiles.drag_line() and drag_float() move only the pressed edge, or the two of a corner. The
+        press lands on the surface of edges.py, where Hyprland starts no resize. If that surface is
+        away, a resize of Hyprland's is ended as it begins.
 
-        A double-click on the gap between tiled windows evens them out (tiles.equalize), as a
-        double-click on a splitter does in Terminator: the second press of two on such a gap,
-        DOUBLE_MS and DOUBLE_PX apart at most."""
+        A second press on the same gap, within the time and distance of a double-click, evens the
+        tiles out.
+        """
         try:
             p, clients, mons, layers = tiles.look()
-            # a press with Super held is Hyprland's Super+drag (move), never an edge of ours: told
-            # by a bind of its own, when binds.conf has it (the press bind takes any modifier)
+            # A press with Super is Hyprland's own move or resize. A bind of its own reports it,
+            # because the one for presses takes any modifier. drag_line() and drag_float() would end
+            # that drag.
             if p is None or self.mode == "drag" or abs(self.modpress - t) < 0.1:
                 return
             g = tiles.geo()
-            # the band inside a window is an edge only while our surface is over it to take the
-            # press: without it the press is the app's too
+            # The band inside a window is an edge only while the surface of edges.py takes the
+            # press. Otherwise the app gets it too.
             h = tiles.hit(p, clients, mons, layers, g, inset=self.edges.live())
             was, self.gap_press = self.gap_press, None
             if not h or not h["sides"]:
@@ -1056,8 +1006,8 @@ class Zones(Gtk.Application):
 
             def held() -> bool:
                 return self.presses == n and not self.grip_up.is_set()
-            # (the strips are worked out again only after a drag: a plain click moves nothing, and
-            # one that raised or focused a window is told of by Hyprland's own events)
+            # Work the strips out again only after a drag. A click moves nothing, and Hyprland
+            # reports a window that it raised or focused.
             if h["kind"] == "float":
                 log("edge: floating", h["w"]["address"], h["sides"])
                 tiles.drag_float(p, h, held)
@@ -1066,7 +1016,7 @@ class Zones(Gtk.Application):
                 return
             if was and t - was[0] <= self.double[0] and was[2] == h["ws"] \
                     and math.hypot(p[0] - was[1][0], p[1] - was[1][1]) <= self.double[1]:
-                hypr("dispatch mouse 0resizewindow")        # the resize this press began: nothing to drag
+                hypr("dispatch mouse 0resizewindow")        # the resize that this press began
                 log("gap double-click:", tiles.equalize(p))
                 self.edges_due.set()
                 return
@@ -1074,17 +1024,37 @@ class Zones(Gtk.Application):
             log("edge:", h["sides"], [("xy"[ln["axis"]], ln["at"]) for ln in h["lines"]])
             tiles.drag_line(p, h, g, held, log)
             self.edges_due.set()
-        except Exception as e:  # noqa: BLE001 - a press that resizes nothing of ours
+        except Exception as e:  # noqa: BLE001 - such a press resizes nothing
             print("zones: edge:", repr(e), file=sys.stderr, flush=True)
             self.edges_due.set()
 
+    def on_config(self) -> bool:
+        """Turn edge snapping off again if the config was reloaded during a drag.
+
+        A mode switch and an edit of the user's config do that. Snapping would hold the window at an
+        edge, which looks like a release.
+        """
+        if self.mode == "drag" and self.snap_was:
+            try:
+                hypr("keyword general:snap:enabled 0")
+            except OSError:
+                pass
+        return False
+
+    def on_screens(self) -> bool:
+        """Read the screens again if one came or went during a drag, and drop its zone."""
+        if self.mode == "drag":
+            self.read_mons()
+            self.mon = self.drag.zone = None
+        return False
+
     def forget(self, addr: str) -> None:
-        """A window closed: its address will be reused, and must not inherit its snap memory."""
+        """Forget a closed window, because its address will be used again."""
         self.mem.pop(addr, None)
         self.pending.pop(addr, None)
 
     def on_workspace(self) -> None:
-        """A workspace came into view: windows that opened there out of sight get the same care."""
+        """Handle the windows that opened on a workspace while it was hidden."""
         if not self.pending:
             return
         shown = {(m.get("activeWorkspace") or {}).get("id") for m in hj("monitors") or []}
@@ -1094,13 +1064,18 @@ class Zones(Gtk.Application):
                 self.on_open(addr, late=True)
 
     def on_open(self, addr: str, tries: int = 3, late: bool = False) -> None:
-        """A tiled window opens under any floating window: get it in front (see the docstring).
-        Straight away (the sooner, the less it shows full size under the floating one), again a
-        little later if Hyprland hasn't focused it yet; one that opened out of sight is seen to
-        when its workspace is shown (late: it needn't have focus, and doesn't take it)."""
+        """Bring a new tiled window in front of the floating ones.
+
+        A window that floats in a half joins the layout in its half. If the new one is still covered
+        by over 40 %, it floats in the centre. This acts at once, so that little of that shows, and
+        again after 40 ms if the window has no focus yet.
+
+        Args:
+            late: The workspace was hidden when it opened. It needs no focus then, and gets none.
+        """
         try:
             if self.mode != "idle":
-                # mid-drag: see to it once the drag is over
+                # Look again after the drag.
                 GLib.timeout_add(400, lambda: (self.on_open(addr, tries, late), False)[1])
                 return
             cl = hj("clients") or []
@@ -1110,18 +1085,18 @@ class Zones(Gtk.Application):
                 return
             ws = new["workspace"]["id"]
             floats = [k for k in cl if k["workspace"]["id"] == ws and k["floating"] and k["address"] != addr
-                      and not k.get("pinned") and k.get("mapped", True) and not k.get("hidden")
+                      and place.ours_to_place(k) and not k.get("pinned") and k.get("mapped", True) and not k.get("hidden")
                       and not k.get("fullscreen")]
             if not floats:
                 return
             mon = next((m for m in hj("monitors") or [] if m["id"] == new["monitor"]), None)
             if not mon or (mon.get("activeWorkspace") or {}).get("id") != ws:
-                self.pending[addr] = ws                         # out of sight: when it is shown
+                self.pending[addr] = ws                         # hidden, so wait until it is visible
                 return
             was = (hj("activewindow") or {}).get("address")
             if not late and was != addr:
-                # not focused (yet): rearranging takes focus, and taking it for a window that didn't
-                # get it would pull the screen to it
+                # Without focus, or not yet. The changes below take focus, and that would bring its
+                # workspace to the front.
                 if tries > 1:
                     GLib.timeout_add(40, lambda: (self.on_open(addr, tries - 1), False)[1])
                 return
@@ -1132,8 +1107,7 @@ class Zones(Gtk.Application):
                 f = place.half_of(k, mon, g) if g.dwindle else None
                 if f:
                     log("new window", addr, ": joins", k["address"], "to the layout,", frac_label(f))
-                    hypr(f"dispatch settiled address:{k['address']}")
-                    place.retile(k["address"], *split_plan(f))
+                    place.retile(k["address"], *split_plan(f), before=(f"dispatch settiled address:{k['address']}",))
                     self.mem.pop(k["address"], None)
                     joined = True
             if joined:
@@ -1150,13 +1124,13 @@ class Zones(Gtk.Application):
                 oy = max(0, min(ny + nh, ky + kh) - max(ny, ky))
                 return ox * oy / max(1, nw * nh)
             still = [k for k in cl if k["workspace"]["id"] == ws and k["floating"] and k["address"] != addr
-                     and not k.get("pinned") and k.get("mapped", True) and not k.get("hidden")]
+                     and place.ours_to_place(k) and not k.get("pinned") and k.get("mapped", True) and not k.get("hidden")]
             if any(covered(k) > .4 for k in still):
                 ax, ay, aw, ah = place.area(mon, g)
                 w, h = round(aw * .62), round(ah * .7)
                 x, y, w, h = place.content((round(ax + (aw - w) / 2), round(ay + (ah - h) / 2), w, h),
                                            {**new, "floating": True}, g)
-                # one already floats there (an earlier new window): cascade, a title bar's height on
+                # If a floating window is there already, put this one 32 px further on.
                 for _ in range(8):
                     if not any(abs(k["at"][0] - x) <= 8 and abs(k["at"][1] - y) <= 8 for k in still):
                         break
@@ -1166,279 +1140,32 @@ class Zones(Gtk.Application):
                 if not late:
                     place.focus(addr)
                 hypr(f"dispatch alterzorder top,address:{addr}")
-        except Exception as e:  # noqa: BLE001 - a window rule gone odd must not stop the overlay
+        except Exception as e:  # noqa: BLE001 - an odd window must not end the overlay
             print("zones: open:", repr(e), file=sys.stderr, flush=True)
+
+    def on_float(self, addr: str) -> None:
+        """Make a window that has left the layout fit its screen.
+
+        Hyprland floats it at the size it was first given. For the only window on a workspace that
+        is the whole screen's, over the bar. Hyprland then keeps the smaller size for the next time.
+        A window picked up by a drag comes at 85 % of its tile, so it fits already.
+        """
+        try:
+            k = next((k for k in hj("clients") or [] if k["address"] == addr), None)
+            if self.mode == "drag" or not k or not k["floating"] or k.get("fullscreen"):
+                return
+            mon = next((m for m in hj("monitors") or [] if m["id"] == k["monitor"]), None)
+            if mon and (r := place.fitted(k, place.logical(mon), Geo())):
+                log("floated", addr, k["size"], "->", r)
+                place.float_to(addr, r)
+        except Exception as e:  # noqa: BLE001 - as in on_open
+            print("zones: float:", repr(e), file=sys.stderr, flush=True)
 
     def quit(self) -> None:  # noqa: D401
         if self.mode == "drag" and self.snap_was:
             self.snap_on(1)
-        for f in (RUN / "zones.pid", DRAG_MARK):
-            try:
-                f.unlink()
-            except OSError:
-                pass
+        resident.drop_pid("zones", SOCK, DRAG_MARK)
         super().quit()
-
-
-class View(Gtk.Widget):
-    """The overlay: the zone preview (glides between zones), the split hint, the layout strip. The
-    screen's edges show nothing until a zone is taken: the preview itself says where a drop lands."""
-
-    def __init__(self, app: Zones):
-        super().__init__()
-        self.app = app
-        self.m: dict | None = None
-        self.zone: dict | None = None
-        self.strip_open = False
-        self.hover: tuple | None = None
-        self.r: list[float] | None = None          # preview rect, animated (monitor-local)
-        self.a = 0.0                               # preview opacity
-        self.sa = 0.0                              # strip open amount
-        self.ha = 0.0                              # the split hint's and the LAYOUTS tab's opacity
-        self.on = False
-        self.last = 0.0
-        self.key = None                            # what update() last showed: a change redraws
-        self.hint: dict | None = None              # a split a hold would arm: target frame, half, progress
-        self.fading: dict | None = None            # the zone that showed, drawn while it fades out
-        self.layouts: dict[tuple, tuple] = {}      # (text, font, spacing) -> (layout, w, h)
-        # the tick runs from a drag's start until its overlay has faded (begin adds it, on_tick ends
-        # it): left on, GTK's frame clock calls it 60 times a second with the window unmapped
-        self.tick_id = 0
-        self.sc = 1.0                              # device pixels to a logical one (do_snapshot)
-
-    def begin(self) -> None:
-        self.on = True
-        self.fading = None
-        self.r = None
-        self.a = self.sa = self.ha = 0.0
-        self.last = 0.0
-        self.key = None
-        if not self.tick_id:
-            self.tick_id = self.add_tick_callback(self.on_tick)
-        self.queue_draw()
-
-    def end(self) -> None:
-        """The drag is over: everything fades (the window is hidden once it has, in on_tick)."""
-        self.on = False
-        self.fading = self.zone
-        self.zone = None
-        self.hint = None
-        self.queue_draw()
-
-    def update(self, m: dict, zone: dict | None, strip: bool, hover: tuple | None, frame: list[float],
-               hint: dict | None = None) -> None:
-        if self.m is None or self.m["name"] != m["name"]:
-            self.r = None
-        was_hint = self.hint
-        self.m, self.zone, self.strip_open, self.hover = m, zone, strip, hover
-        self.hint = hint
-        if zone and (self.r is None or self.a < .05):
-            if was_hint and zone["how"] == "split":
-                # the hint held long enough: the preview comes up where the hint was
-                x, y, w, h = zone["rect"]
-                self.r = [x - m["x"], y - m["y"], w, h]
-            else:
-                # a zone that appears grows out of the window's own frame
-                self.r = [frame[0] - m["x"], frame[1] - m["y"], frame[2], frame[3]]
-        # the hold's rail moves in HINT_STEPS steps: a redraw per step, not per look
-        key = (m["name"], zone and (zone["label"], tuple(zone["rect"]), zone.get("sub")), strip, hover,
-               hint and (hint["rect"], int(hint["prog"] * HINT_STEPS)))
-        if key != self.key:
-            self.key = key
-            self.queue_draw()
-
-    def on_tick(self, _w, clock) -> bool:
-        if not self.get_mapped():
-            if self.on:
-                return True                            # shown a moment ago: the map is on its way
-            self.app.win.set_visible(False)            # the drag ended before it came up
-            self.tick_id = 0
-            return False
-        t = clock.get_frame_time() / 1e6
-        dt = min(0.05, t - self.last) if self.last else 1 / 60
-        self.last = t
-        ease = lambda tau: 1 - math.exp(-dt / tau)  # noqa: E731
-
-        def toward(v: float, tgt: float, tau: float, eps: float = 2e-3) -> float:
-            # eased, and exactly on the target once within eps (an ease alone stops a hair short:
-            # edges left on fractional pixels look soft)
-            v += (tgt - v) * ease(tau)
-            return tgt if abs(tgt - v) < eps else v
-        was = (self.ha, self.a, self.sa, self.r)
-        self.ha = toward(self.ha, 1.0 if self.on else 0.0, 0.08)
-        self.a = toward(self.a, 1.0 if self.zone else 0.0, 0.06)
-        self.sa = toward(self.sa, 1.0 if self.strip_open and self.on else 0.0, 0.07)
-        if self.zone and self.m:
-            x, y, w, h = self.zone["rect"]
-            tgt = [x - self.m["x"], y - self.m["y"], w, h]
-            if self.r is None:
-                self.r = tgt
-            self.r = [toward(a, b, 0.055, 0.25) for a, b in zip(self.r, tgt, strict=True)]
-        # redraw only while something moves (a settled overlay was redrawn at 240 Hz)
-        if (self.ha, self.a, self.sa, self.r) != was:
-            self.queue_draw()
-        if not self.on and self.ha == 0.0 and self.a == 0.0 and self.sa == 0.0:
-            self.fading = None
-            self.app.win.set_visible(False)                     # faded out: off the screen
-            self.tick_id = 0
-            return False
-        return True
-
-    # drawing ------------------------------------------------------------------
-    def layout(self, txt: str, font: str, spacing: float = 0, maxw: float = 0) -> tuple:
-        """(layout, width, height), made once per text and font, not every frame; cut with an
-        ellipsis past maxw. Fonts are "Family, Style Size": without the comma Pango reads the
-        last words of "Barlow Semi Condensed" as a stretch, finds no such family and falls back."""
-        key = (txt, font, spacing, round(maxw))
-        if key not in self.layouts:
-            lay = self.create_pango_layout(txt)
-            lay.set_font_description(Pango.FontDescription.from_string(font))
-            if maxw > 0:
-                lay.set_width(int(maxw * Pango.SCALE))
-                lay.set_ellipsize(Pango.EllipsizeMode.END)
-            if spacing:
-                al = Pango.AttrList()
-                al.insert(Pango.attr_letter_spacing_new(int(spacing * Pango.SCALE)))
-                lay.set_attributes(al)
-            ext = lay.get_pixel_extents()[1]
-            if len(self.layouts) > 64:
-                self.layouts.clear()
-            self.layouts[key] = (lay, ext.width, ext.height)
-        return self.layouts[key]
-
-    def text(self, s: Gtk.Snapshot, txt: str, font: str, color: Gdk.RGBA, x: float, y: float,
-             spacing: float = 0, center: bool = True, maxw: float = 0) -> tuple[float, float]:
-        lay, w, h = self.layout(txt, font, spacing, maxw)
-        s.save()
-        s.translate(Graphene.Point().init(x - (w / 2 if center else 0), y - h / 2))
-        s.append_layout(lay, color)
-        s.restore()
-        return w, h
-
-    def snap(self, x: float, y: float, w: float, h: float) -> tuple[float, float, float, float]:
-        """A rect on whole device pixels (at 1.25 a logical pixel is 1.25 of them: a rect left
-        where it falls has soft, uneven edges)."""
-        sc = self.sc
-        x0, y0 = round(x * sc) / sc, round(y * sc) / sc
-        return x0, y0, round((x + w) * sc) / sc - x0, round((y + h) * sc) / sc - y0
-
-    def frame(self, s: Gtk.Snapshot, x: float, y: float, w: float, h: float, t: float, c: Gdk.RGBA) -> None:
-        """An outline t px wide (whole device pixels, at least one), inside the rect."""
-        x, y, w, h = self.snap(x, y, w, h)
-        t = max(1, round(t * self.sc)) / self.sc
-        s.append_color(c, rect(x, y, w, t))
-        s.append_color(c, rect(x, y + h - t, w, t))
-        s.append_color(c, rect(x, y + t, t, h - 2 * t))
-        s.append_color(c, rect(x + w - t, y + t, t, h - 2 * t))
-
-    def fill(self, s: Gtk.Snapshot, c: Gdk.RGBA, x: float, y: float, w: float, h: float) -> None:
-        s.append_color(c, rect(*self.snap(x, y, w, h)))
-
-    def do_snapshot(self, s: Gtk.Snapshot) -> None:
-        if not self.m:
-            return
-        surf = self.get_native().get_surface() if self.get_native() else None
-        self.sc = (surf.get_scale() if surf is not None and hasattr(surf, "get_scale") else self.get_scale_factor()) or 1.0
-        p = self.app.pal
-        acc, fill, face = p["primary"], p["primary_fill"], p["font"]
-        W = self.get_width()
-        rt = self.m.get("reserved", [0, 0, 0, 0])[1]
-
-        # a split on offer (a floating window over a tiled one, not yet held): the target outlined,
-        # the half nearest the pointer tinted, both fainter than the preview a hold turns them into;
-        # the chip says what to do and its rail how long is left
-        if self.hint and self.ha > .01:
-            a = self.ha
-            fx, fy, fw, fh = self.hint["frame"]
-            self.frame(s, fx - self.m["x"], fy - self.m["y"], fw, fh, 2, rgba(acc, .3 * a))
-            x, y, w, h = self.hint["rect"]
-            x, y = x - self.m["x"], y - self.m["y"]
-            self.fill(s, rgba(acc, .08 * a), x, y, w, h)
-            self.frame(s, x, y, w, h, 1, rgba(acc, .45 * a))
-            font = f"{face}, SemiBold 10.5"
-            _l, tw0, th0 = self.layout("HOLD TO SPLIT", font, 2.5, w - 48)
-            cw, ch = tw0 + 20, th0 + 10
-            cx, cy = round(x + w / 2 - cw / 2), round(y + h / 2 - ch / 2)
-            self.fill(s, rgba(p["bg_alt"], .94 * a), cx, cy, cw, ch)
-            self.frame(s, cx, cy, cw, ch, 1, rgba(p["border_strong"], a))
-            self.text(s, "HOLD TO SPLIT", font, rgba(p["fg"], a), cx + cw / 2, cy + ch / 2 - 1,
-                      spacing=2.5, maxw=w - 48)
-            step = int(self.hint["prog"] * HINT_STEPS) / HINT_STEPS
-            self.fill(s, rgba(fill, a), cx, cy + ch - 2, cw * step, 2)
-        # the window a split preview splits: outlined
-        if self.zone and self.zone.get("frame") and self.a > .01:
-            fx, fy, fw, fh = self.zone["frame"]
-            self.frame(s, fx - self.m["x"], fy - self.m["y"], fw, fh, 2, rgba(acc, .55 * self.a))
-
-        # zone preview
-        if self.r and self.a > .01:
-            x, y, w, h = self.r
-            a = self.a
-            self.fill(s, rgba(acc, .12 * a), x, y, w, h)
-            self.frame(s, x, y, w, h, 1, rgba(acc, .75 * a))
-            L, t = min(26, w / 4, h / 4), 3
-            br = rgba(fill, a)
-            for cx, cy, sx, sy in ((x, y, 1, 1), (x + w, y, -1, 1), (x, y + h, 1, -1), (x + w, y + h, -1, -1)):
-                self.fill(s, br, cx if sx > 0 else cx - L, cy if sy > 0 else cy - t, L, t)
-                self.fill(s, br, cx if sx > 0 else cx - t, cy if sy > 0 else cy - L, t, L)
-            z = self.zone or self.fading
-            if z:
-                lab, sub = z["label"], z.get("sub", "")
-                mx, my = x + w / 2, y + h / 2
-                tw = self.layout(lab, f"{face}, SemiBold 15")[1] + len(lab) * 2.5
-                th = 30
-                sl = th * math.tan(math.radians(20))          # the 20° cut of every tab
-                pb = Gsk.PathBuilder.new()
-                x0 = mx - tw / 2 - 16
-                pb.move_to(x0, my - th / 2)
-                pb.line_to(x0 + tw + 32 + sl, my - th / 2)
-                pb.line_to(x0 + tw + 32, my + th / 2)
-                pb.line_to(x0, my + th / 2)
-                pb.close()
-                s.append_fill(pb.to_path(), Gsk.FillRule.WINDING, rgba(fill, a))
-                self.text(s, lab, f"{face}, SemiBold 15", rgba(p["on_primary"], a),
-                          mx + sl / 2, my, spacing=2.5)
-                if sub:
-                    # what the drop does (SPLIT, FLOAT): on its own chip, readable over any window
-                    font = f"{face}, SemiBold 10.5"
-                    _l, sw0, sh0 = self.layout(sub, font, 2.5, w - 48)
-                    cw, ch = sw0 + 20, sh0 + 8
-                    cx, cy = mx + sl / 2 - cw / 2, my + th / 2 + 6
-                    self.fill(s, rgba(p["bg_alt"], .94 * a), cx, cy, cw, ch)
-                    self.frame(s, cx, cy, cw, ch, 1, rgba(p["border_strong"], a))
-                    self.text(s, sub, font, rgba(p["fg"], a), mx + sl / 2, cy + ch / 2,
-                              spacing=2.5, maxw=w - 48)
-
-        # layout strip
-        sx, sy, sw, sh = self.app.strip_geom(self.m) if self.app.mons else (0, 0, 0, 0)
-        if self.sa > .01:
-            a = self.sa
-            yo = sy - 8 * (1 - a)
-            self.fill(s, rgba(p["bg_alt"], .95 * a), sx, yo, sw, sh)
-            self.frame(s, sx, yo, sw, sh, 1, rgba(p["border_strong"], a))
-            self.fill(s, rgba(fill, a), sx, yo, sw, 2)
-            for i, cells in enumerate(LAYOUTS):
-                tx, ty = sx + TPAD + i * (TW + TG), yo + TPAD
-                hot_tile = self.hover and self.hover[0] == i
-                # every tile is the whole screen, its cells the layout's: the screen in the mode's
-                # darkest tone, so a cell that doesn't fill it (the centred column) reads as a part
-                # of a screen, not as a narrower tile
-                self.fill(s, rgba(p["bg"], a), tx, ty, TW, TH)
-                for j, (fx, fy, fw, fh) in enumerate(cells):
-                    cx, cy, cw, ch = tx + fx * TW + 1.5, ty + fy * TH + 1.5, fw * TW - 3, fh * TH - 3
-                    hot = hot_tile and self.hover[1] == j
-                    self.fill(s, rgba(fill if hot else p["overlay"], a * (1 if hot else .95)), cx, cy, cw, ch)
-                    self.frame(s, cx, cy, cw, ch, 1, rgba(acc if hot_tile else p["border"],
-                                                          a * (.9 if hot_tile else 1)))
-        if self.ha > .01 and self.sa < .99 and self.app.mons:
-            # closed: a small tab under the bar says the strip is there (it gives way as the strip opens)
-            a = self.ha * .9 * (1 - self.sa)
-            tw2, th2 = 92, 18
-            x0, y0 = (W - tw2) / 2, rt + 4
-            self.fill(s, rgba(p["bg_alt"], .9 * a), x0, y0, tw2, th2)
-            self.fill(s, rgba(acc, .8 * a), x0, y0, tw2, 2)
-            self.text(s, "LAYOUTS", f"{face}, SemiBold 9.5", rgba(p["fg_dim"], a),
-                      W / 2, y0 + th2 / 2 + 1, spacing=2.5)
 
 
 if __name__ == "__main__":

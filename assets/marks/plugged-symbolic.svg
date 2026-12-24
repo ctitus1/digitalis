@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- on the charger, and not charging: full, or held at a limit -->
+  <path class="success" fill="#33d17a" d="M5 2h1.8v3.6H5zM9.2 2H11v3.6H9.2zM3 6.4h10l-1.6 4.4H8.9V14H7.1v-3.2H4.6z"/>
+</svg>

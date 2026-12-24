@@ -1,23 +1,18 @@
-"""The discrete GPU, read without keeping it awake: for the bar's system readout, the System panel
-and the console's GRAPHICS panel.
+"""The state and load of the discrete GPU, read without keeping the card awake.
 
-Its power state comes from sysfs, which never wakes it. Its load comes from nvidia-smi, asked only
-while the card is awake and something holds it open. Each question is work for the driver, though,
-and it starts the driver's idle countdown over: the card powers down once nothing has touched it
-for about 5 s. Hyprland holds the card open for as long as it runs: its EGL loads NVIDIA's library
-alongside Mesa's, and that library opens the card to list it. So the readouts asked every few
-seconds from the first moment anything woke the card, and it never slept again, drawing 8 W with
-nothing on it.
+The power state comes from sysfs, which never wakes the card. The load comes from nvidia-smi, and
+each question to the driver restarts its idle countdown: the card powers down after about 5 s
+without one. Hyprland holds the card open for as long as it runs, because its EGL loads NVIDIA's
+library too. So "something has it open" is no reason to ask, and polling kept an idle card awake
+at 8 W. These rules hold instead:
 
-So an idle answer stands until the set of holders changes, or for RECHECK seconds in case one of
-them has started working. An answer that shows load is asked again at the caller's own pace. The
-card then sleeps within seconds of its last user leaving.
+- An answer without load stands until the holders change, or for RECHECK seconds.
+- An answer with load is asked again at the caller's pace.
+- The bar's system stream, the System panel and the console share their answers in SHARED, and only
+  one of them asks at a time. Apart, they would keep the card awake three times as long.
 
-Three readouts ask (the bar's system stream, the System panel, the console), each in its own
-process, and each question restarts the card's countdown: asked apart, they kept it awake three
-times as long. So an answer is shared, in one small file in the runtime dir (SHARED): a reader
-takes another's answer while it is fresh for the same holders (SHARE_FRESH while it shows load,
-RECHECK while idle), and only one process asks at a time; the others keep what they have meanwhile.
+A look for the holders reads every process's open files (5 to 10 ms), and nvidia-smi takes 23 ms of
+a core.
 """
 
 from __future__ import annotations
@@ -26,26 +21,24 @@ import fcntl
 import json
 import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 
-try:
-    from common import env as _env
-except ImportError:                     # loaded by its path (bin/digitalis): widgets/ is the package root
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from common import env as _env
+from common import env as _env
 
 RECHECK = 30.0
-SHARE_FRESH = 1.5                       # s another process's answer showing load is as good as ours
+# Seconds that another process's answer with load is used. The readouts ask every 3 to 6 s.
+SHARE_FRESH = 4.5
 SHARED = _env.runtime_dir() / "dgpu.json"
 FIELDS = ("temp", "power", "util", "mem")
 QUERY = "temperature.gpu,power.draw,utilization.gpu,memory.used"   # in FIELDS' order
 
 
 def state(node: Path | None) -> str:
-    """The card's runtime power state (active, suspended, ...) from sysfs. 'none' without a
-    discrete GPU, 'unknown' when it can't be read."""
+    """Return the card's runtime power state from sysfs, such as "active" or "suspended".
+
+    "none" means that there is no discrete GPU, "unknown" that the state can't be read.
+    """
     if node is None:
         return "none"
     try:
@@ -54,34 +47,49 @@ def state(node: Path | None) -> str:
         return "unknown"
 
 
-def holders() -> dict[int, str]:
-    """The processes holding /dev/nvidia* open, the control node aside, by PID. Read from /proc,
-    which never touches the card."""
-    found = {}
-    for p in Path("/proc").iterdir():
-        if not p.name.isdigit():
+def open_devices(prefix: str):
+    """Yield (PID, descriptor, path) for each open file whose path begins with prefix.
+
+    Files of other users' processes are left out. This goes over some 5,000 paths every few
+    seconds, so it uses plain strings and not Path.
+    """
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
             continue
+        folder = f"/proc/{pid}/fd/"
         try:
-            fds = list((p / "fd").iterdir())
-        except OSError:                    # gone, or someone else's
+            fds = os.listdir(folder)
+        except OSError:                    # it ended, or is another user's
             continue
         for fd in fds:
             try:
-                t = os.readlink(fd)
+                path = os.readlink(folder + fd)
             except OSError:
                 continue
-            if t.startswith("/dev/nvidia") and not t.endswith("ctl"):
-                try:
-                    found[int(p.name)] = (p / "comm").read_text().strip()
-                except OSError:
-                    pass
-                break
+            if path.startswith(prefix):
+                yield pid, fd, path
+
+
+def holders() -> dict[int, str]:
+    """Return the processes that have /dev/nvidia* open, as PID and name.
+
+    The control node doesn't count. This reads /proc, which never touches the card.
+    """
+    found = {}
+    for pid, _fd, path in open_devices("/dev/nvidia"):
+        if not path.endswith("ctl") and int(pid) not in found:
+            try:
+                found[int(pid)] = Path(f"/proc/{pid}/comm").read_text().strip()
+            except OSError:
+                pass
     return found
 
 
 def ask(timeout: float = 3.0) -> dict | None:
-    """nvidia-smi's reading of the first NVIDIA card: FIELDS as numbers, or None where it has none
-    ([N/A]). None when it doesn't answer."""
+    """Return nvidia-smi's reading of the first card, or None if it gives none within `timeout`.
+
+    The keys are FIELDS. A value is a number, or None where nvidia-smi says [N/A].
+    """
     try:
         r = subprocess.run(["nvidia-smi", f"--query-gpu={QUERY}", "--format=csv,noheader,nounits"],
                            capture_output=True, text=True, timeout=timeout)
@@ -100,76 +108,85 @@ def ask(timeout: float = 3.0) -> dict | None:
     return reading
 
 
-def _shared(pids: frozenset) -> tuple[float, dict | None] | None:
-    """Another process's answer for these holders: (its age in s, the reading), or None."""
+def _shared() -> tuple[float, dict[int, str], dict | None] | None:
+    """Return the last answer of any process as (time, holders, reading), or None."""
     try:
         d = json.loads(SHARED.read_text())
-        if set(d["pids"]) != pids:
-            return None
-        # CLOCK_MONOTONIC is the machine's, the same in every process: ages compare across them
-        return time.monotonic() - float(d["at"]), d["reading"]
-    except (OSError, ValueError, KeyError, TypeError):
+        # The time is CLOCK_MONOTONIC, so processes can compare it.
+        return float(d["at"]), {int(p): str(n) for p, n in d["holders"].items()}, d["reading"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def _share(pids: frozenset, reading: dict | None) -> None:
+def _share(at: float, held: dict[int, str], reading: dict | None) -> None:
     tmp = SHARED.with_name(f".{SHARED.name}.{os.getpid()}")
     try:
         SHARED.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps({"at": time.monotonic(), "pids": sorted(pids), "reading": reading}))
-        tmp.replace(SHARED)                # whole or not at all: a reader never sees half
+        tmp.write_text(json.dumps({"at": at, "holders": held, "reading": reading}))
+        # The rename keeps other processes from reading half an answer.
+        tmp.replace(SHARED)
     except OSError:
         tmp.unlink(missing_ok=True)
 
 
 class Reader:
-    """One readout's view of the card. Calling it returns (state, holder names, reading). The
-    reading is ask()'s answer (or another process's, shared: see the top), the last one while an
-    idle answer stands, and None while the card sleeps, while nothing holds it, or when nvidia-smi
-    gave no answer. Call it from one thread only: each readout keeps its own."""
+    """One readout's view of the card. A call returns (state, names of the holders, reading).
+
+    The reading is ask()'s answer or another process's. The last one stays while an answer without
+    load stands. It is None while the card sleeps, while nothing holds it, and if nvidia-smi gave
+    no answer.
+
+    Each readout has its own Reader and calls it from one thread only.
+    """
 
     def __init__(self, node: Path | None):
         self.node = node
-        self.asked: frozenset | None = None   # the holders when it last asked, and when that was
+        # The holders and the time of the last question.
+        self.asked: frozenset | None = None
         self.at = 0.0
         self.reading: dict | None = None
 
     def __call__(self) -> tuple[str, list[str], dict | None]:
         st = state(self.node)
         if st in ("suspended", "unknown", "none"):
-            self.asked, self.reading = None, None      # the next time it wakes, ask once
+            self.asked, self.reading = None, None      # ask once when it wakes
             return st, [], None
+        now, got = time.monotonic(), _shared()
+        if got and self.at < got[0] and now - got[0] < SHARE_FRESH and got[2] and got[2].get("util"):
+            # Only one newer than the last: this reader finds its own answers in SHARED too.
+            self.at, held, self.reading = got
+            self.asked = frozenset(held)
+            return st, sorted(set(held.values())), self.reading
         held = holders()
         if not held:
             self.asked, self.reading = None, None
             return st, [], None
-        pids, now = frozenset(held), time.monotonic()
+        pids = frozenset(held)
         busy = bool(self.reading and self.reading.get("util"))
-        # never while it is powering down or up ("suspending", "resuming"): a question would only
-        # wake it again
+        # Never ask while it is suspending or resuming: that would wake it again.
         if st == "active" and (busy or pids != self.asked or now - self.at >= RECHECK):
-            self.fetch(pids, now)
+            self.fetch(held, now)
         return st, sorted(set(held.values())), self.reading
 
-    def fetch(self, pids: frozenset, now: float) -> None:
-        """A reading for these holders: another process's while it is fresh, else asked, by one
-        process at a time (the others keep their last meanwhile)."""
-        got = _shared(pids)
-        if got is not None:
-            age, reading = got
-            if age < (SHARE_FRESH if reading and reading.get("util") else RECHECK):
-                self.asked, self.at, self.reading = pids, now - age, reading
-                return
+    def fetch(self, held: dict[int, str], now: float) -> None:
+        """Get a reading for these holders: a fresh one without load from another process, if any.
+
+        Otherwise ask, one process at a time. Meanwhile the others keep their last reading.
+        """
+        pids, got = frozenset(held), _shared()
+        if got and frozenset(got[1]) == pids and now - got[0] < RECHECK and not (got[2] and got[2].get("util")):
+            self.asked, self.at, self.reading = pids, got[0], got[2]
+            return
         try:
             SHARED.parent.mkdir(parents=True, exist_ok=True)
             with open(SHARED.with_name(".dgpu.lock"), "a") as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except OSError:
-                    return                     # another readout is asking this moment
+                    return                     # another readout is asking
                 self.asked, self.at = pids, now
                 self.reading = ask()
-                _share(pids, self.reading)
+                _share(now, held, self.reading)
         except OSError:
             self.asked, self.at = pids, now
             self.reading = ask()

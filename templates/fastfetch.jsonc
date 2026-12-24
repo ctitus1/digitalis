@@ -1,10 +1,11 @@
 // DIGITALIS generated, mode {{mode}}. Edit templates/fastfetch.jsonc in the repo.
-// Rendered twice (templates/manifest.toml): in 24-bit colours, and with every colour a palette slot
-// for Ghostty and kitty, whose greeting then changes colour with the mode as the prompt does.
-// The swatches at the foot are the mode's own colours, where fastfetch would show the terminal's
-// sixteen: the accent's four steps (line, fill, text, highlight), the greys from a border to body
-// text, then warning and error. Each group is a ribbon at the logo's slant, its colours joined as
-// the prompt's segments are: a slanted cut (U+E0BC) in one colour over the next one's background.
+// Rendered twice (templates/manifest.toml): in 24-bit colours, and with palette slots for Ghostty and
+// kitty, where the printed greeting then changes colour with the mode.
+// The swatches at the foot are the mode's own colours: the accent's four steps (line, fill, text,
+// highlight), the greys from a border to body text, then warning and error. A slanted cut (U+E0BC) in
+// one colour over the next one's background joins them.
+// Bars have one colour, by level, and change it where the bar's own readings do. Percent type 27 is
+// number 1, bar 2, coloured number 8 and one-colour bar 16.
 // The top row sits a cell to the right. c_* are colours, "5;N" a palette slot or "2;R;G;B".
 {
   "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
@@ -19,7 +20,7 @@
     "color": { "keys": "38;{{c_dim}}", "title": "38;{{c_fg}}", "output": "38;{{c_fg}}" },
     "key": { "width": 11 },
     "bar": { "char": { "elapsed": "▰", "total": "▱" }, "width": 12 },
-    "percent": { "type": 3, "color": { "green": "38;{{c_text}}", "yellow": "38;{{c_warn}}", "red": "38;{{c_error}}" } },
+    "percent": { "type": 27, "color": { "green": "38;{{c_text}}", "yellow": "38;{{c_warn}}", "red": "38;{{c_error}}" } },
     "temp": { "color": { "green": "38;{{c_text}}", "yellow": "38;{{c_warn}}", "red": "38;{{c_error}}" } }
   },
   "modules": [
@@ -32,9 +33,9 @@
     { "type": "shell",    "key": "SHELL" },
     { "type": "cpu",      "key": "CPU", "temp": true },
     { "type": "gpu",      "key": "GPU", "hideType": "none", "driverSpecific": false, "detectionMethod": "pci" },
-    { "type": "memory",   "key": "MEMORY", "percent": { "type": 3 } },
-    { "type": "disk",     "key": "DISK", "folders": "/" },
-    { "type": "battery",  "key": "BATTERY" },
+    { "type": "memory",   "key": "MEMORY", "percent": { "green": 74, "yellow": 89 } },
+    { "type": "disk",     "key": "DISK", "folders": "/", "percent": { "green": 89, "yellow": 96 } },
+    { "type": "battery",  "key": "BATTERY", "percent": { "green": 26, "yellow": 13 } },
     {{theme_row}}
     { "type": "custom", "format": "" },
     { "type": "custom", "format": " \u001b[38;{{c_primary}}m\ue0ba\u001b[38;{{c_primary}}m██\u001b[48;{{c_fill}}m\ue0bc\u001b[49m\u001b[38;{{c_fill}}m██\u001b[48;{{c_text}}m\ue0bc\u001b[49m\u001b[38;{{c_text}}m██\u001b[48;{{c_hi}}m\ue0bc\u001b[49m\u001b[38;{{c_hi}}m██\ue0bc  \u001b[38;{{c_rule}}m\ue0ba\u001b[38;{{c_rule}}m██\u001b[48;{{c_muted}}m\ue0bc\u001b[49m\u001b[38;{{c_muted}}m██\u001b[48;{{c_dim}}m\ue0bc\u001b[49m\u001b[38;{{c_dim}}m██\u001b[48;{{c_fg}}m\ue0bc\u001b[49m\u001b[38;{{c_fg}}m██\ue0bc  \u001b[38;{{c_warn}}m\ue0ba\u001b[38;{{c_warn}}m██\u001b[48;{{c_error}}m\ue0bc\u001b[49m\u001b[38;{{c_error}}m██\ue0bc" },

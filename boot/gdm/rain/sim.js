@@ -1,12 +1,13 @@
 // DIGITALIS · the code rain's rules, as boot/plymouth/digitalis.script and boot/generate.py (class
-// Rain) have them. No imports: `gjs -m` runs it against the Python twin (boot/generate.py simcheck).
-// A stream: {c, li, v, L, spd, pos, nxt, op, glow}. step() returns the streams that changed place
+// Rain) have them: keep the three in step. Without imports, so that `gjs -m` can run it against the
+// Python class (boot/generate.py simcheck).
+//
+// A stream is {c, li, v, L, spd, pos, nxt, op, glow}. step() returns the streams that changed place
 // or picture, so the caller touches only those actors.
 //
-// rows and cols are the screen's, in cells: frame 0's streams in columns the screen has are kept,
-// and a screen wider than the frame was drawn for gets its extra columns started mid-fall, one to
-// three streams each, as the splash starts them. With cols = data.ncol nothing is added or left
-// out and no random number is spent, so simcheck still compares like with like.
+// rows and cols are the screen's, in cells. The first frame's streams stay in the columns that the
+// screen has. Extra columns on a wider screen start in mid-fall, with one to three streams each. With
+// cols = data.ncol this spends no random number, so simcheck compares the same sequence.
 
 export class Sim {
     constructor(data, rows, cols = data.ncol, random = Math.random) {
@@ -37,7 +38,7 @@ export class Sim {
         s.v = s.li * this.nvar + Math.floor(r() * this.nvar);
         s.L = this.lens[s.li];
         s.spd = (k.SPD_MIN + r() * (k.SPD_MAX - k.SPD_MIN)) / k.FPS;
-        // nxt: the row whose top the head crosses next; the strip's top sits at row nxt - L
+        // nxt is the row whose top the head crosses next. The strip's top sits at row nxt - L.
         if (first) {
             s.pos = r() * (this.rows + s.L);
             s.nxt = Math.floor(s.pos) + 1;

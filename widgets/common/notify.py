@@ -1,17 +1,13 @@
-"""Notifications that wait for a click: what notify-send -A should do and, here, doesn't.
+"""Notifications with buttons that wait for a click, sent over D-Bus.
 
-notify-send 0.8.8 (libnotify-bin) prints "Actions are not supported by this notifications server.
-Displaying non-interactively." and shows the card without its actions, although mako lists
-"actions" in its capabilities (libnotify's own notify_get_server_caps() sees them too). So a click
-on such a card did nothing: "click to open" on a capture, the log-out question.
-
-This sends the Notify call over D-Bus itself (Gio, no GTK) and waits for ActionInvoked or
-NotificationClosed for that notification, on a private main context, so it can be called from any
-thread, including a worker thread of a GTK widget whose main loop is busy elsewhere.
+`ask()` sends the Notify call itself (Gio, no GTK), and waits for ActionInvoked or
+NotificationClosed for that card. It does so on a main context of its own, so any thread can call
+it, also a worker thread of a GTK widget.
 """
+# Not `notify-send -A`: version 0.8.8 (libnotify-bin) says "Actions are not supported by this
+# notifications server" and leaves them out, although mako lists "actions" in its capabilities.
+# A click on such a card did nothing.
 from __future__ import annotations
-
-import time
 
 import gi
 
@@ -26,12 +22,18 @@ URGENCY = {"low": 0, "normal": 1, "critical": 2}
 
 
 def ask(title: str, body: str = "", actions: tuple[tuple[str, str], ...] = (("default", ""),), *,
-        app: str = "digitalis", icon: str = "", urgency: str = "normal", tag: str = "",
+        subject: str = "", icon: str = "", urgency: str = "normal", tag: str = "",
         expire_ms: int = -1, wait: float = 3600.0) -> str | None:
-    """Show a notification with these (key, label) actions; mako runs "default" on a left click.
-    Returns the key of the action the user picked, or None when the card was dismissed, expired
-    (expire_ms; -1 = the server's default for its kind), replaced, or `wait` seconds went by (the
-    card is then taken down). Never raises for a missing or broken notification server: None."""
+    """Show a notification, and return the key of the action that the user picked.
+
+    None means that the card was dismissed, expired or replaced, that the server is missing or gone,
+    or that `wait` seconds passed. Then the card is closed. This blocks. Bus errors give None too.
+
+    Args:
+        actions: Pairs of key and label. mako runs "default" on a left click.
+        subject: The heading, as for notify() in lib/digitalis/proc.py.
+        expire_ms: -1 is the server's own time.
+    """
     ctx = GLib.MainContext.new()
     ctx.push_thread_default()
     subs: list[int] = []
@@ -41,35 +43,52 @@ def ask(title: str, body: str = "", actions: tuple[tuple[str, str], ...] = (("de
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 
+        def dbus(method: str, args: GLib.Variant, rtype: str):
+            return bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", method,
+                                 args, GLib.VariantType(rtype), Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+
+        server = ""
+
+        def on_owner(_conn, _sender, _path, _iface, _name, params) -> None:
+            # The server ended or gave the name up. Its cards are gone, and no answer will come.
+            if params.unpack()[1] == server:
+                answer.setdefault("key", None)
+
+        # Listen before asking who the server is, or a change in between would be missed.
+        subs.append(bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                                         "/org/freedesktop/DBus", BUS, Gio.DBusSignalFlags.NONE, on_owner))
+        # Use the server's own bus name for as long as the card is up. Another server counts from 1
+        # again. A click on a different card with the same number would then be the answer, for
+        # example "yes, close the apps with unsaved work".
+        dbus("StartServiceByName", GLib.Variant("(su)", (BUS, 0)), "(u)")
+        server = dbus("GetNameOwner", GLib.Variant("(s)", (BUS,)), "(s)")
+
         def on_signal(_conn, _sender, _path, _iface, name, params) -> None:
             args = params.unpack()
             if not nid or args[0] != nid:
                 return
             answer.setdefault("key", args[1] if name == "ActionInvoked" else None)
 
-        # subscribed on our context before the card exists, so no answer can come before we listen
-        subs = [bus.signal_subscribe(None, IFACE, sig, PATH, None, Gio.DBusSignalFlags.NONE, on_signal)
-                for sig in ("ActionInvoked", "NotificationClosed")]
-        hints = {"urgency": GLib.Variant("y", URGENCY.get(urgency, 1))}
+        # Subscribe before the card exists, so that no answer is missed.
+        subs += [bus.signal_subscribe(server, IFACE, sig, PATH, None, Gio.DBusSignalFlags.NONE, on_signal)
+                 for sig in ("ActionInvoked", "NotificationClosed")]
+        hints = {"urgency": GLib.Variant("y", URGENCY.get(urgency, 1)), "desktop-entry": GLib.Variant("s", "digitalis")}
         if tag:
             hints["x-canonical-private-synchronous"] = GLib.Variant("s", tag)
         flat = [s for key, label in actions for s in (key, label)]
-        reply = bus.call_sync(BUS, PATH, IFACE, "Notify",
-                              GLib.Variant("(susssasa{sv}i)", (app, 0, icon, title, body, flat, hints, expire_ms)),
+        reply = bus.call_sync(server, PATH, IFACE, "Notify",
+                              GLib.Variant("(susssasa{sv}i)", (subject or "Digitalis", 0, icon, title, body, flat, hints, expire_ms)),
                               GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
         nid = reply.unpack()[0]
-        end = time.monotonic() + wait
-        while "key" not in answer:
-            left = end - time.monotonic()
-            if left <= 0:
-                break
-            timer = GLib.timeout_source_new(int(min(left, 1.0) * 1000) + 1)
-            timer.set_callback(lambda *_: False)
-            timer.attach(ctx)
+        timer = GLib.timeout_source_new(max(0, int(wait * 1000)))
+        timer.set_callback(lambda *_: answer.setdefault("late", "") and False)
+        timer.attach(ctx)
+        while not answer:
             ctx.iteration(True)
-            timer.destroy()
-        if "key" not in answer:              # nobody answered in time: don't leave a question nobody hears
-            bus.call_sync(BUS, PATH, IFACE, "CloseNotification", GLib.Variant("(u)", (nid,)),
+        timer.destroy()
+        # Nobody answered in time, so close a question that nothing waits for.
+        if "key" not in answer:
+            bus.call_sync(server, PATH, IFACE, "CloseNotification", GLib.Variant("(u)", (nid,)),
                           None, Gio.DBusCallFlags.NONE, 2000, None)
         return answer.get("key")
     except GLib.Error:

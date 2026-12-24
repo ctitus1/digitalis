@@ -1,54 +1,47 @@
-"""The tiled windows of a workspace as panes with lines between them: what an edge drag moves and
-what "even out" (a double-click on a gap, Super+=, `digitalis equalize`) sets, shared by zones.py
-and bin/digitalis.
+"""The tiled windows of a workspace as panes with lines between them, for dragging an edge.
 
-Hyprland's dwindle layout is a binary tree of splits, and its IPC shows none of it: only where the
-windows are. Two things are worked out from that:
+It also evens tiles out (equalize), for zones.py and lib/digitalis/windows.py. Hyprland tells where
+the windows are, and nothing of the tree of splits in its dwindle layout. Two things follow:
 
-  the panes   Cutting the windows' frames with full-length gaps, across and then down, gives rows
-              and columns that nest (Split). Side-by-side splits nested in each other come out as
-              one row, which is what evening out wants: three windows in a row get a third each,
-              and a pane that is split the other way counts as one.
-  the levers  The only request that moves a split is a resize of a window (resizewindowpixel), and
-              Hyprland then moves the nearest split above that window on that axis (DwindleLayout
-              ::resizeActiveWindow with no corner; +N px always moves the line by +N). Which line
-              that is depends on the tree, so it is asked: each window is resized by a few px, the
-              windows read, and the resize undone, all in one batch, which Hyprland answers
-              without drawing a frame in between (probe). A window that turns out to move the line
-              at its own right or left edge is that line's lever (Lever).
+- The panes: the windows' frames are cut into rows and columns at every gap of full length (Split).
+  Splits side by side in each other become one row, so three windows in a row get a third each. A
+  pane that is split the other way counts as one.
+- The levers: only a resize of a window moves a split, and which one depends on the tree. So each
+  window is resized a little and back within one request, which Hyprland answers without drawing
+  (probe). A window whose own edge moves the whole way is the lever of the line there (Lever).
 
-A split whose two sides are both splits the same way (four columns made as two pairs) has no such
-window. Evening out reaches it by turning one side's split for the length of a batch (pry): its
-window then answers for the split above. An edge drag leaves that case to Hyprland's own resize.
+Floating windows have no part in this, and a tab group is one pane. A workspace with a fullscreen or
+maximised window is left alone. A pseudotiled window keeps its size and is never a lever, because
+Hyprland resizes it by the pointer.
 
-Floating windows are not part of this; a workspace with a fullscreen or maximized window is left
-alone; a tab group is one pane; a pseudotiled window keeps its size (its pane is resized around
-it) and is never used as a lever (Hyprland resizes a pseudotiled window itself, by the pointer).
+docs/decisions/0028-moving-one-line.md has the reasons and the difficult cases.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import time
 
-from place import Geo, area, has_bar, hj, hypr, logical, option, ours_to_place
+from place import BEHIND, Geo, above, area, ask, hj, hypr, logical, option, ours_to_place, xpopup
 
 PROBE = 8               # px a probe moves a line
-ROUNDS = 6              # looks an evening-out may take (a line is exact once those above it are)
-FLOAT_MIN = (120, 60)   # an edge drag makes a floating window no smaller (its own minimum isn't told)
-EDGES_NS = "digitalis-edges"                    # our own layer over the edges (edges.py): no panel
+# Rounds that evening out may take. A line is exact only once those above it in the tree are.
+ROUNDS = 6
+# An edge drag makes no floating window smaller. Hyprland doesn't tell a window's own minimum.
+FLOAT_MIN = (120, 60)
+EDGES_NS = "digitalis-edges"                    # the surface of edges.py, which is no panel
 
 
 def bar_of(k: dict, g: Geo) -> float:
-    """The height of a window's title bar (none where the plugin leaves it bare: place.has_bar)."""
-    return g.bar if has_bar(k) else 0
+    """Return the height of a window's title bar with its group's tabs, which are no edge."""
+    return above(k, g)
 
 
 def no_warps() -> tuple[list[str], list[str]]:
-    """The keywords that keep the pointer still while a batch moves focus, and those that put
-    cursor:no_warps back as it was; none when it couldn't be read (a value we don't know is never
-    "restored")."""
+    """Return requests that keep the pointer still while focus moves, and those that undo that.
+
+    Both are empty if cursor:no_warps couldn't be read: a guess is never restored.
+    """
     nw = option("cursor:no_warps", None)
     if nw is None:
         return [], []
@@ -56,7 +49,7 @@ def no_warps() -> tuple[list[str], list[str]]:
 
 
 def frame_time() -> float:
-    """One frame of the fastest monitor, in s: an edge drag asks no more often than it can be drawn."""
+    """Return one frame of the fastest screen in seconds. An edge drag asks no more often."""
     rates = [m.get("refreshRate") or 60 for m in hj("monitors") or []]
     return 1 / max(30.0, max(rates, default=60.0))
 
@@ -65,14 +58,19 @@ def frame_time() -> float:
 _geo: tuple[float, Geo] | None = None
 
 
-GRAB_IN = 8             # px of a terminal's padding that are edge to grab (never more than half the padding)
-GRAB_ANY = 5            # px inside any other window's edge that are (a scrollbar there is 12-15 px wide: two thirds stay)
-GRAB_BAR = 4            # ... and of the top of its title bar (the buttons and the title sit lower)
-CORNER = (0.25, 40, 96, 1 / 3)   # a corner's share of a side from each end: a quarter, 40 to 96 px, a third at most
+# How many px inside a window a press still takes its edge. GRAB_IN is for a terminal's padding, and
+# at most half of that. GRAB_ANY is for other windows: a scrollbar is 12 to 15 px wide, so two
+# thirds of it stay. GRAB_BAR is for the top of a title bar, above its buttons and text.
+GRAB_IN = 8
+GRAB_ANY = 5
+GRAB_BAR = 4
+# A corner takes this share of a side from each end, at least 40 and at most 96 px, and never more
+# than a third.
+CORNER = (0.25, 40, 96, 1 / 3)
 
 
 def term_pad() -> tuple[int, int, int]:
-    """(x, y, title bar) px of a terminal that are edge: from the padding its text keeps."""
+    """Return how far edges reach into a terminal, in px: (sides, top and bottom, title bar)."""
     try:
         import tomllib
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "palette", "spec.toml"), "rb") as f:
@@ -87,12 +85,14 @@ def corner_len(n: float) -> float:
     return min(max(n * share, lo), hi, n * most)
 
 
-def geo() -> Geo:
-    """Gaps, border and title bar, how far outside a window a press still takes its edge (reach,
-    Hyprland's own border grab area) and how far inside a terminal (pad); read every few seconds
-    (the gaps can be turned off)."""
+def geo(age: float = 3) -> Geo:
+    """Return the gaps, border and title bar, read again if they are `age` seconds old.
+
+    `reach` is how far outside a window a press takes its edge, as in Hyprland, and `pad` is
+    term_pad(). The gaps and the layout can change without an event.
+    """
     global _geo
-    if _geo is None or time.monotonic() - _geo[0] > 3:
+    if _geo is None or time.monotonic() - _geo[0] >= age:
         g = Geo()
         g.reach = g.border + option("general:extend_border_grab_area", 15)
         g.pad = term_pad()
@@ -100,23 +100,12 @@ def geo() -> Geo:
     return _geo[1]
 
 
-def ask(*cmds: str) -> list:
-    """One batch; the JSON answers in order (a dispatcher's "ok" is skipped)."""
-    out = []
-    for part in hypr("[[BATCH]]" + ";".join(cmds)).split("\n\n\n"):
-        part = part.strip()
-        if part[:1] in "[{" and part:
-            try:
-                out.append(json.loads(part))
-            except ValueError:
-                pass
-    return out
-
-
 def resize(addr: str, axis: int, dx: int, room: float) -> list[str]:
-    """Requests that move a window's line by dx. Hyprland refuses a resize that would leave the
-    window under 1 px, even when the window is on the side that grows: taken in steps under its
-    size (room), each of which the next can count on."""
+    """Return the requests that move a window's line by dx.
+
+    Hyprland refuses a resize to under 1 px, even for a window on the side that grows. So a negative
+    dx goes in steps smaller than the window, whose size is `room`.
+    """
     out, left = [], int(dx)
     room = max(4, int(room))
     while left:
@@ -124,21 +113,23 @@ def resize(addr: str, axis: int, dx: int, room: float) -> list[str]:
         out.append("dispatch resizewindowpixel " + (f"{step} 0" if axis == 0 else f"0 {step}") + f",address:{addr}")
         left -= step
         if step < 0:
-            room -= step                    # the window that grows as its line goes back
+            room -= step                    # the window grows as its line moves back
         if len(out) > 40:
             break
     return out
 
 
 # ── the windows ───────────────────────────────────────────────────────────────────────────────
-TERMS = re.compile(r"ghostty|kitty|terminator|^digitalis\.", re.I)   # classes of terminals (and ours: all terminals)
+TERMS = re.compile(r"ghostty|kitty|terminator|^digitalis\.", re.I)   # digitalis.* windows are terminals too
 TERM_COMMS = ("ghostty", "kitty", "terminator")
 _comm: dict[int, str] = {}
 
 
 def is_term(k: dict) -> bool:
-    """A terminal: by its class, or by the program it belongs to (a terminal started under
-    another class, as `ghostty --class=...`)."""
+    """Return whether this is a terminal, by its class or by its program.
+
+    The program counts for one with a class of its own (`ghostty --class=…`).
+    """
     if TERMS.search(k.get("class") or ""):
         return True
     pid = k.get("pid") or 0
@@ -154,12 +145,12 @@ def is_term(k: dict) -> bool:
 
 
 class Leaf:
-    """A window: s its surface, f its frame (border and title bar), k its core: what a press is
-    the window's own on, title bar included. All (x0, y0, x1, y1). The core is the surface and
-    the bar less a band along each side that is edge to grab, so that two windows 12 px apart
-    have more than those 12 px between them: GRAB_ANY px of any window (thin enough to leave a
-    scrollbar on the edge its use), more of a terminal, whose text keeps a padding from the
-    edge (Geo.pad, from palette/spec.toml), and the top GRAB_BAR px of a title bar."""
+    """A window as the rectangles `s`, `f` and `k`, each (x0, y0, x1, y1).
+
+    `s` is its surface, and `f` its frame with border and title bar. `k` is the part where a press
+    is the window's own. That is the surface and the title bar without the bands that count as edge
+    (GRAB_IN, GRAB_ANY, GRAB_BAR). Without `inset` there are no such bands.
+    """
     __slots__ = ("addr", "s", "f", "k", "pseudo")
 
     def __init__(self, k: dict, g: Geo, inset: bool = True):
@@ -180,7 +171,7 @@ def shown(clients: list, ws: int) -> list[dict]:
 
 
 def leaves(clients: list, ws: int, g: Geo) -> list[Leaf] | None:
-    """The workspace's tiled windows; None when one of its windows fills the screen over them."""
+    """Return the workspace's tiled windows, or None if a window fills the screen over them."""
     ks = shown(clients, ws)
     if any(int(k.get("fullscreen") or 0) for k in ks):
         return None
@@ -188,7 +179,7 @@ def leaves(clients: list, ws: int, g: Geo) -> list[Leaf] | None:
 
 
 def workspace_at(mons: list, p: tuple | None = None) -> tuple[dict | None, int | None]:
-    """The monitor under a point (or the focused one) and the workspace it shows on top."""
+    """Return the screen under a point, or the focused one, and the workspace in front there."""
     m = None
     if p:
         m = next((m for m in mons or [] if m["x"] <= p[0] < m["x"] + logical(m)["lw"]
@@ -201,8 +192,10 @@ def workspace_at(mons: list, p: tuple | None = None) -> tuple[dict | None, int |
 
 
 def work_area(m: dict, ws: int, ls: list[Leaf], g: Geo) -> tuple[float, float, float, float]:
-    """The root pane: the monitor less the bar and outer gaps. A special workspace is drawn
-    smaller: there, what its windows cover."""
+    """Return the root pane: the screen without the bar and the outer gaps.
+
+    A special workspace is drawn smaller, so there it is what its windows cover.
+    """
     if ws is not None and ws < 0 and ls:
         return (min(l.f[0] for l in ls), min(l.f[1] for l in ls), max(l.f[2] for l in ls), max(l.f[3] for l in ls))
     x, y, w, h = area(m, g)
@@ -211,9 +204,11 @@ def work_area(m: dict, ws: int, ls: list[Leaf], g: Geo) -> tuple[float, float, f
 
 # ── the panes ─────────────────────────────────────────────────────────────────────────────────
 class Split:
-    """Panes in a row (axis 0) or a column (axis 1): edges are the n + 1 coordinates along the
-    axis (the box's two ends and the lines between), panes a Split, a Leaf or a list (windows no
-    full-length gap separates: left as they are)."""
+    """Panes in a row (axis 0) or a column (axis 1).
+
+    `edges` has the n + 1 positions along the axis: both ends of the box and the lines between the
+    panes. A pane is a Split, a Leaf, or a list of windows that no gap of full length divides.
+    """
     __slots__ = ("axis", "box", "edges", "panes")
 
     def __init__(self, axis, box, edges, panes):
@@ -233,8 +228,11 @@ def _groups(ls: list[Leaf], a: int) -> list[list[Leaf]]:
 
 
 def _between(g1: list[Leaf], g2: list[Leaf], a: int, gi: float) -> float:
-    """The line between two groups: half a gap past the frames before it (the side that has no
-    title bar to guess at); a pseudotiled window's frame is not at its pane's edge."""
+    """Return the line between two groups: half a gap past the frames before it.
+
+    That side has no title bar to guess. The frame of a pseudotiled window isn't at the edge of its
+    pane, so it doesn't count if there is another.
+    """
     if not any(l.pseudo for l in g1):
         return max(l.f[a + 2] for l in g1) + gi
     if not any(l.pseudo for l in g2):
@@ -259,8 +257,10 @@ def build(ls: list[Leaf], box: tuple, gi: float):
 
 
 def even(node, target: tuple, out: list) -> list:
-    """Every line of the tree with where it is and where it belongs when each row and column is
-    shared out evenly: (axis, now, wanted, (start, end) of the line across the axis)."""
+    """Append each line of the tree with its place and its even place to `out`, and return it.
+
+    An entry is (axis, now, wanted, (start, end) of the line across the axis).
+    """
     if not isinstance(node, Split):
         return out
     a, b, n = node.axis, 1 - node.axis, len(node.panes)
@@ -276,10 +276,12 @@ def even(node, target: tuple, out: list) -> list:
 
 # ── the levers ────────────────────────────────────────────────────────────────────────────────
 class Lever:
-    """A window whose resize moves a line: the one at its far (right, bottom) or near edge. Its
-    line runs along `members`, the windows the probe moved. turn: only with its own split turned
-    for the batch (pry); the line is then the one past that split (its windows are `members`), on
-    the far or the near side."""
+    """A window whose resize moves a line: the line at its far (right, bottom) or near edge.
+
+    `members` are the windows that moved in the probe, and the line runs along them. With `turn`,
+    it only works while the window's own split is turned (pry). The line is then the one past that
+    split, and `members` are the windows in the split.
+    """
     __slots__ = ("axis", "addr", "far", "members", "moved", "turn")
 
     def __init__(self, axis, addr, far, members, moved, turn=False):
@@ -299,8 +301,11 @@ class Lever:
 
 
 def probe(ls: list[Leaf], g: Geo, pairs: list[tuple[Leaf, int]], sign: int = 1) -> list[Lever]:
-    """Resize each (window, axis) by PROBE px and back, reading the windows in between: one batch,
-    no frame drawn. A window whose own far or near edge went the whole way is a lever."""
+    """Resize each (window, axis) by PROBE px and back, and return the levers among them.
+
+    One batch does it, so no frame is drawn. A lever is a window whose own far or near edge moved
+    the whole way.
+    """
     if not pairs:
         return []
     cmds, d = [], sign * PROBE
@@ -308,7 +313,8 @@ def probe(ls: list[Leaf], g: Geo, pairs: list[tuple[Leaf, int]], sign: int = 1) 
         cmds += resize(l.addr, a, d, l.s[a + 2] - l.s[a]) + ["j/clients"] + resize(l.addr, a, -d, l.s[a + 2] - l.s[a] + abs(d))
     res = [r for r in ask(*cmds) if isinstance(r, list)]
     by, out = {l.addr: l for l in ls}, []
-    for (l, a), cl in zip(pairs, res, strict=False):      # (an answer short: those pairs found nothing)
+    # If answers are missing, those pairs found nothing.
+    for (l, a), cl in zip(pairs, res, strict=False):
         moved = {}
         for k in cl:
             o = by.get(k.get("address"))
@@ -327,9 +333,11 @@ def probe(ls: list[Leaf], g: Geo, pairs: list[tuple[Leaf, int]], sign: int = 1) 
 
 
 def levers(ls: list[Leaf], g: Geo, axes=(0, 1)) -> list[Lever]:
-    """Every line a window of the workspace can move, once each. A split already at its limit
-    (a pane at 5 % or 95 %) doesn't answer a probe that pushes further: those are asked the
-    other way."""
+    """Return a lever for each line that a window of the workspace can move, once each.
+
+    A split at its limit, 5 or 95 %, doesn't answer a push further. So the windows without an answer
+    are probed the other way.
+    """
     solid = [l for l in ls if not l.pseudo]
     pairs = [(l, a) for l in solid for a in axes]
     found = probe(ls, g, pairs)
@@ -350,7 +358,7 @@ def levers(ls: list[Leaf], g: Geo, axes=(0, 1)) -> list[Lever]:
 
 
 def on_line(levs: list[Lever], by: dict, gi: float, a: int, c: float, span: tuple) -> list[tuple[Lever, float]]:
-    """The levers whose lines are part of this one (two splits can meet in one straight line)."""
+    """Return the levers whose lines are a part of this one: two splits can meet in one line."""
     out = []
     for v in levs:
         if v.axis != a or v.addr not in by:
@@ -362,11 +370,12 @@ def on_line(levs: list[Lever], by: dict, gi: float, a: int, c: float, span: tupl
 
 
 def pry(ls: list[Leaf], g: Geo, levs: list[Lever], a: int, c: float, span: tuple, focused: str | None) -> Lever | None:
-    """A lever for a line no window moves: both sides of its split are splits the same way. Turn
-    one side's split (togglesplit acts on the focused window's own split, so that window is
-    focused for the batch, the pointer left where it is) and its window answers for the split
-    above; whether that is our line is asked like any probe, with the split turned back in the
-    same batch."""
+    """Return a lever for a line that no window moves, or None.
+
+    Both sides of such a split are split the same way. With the split of one side turned, its window
+    answers for the split above. This turns it, probes, and turns it back, all in one batch.
+    togglesplit acts on the focused window, so the window has focus meanwhile.
+    """
     by, b = {l.addr: l for l in ls}, 1 - a
     still, back = no_warps()
     for v in levs:
@@ -376,17 +385,16 @@ def pry(ls: list[Leaf], g: Geo, levs: list[Lever], a: int, c: float, span: tuple
         s = v.span(by)
         ms = [by[m] for m in v.members if m in by]
         lo, hi = min(m.f[a] for m in ms) - g.gi, max(m.f[a + 2] for m in ms) + g.gi
-        own = abs(l.f[b] - s[0]) <= 2 and abs(l.f[b + 2] - s[1]) <= 2      # the split is the window's own
+        # Whether the split is the window's own.
+        own = abs(l.f[b] - s[0]) <= 2 and abs(l.f[b + 2] - s[1]) <= 2
         if not own or s[0] < span[0] - 3 or s[1] > span[1] + 3 or (abs(hi - c) > 3 and abs(lo - c) > 3):
             continue
         other = [o for o in ls if o.addr not in v.members and (abs(o.f[a] - g.gi - c) <= 3 or abs(o.f[a + 2] + g.gi - c) <= 3)]
         if not other:
             continue
         room = l.s[a + 2] - l.s[a]
-        res = ask(*still, f"dispatch focuswindow address:{l.addr}", "dispatch layoutmsg togglesplit",
-                  *resize(l.addr, a, PROBE, room), "j/clients", *resize(l.addr, a, -PROBE, room + PROBE),
-                  "dispatch layoutmsg togglesplit", *([f"dispatch focuswindow address:{focused}"] if focused else []),
-                  *back)
+        res = ask(*still, *turned(l.addr, focused, "dispatch layoutmsg togglesplit", *resize(l.addr, a, PROBE, room),
+                                  "j/clients", *resize(l.addr, a, -PROBE, room + PROBE)), *back)
         cl = next((r for r in res if isinstance(r, list)), [])
         now = {k["address"]: Leaf(k, g) for k in cl if k.get("address") in by}
         o = other[0]
@@ -402,31 +410,45 @@ def pull(v: Lever, by: dict, dx: int, focused: str | None, warps: tuple[list[str
     if not v.turn:
         return cmds
     still, back = warps
-    return [*still, f"dispatch focuswindow address:{l.addr}", "dispatch layoutmsg togglesplit",
-            *cmds, "dispatch layoutmsg togglesplit", *([f"dispatch focuswindow address:{focused}"] if focused else []),
-            *back]
+    return [*still, *turned(l.addr, focused, "dispatch layoutmsg togglesplit", *cmds), *back]
+
+
+def turned(addr: str, focused: str | None, *cmds: str) -> list[str]:
+    """Return `cmds` with requests around them that turn the split of the window at `addr`.
+
+    togglesplit acts on the focused window, so the window gets focus, and `focused` gets it back.
+    Meanwhile the tag BEHIND keeps its border unlit (place.hop). The focused window needs neither:
+    the tag would fade its lit border out and in again.
+    """
+    if addr == focused:
+        return [*cmds, "dispatch layoutmsg togglesplit"]
+    return [f"dispatch tagwindow +{BEHIND} address:{addr}", f"dispatch focuswindow address:{addr}", *cmds,
+            "dispatch layoutmsg togglesplit", *([f"dispatch focuswindow address:{focused}"] if focused else []),
+            f"dispatch tagwindow -{BEHIND} address:{addr}"]
 
 
 # ── even out ──────────────────────────────────────────────────────────────────────────────────
 def equalize(p: tuple | None = None) -> str:
-    """Share every row and column of a workspace's tiled windows out evenly: the workspace under
-    the point, or the focused one. Returns a word on what was done."""
-    g = geo()
+    """Share out each row and column of a workspace evenly, and return what was done in words.
+
+    It is the workspace under the point `p`, or the focused one.
+    """
+    g = geo(0)
     if not g.dwindle:
-        return "the layout isn't dwindle: nothing to even out"
+        return "Only Hyprland's dwindle layout can be evened out, and another one is in use."
     res = ask("j/monitors", "j/clients", "j/activewindow")
     if len(res) < 2:
-        return "no answer"
+        return "Hyprland didn't say where the windows are. Nothing moved."
     mons, clients = res[0], res[1]
     focused = (res[2] if len(res) > 2 and isinstance(res[2], dict) else {}).get("address")
     m, ws = workspace_at(mons, p)
     if not m:
-        return "no monitor"
+        return "No screen has the focus. Click a window on the one you mean."
     ls = leaves(clients, ws, g)
     if ls is None:
-        return "a window fills the screen"
+        return "A window fills the screen, so the tiles behind it stay as they are."
     if len(ls) < 2:
-        return "nothing to even out"
+        return "There aren't two tiled windows here to even out."
     levs = levers(ls, g)
     warps, pried, moved, left = no_warps(), set(), 0, 0
     for _ in range(ROUNDS):
@@ -457,12 +479,13 @@ def equalize(p: tuple | None = None) -> str:
         ls = leaves(cl, ws, g) if cl is not None else None
         if not ls:
             break
-    return ("evened out" if moved else "already even") + (f" ({left} line{'s' if left != 1 else ''} could not be moved)" if left else "")
+    return (f"{left} split{'s' if left != 1 else ''} wouldn't move, so the tiles aren't quite even." if left else
+            "Evened out the tiles" if moved else "The tiles were already even")
 
 
 # ── where a press landed ──────────────────────────────────────────────────────────────────────
 def look() -> tuple:
-    """The pointer, the windows, the monitors and the layers, from one request."""
+    """Return the pointer, the windows, the screens and the layers, from one request."""
     res = ask("j/cursorpos", "j/clients", "j/monitors", "j/layers")
     if len(res) < 4 or not isinstance(res[0], dict) or "x" not in res[0]:
         return None, [], [], {}
@@ -478,9 +501,11 @@ SHAPE = {"l": "w-resize", "r": "e-resize", "t": "n-resize", "b": "s-resize",
 
 
 def sides_of(l: Leaf, p: tuple) -> str:
-    """The side or corner of a window a point outside its core is at: "l", "tr", ... A corner
-    reaches corner_len along each side from the end, so most of a short side is corner and the
-    middle half of a long one is edge."""
+    """Return which side or corner of a window a point outside its core is at: "l", "tr" and so on.
+
+    A corner reaches corner_len() along each side. A short side is mostly corner, and the middle
+    half of a long one is edge.
+    """
     k = l.k
     le, ri, up, dn = p[0] < k[0], p[0] >= k[2], p[1] < k[1], p[1] >= k[3]
     cx, cy = corner_len(k[2] - k[0]), corner_len(k[3] - k[1])
@@ -490,9 +515,11 @@ def sides_of(l: Leaf, p: tuple) -> str:
 
 
 class Scene:
-    """The windows, monitors and layers of one look, sorted once: hit answers for any point of it.
-    inset: terminals give up the outer part of their padding as edge (when our surface is over
-    it to take the press: edges.py)."""
+    """The windows, screens and layers of one look, for answers about any point.
+
+    With `inset`, the bands inside windows count as edge. They do only while the surface of edges.py
+    is over them to take the press.
+    """
 
     def __init__(self, clients: list, mons: list, layers: dict, g: Geo, inset: bool = True):
         self.g, self.mons = g, [logical(m) for m in mons or []]
@@ -507,8 +534,13 @@ class Scene:
             if any(int(k.get("fullscreen") or 0) for k in ks):
                 self.by[m["id"]] = None
                 continue
-            # from the top down: Hyprland lists its windows from the bottom up (the focused one need
-            # not be on top: the pointer focuses a window without raising it), pinned ones above the rest
+            # An X11 app's menu over an edge gets the click, as a panel does.
+            self.panels += [(*k["at"], k["at"][0] + k["size"][0], k["at"][1] + k["size"][1]) for k in clients or []
+                            if (k.get("workspace") or {}).get("id") == ws and k.get("mapped", True) and not k.get("hidden")
+                            and xpopup.is_popup(k)]
+            # From the top down: Hyprland lists windows from the bottom up. The focused one needn't
+            # be on top, because the pointer focuses a window without raising it. Pinned ones are
+            # above the rest.
             order = {k["address"]: i for i, k in enumerate(clients or [])}
             floats = [(k, Leaf(k, g, inset)) for k in sorted((k for k in ks if k.get("floating")),
                                                               key=lambda k: (not k.get("pinned"), -order.get(k["address"], 0)))]
@@ -517,8 +549,10 @@ class Scene:
             self.by[m["id"]] = (ws, floats, ls, box)
 
     def floats_overlap(self) -> bool:
-        """Do two floating windows overlap anywhere? Only then does a focus change (which raises
-        one) change where a press is whose."""
+        """Return whether two floating windows overlap.
+
+        Only then does a change of focus, which raises one, change whose edge is on top.
+        """
         for got in self.by.values():
             fs = [l.f for _k, l in got[1]] if got else []
             for i, a in enumerate(fs):
@@ -528,13 +562,15 @@ class Scene:
         return False
 
     def ring(self, l: Leaf) -> tuple:
-        """Where a press near a window is on its edge, core excepted: reach px out from the frame's inside."""
+        """Return the outer limit of a window's edge, which begins at the core (Leaf)."""
         r = self.g.reach
         return (l.s[0] - r, l.f[1] + self.g.border - r, l.s[2] + r, l.s[3] + r)
 
     def slot(self, l: Leaf, box: tuple) -> tuple:
-        """A tiled window's share of the screen: its frame and half of each gap to a neighbour
-        (the outer gaps are no one's)."""
+        """Return a tiled window's frame with half of each gap to a neighbour.
+
+        The outer gaps belong to no window.
+        """
         gi = self.g.gi
         return (l.f[0] - gi * (l.f[0] > box[0]), l.f[1] - gi * (l.f[1] > box[1]),
                 l.f[2] + gi * (l.f[2] < box[2]), l.f[3] + gi * (l.f[3] < box[3]))
@@ -553,13 +589,14 @@ class Scene:
         if any(_in(l.k, p) for l in ls):
             return None
         own = next((l for l in ls if _in(self.slot(l, box), p)), None)
-        if own is None:                                     # an outer gap: the window it runs along
+        if own is None:                                     # an outer gap belongs to the window along it
             own = min((l for l in ls if _in(self.ring(l), p)), default=None,
                       key=lambda l: max(l.f[0] - p[0], p[0] - l.f[2] + 1, l.f[1] - p[1], p[1] - l.f[3] + 1))
         if own is None or not _in(self.ring(own), p):
             return None
         lines, sides = [], ""
-        for c in sides_of(own, p):                          # the lines at those sides of it, where a neighbour is across
+        # The lines at those sides that have a neighbour across.
+        for c in sides_of(own, p):
             a, far = (0 if c in "lr" else 1), c in "rb"
             b = 1 - a
             edge = own.f[a + 2] + 2 * g.gi if far else own.f[a] - 2 * g.gi
@@ -576,12 +613,13 @@ class Scene:
                 "live": _in(own.f, p) and not _in((own.s[0], own.f[1] + g.border, own.s[2], own.s[3]), p)}
 
     def shape(self, p: tuple) -> str | None:
-        """The cursor for a point where a press is ours: the edge or corner that will move, as
-        Bibata's fans (one family: an edge's fan and bar, a corner's fan and bracket). On the
-        line between two tiled windows it is the fan of the window whose half of the gap the
-        pointer is in, as Hyprland's own was. "default" on a border at the outside of the tiled
-        windows, where Hyprland would show an edge's fan and there is no line to move; None
-        where a press is not ours."""
+        """Return the cursor for a point where zones takes the press, or None elsewhere.
+
+        It is the fan of the edge or corner that will move. On a line between two tiled windows, it
+        is that of the window whose half of the gap the pointer is in, as in Hyprland. It is
+        "default" on an outer border of the tiled windows, where Hyprland would show an edge's fan
+        and there is no line to move.
+        """
         h = self.hit(p)
         if not h:
             return None
@@ -590,9 +628,11 @@ class Scene:
         return "default" if h["kind"] == "tiled" and h["live"] else None
 
     def strips(self) -> list[tuple]:
-        """Every (x0, y0, x1, y1, cursor) where shape answers: the places a press on an edge is
-        ours, cut into rectangles. The lines every test of hit compares a point with cut the
-        screen into cells it cannot tell apart inside; each cell round a window is asked once."""
+        """Return (x0, y0, x1, y1, cursor) for every place where shape() has an answer.
+
+        All positions that hit() compares a point with cut the screen into cells. Within a cell the
+        answer is the same, so each cell near a window is asked once.
+        """
         g, out = self.g, []
         for m in self.mons:
             got = self.by.get(m["id"])
@@ -635,7 +675,8 @@ class Scene:
                         run = [x0, y0, x1, y1, sh] if sh else None
                     if run:
                         out.append(tuple(run))
-        out.sort(key=lambda t: (t[0], t[2], t[4], t[1]))    # and the same down a column: one
+        # Merge those with the same cursor down a column too.
+        out.sort(key=lambda t: (t[0], t[2], t[4], t[1]))
         merged: list[list] = []
         for t in out:
             if merged and merged[-1][0] == t[0] and merged[-1][2] == t[2] and merged[-1][4] == t[4] and merged[-1][3] == t[1]:
@@ -646,27 +687,28 @@ class Scene:
 
 
 def hit(p: tuple, clients: list, mons: list, layers: dict, g: Geo, inset: bool = True) -> dict | None:
-    """What a press at p took hold of, if it is ours to see to:
-      {"kind": "float", "w": client, "sides": "l" | "r" | "t" | "b" | "tl" | "tr" | "bl" | "br"}
-          an edge or a corner of a floating window (the strip above its title bar is its top)
-      {"kind": "tiled", "ws", "sides", "lines": [{"axis", "at", "before", "after"}], "inner", "live", "leaves"}
-          a gap by a tiled window: the lines there that have a window on each side (axis 0: it
-          moves sideways), one for an edge and two for a corner, sides naming them as the
-          window's own (the window whose half of the gap the point is in); inner when there is
-          a line at all, live when Hyprland has a border of its own there
-    None: on a window, a title bar, a panel, or nowhere near an edge."""
+    """Return what a press at p took hold of, or None if zones has nothing to do with it.
+
+    {"kind": "float", "w": client, "sides": "l"} is an edge or corner of a floating window. "sides"
+    is one of the keys of SHAPE.
+
+    {"kind": "tiled", "ws", "sides", "lines", "inner", "live", "leaves"} is a gap at a tiled window.
+    "lines" has {"axis", "at", "before", "after"} for each line there with a window on both sides:
+    one for an edge, two for a corner. "sides" names them from the window whose half of the gap this
+    is. "inner" is whether there is a line, "live" whether Hyprland has a border there.
+    """
     return Scene(clients, mons, layers, g, inset).hit(p)
 
 
 # ── an edge drag ──────────────────────────────────────────────────────────────────────────────
 def drag_line(p0: tuple, h: dict, g: Geo, held, log=lambda *a: None) -> bool:
-    """A press on a line between tiled windows, or on a corner where two meet (hit's "tiled"):
-    each line follows the pointer along its own axis and nothing else moves. Hyprland's border
-    resize always takes a corner of one window, and with it whatever split bounds that window
-    the other way: so each line is moved here through its lever, to where the pointer is,
-    measured anew each time. False when a line has no lever (Hyprland's resize takes over)."""
+    """Move the lines under a press between tiled windows with the pointer, until held() is False.
+
+    Each line follows along its own axis by its lever, measured again each time, and nothing else
+    moves. False means that a line has no lever and Hyprland's own resize has taken over.
+    """
     ls, ws = h["leaves"], h["ws"]
-    hypr("dispatch mouse 0resizewindow")                    # Hyprland's own, if the press began one
+    hypr("dispatch mouse 0resizewindow")                    # end Hyprland's own, if the press began one
     moves = []
     for ln in h["lines"]:
         a, c0 = ln["axis"], ln["at"]
@@ -689,7 +731,7 @@ def drag_line(p0: tuple, h: dict, g: Geo, held, log=lambda *a: None) -> bool:
     cmds, end = [], time.monotonic() + 120
     last, pace, t_ask = False, frame_time(), 0.0
     while moves:
-        time.sleep(max(0.0, t_ask + pace - time.monotonic()))     # a look a frame at most
+        time.sleep(max(0.0, t_ask + pace - time.monotonic()))     # one look a frame at most
         t_ask = time.monotonic()
         res = ask(*cmds, "j/cursorpos", "j/clients")
         cur = next((r for r in res if isinstance(r, dict) and "x" in r), None)
@@ -711,15 +753,17 @@ def drag_line(p0: tuple, h: dict, g: Geo, held, log=lambda *a: None) -> bool:
                 ask(*cmds)
             break
         if not held() or time.monotonic() > end:
-            last = True                                 # once more: where the button came up
+            last = True                                 # once more, for where the button came up
             continue
     return True
 
 
 def drag_float(p0: tuple, h: dict, held) -> None:
-    """A press on an edge or a corner of a floating window: those sides follow the pointer, the
-    rest stays. Hyprland's own resize (begun with the press when our surface was not there to
-    take it) is ended: it takes a corner whatever was pressed."""
+    """Move the pressed sides of a floating window with the pointer, until held() is False.
+
+    First, Hyprland's own resize ends. It begins with the press if the surface of edges.py wasn't
+    there, and would take a corner.
+    """
     k, sides = h["w"], h["sides"]
     (x0, y0), (w0, h0) = k["at"], k["size"]
     a = f"address:{k['address']}"
@@ -751,7 +795,7 @@ def drag_float(p0: tuple, h: dict, held) -> None:
         if not held() or time.monotonic() > end:
             last = True
             continue
-        time.sleep(max(0.0, t_ask + pace - time.monotonic()))     # a look a frame at most
+        time.sleep(max(0.0, t_ask + pace - time.monotonic()))     # one look a frame at most
 
 
 if __name__ == "__main__":

@@ -1,23 +1,21 @@
 # DIGITALIS · GRUB theme (colours, fonts and positions substituted by boot/generate.py).
-# The background is the boot splash's first frame (the code rain) with the menu's glass panel
-# baked in: shadow, title row, wordmark, the unlit loading bar and the key hints are part of the
-# picture (GRUB cannot blur, and its text is 1-bit). GRUB draws the rest: the entries, the
-# countdown, the lit part of the bar. Positions are pixels at @SCREEN@ (the screen it was built for:
-# install/boot.sh sets GRUB_GFXMODE to exactly that, so the picture is 1:1).
+# The background is the boot splash's first frame with the menu's glass panel baked in: shadow, title
+# row, wordmark, unlit loading bar and key hints. GRUB draws the entries, the countdown and the lit
+# part of the bar. Positions are pixels at @SCREEN@. install/boot.sh sets GRUB_GFXMODE to that size.
 #
 # ORDER MATTERS: GRUB paints these components in reverse, the last one in this file first
 # (gui_canvas.c adds each at the head of its list). So the top-most comes first here: the bar's
-# mask above the bar. Listed the other way round, the bar is a plain 28 px slab.
+# mask above the bar. In the other order the bar has no gaps.
 title-text: ""
 desktop-image: "background.png"
 desktop-image-scale-method: "stretch"
 desktop-color: "@BG@"
 terminal-font: "@MONO_FONT@"
-# the terminal (after an entry is picked, the e / c screens, and the moment before Linux starts): a
-# clear box over terminal.png, set by /etc/grub.d/05_digitalis, which is the splash's first frame
-# cut to exactly this box. The terminal draws its picture from the box's corner, so the box is
-# given in pixels (a percentage is rounded by GRUB's fixed-point sums, and a stretched full-screen
-# picture didn't line up with the screen round it); text keeps clear of the screen's edge
+# The terminal shows after an entry is picked and on the e and c screens. Its box is clear, over the
+# picture that /etc/grub.d/05_digitalis sets: terminal.png, or loading.png once an entry starts.
+# Both are the first frame cut to exactly this box, because the terminal draws its picture from the
+# box's corner. The box is in pixels: GRUB rounds percentages, and the picture would then be out of
+# line with the background.
 terminal-box: "term_*.png"
 terminal-left: "@TERM_X@"
 terminal-top: "@TERM_Y@"
@@ -25,14 +23,12 @@ terminal-width: "@TERM_W@"
 terminal-height: "@TERM_H@"
 terminal-border: "0"
 
-# The loading bar: the desktop's meter, slanted segments with a gap between them. GRUB stretches a
-# bar's centre piece and never draws a bar less than 28 px tall, so it cannot draw segments:
-#  - the bar is a strip in the middle of its 28 px box (bar_n / bar_s are clear) with slanted end
-#    pieces (bar_w / bar_e); the highlight is the same in the accent, laid over it from the left
-#    edge (highlight_overlay), so the lit part ends on the slant;
-#  - bar_mask.png, above it, is the panel's own pixels with the segments cut out as holes, which
-#    puts the gaps in. If the mask ever lay under the bar instead, the bar would still be a slanted
-#    strip that fills, only without gaps.
+# The loading bar looks like the desktop's meter: slanted segments with gaps. GRUB stretches a bar's
+# centre piece and never draws a bar less than 28 px tall, so it can't draw segments.
+#  - The bar is a strip in the middle of its 28 px box (bar_n and bar_s are clear) with slanted end
+#    pieces (bar_w and bar_e). The highlight is the same in the accent and lies over it from the left
+#    edge (highlight_overlay), so the lit part ends on the slant.
+#  - bar_mask.png lies above it: the panel's own pixels with the segments cut out as holes.
 + image {
     left = @BAR_X@
     top = @BOX_Y@
@@ -59,12 +55,11 @@ terminal-border: "0"
     align = "right"
     text = "STARTING IN %d S"
     font = "@SMALL_FONT@"
-    color = "@FG@"
+    color = "@DIM@"
 }
 
-# the entries, on the baked panel (no box of its own). item_padding is 0 so the rows span the
-# list; the text starts where the selection's left piece (select_w.png) ends. Five rows show; with
-# more entries GRUB draws the thin scrollbar at the list's right edge, and only then.
+# The entries, on the baked panel. item_padding is 0, so the rows span the list, and the text starts
+# where select_w.png ends. Five rows show. With more entries, GRUB draws the scrollbar.
 + boot_menu {
     left = @MENU_X@
     top = @MENU_Y@
@@ -81,11 +76,12 @@ terminal-border: "0"
     icon_width = 0
     icon_height = 0
     item_icon_space = 0
-    # in the list's own box ("center"): the default east slice is the menu box's right border,
-    # which this list doesn't have, so a scrollbar there would be drawn outside it, unseen
+    # Put the scrollbar in the list's own box. The default slice, east, is the menu box's right
+    # border. This list has none, so the scrollbar would be outside it and not visible.
     scrollbar = true
     scrollbar_slice = "center"
     scrollbar_frame = "scroll_frame_*.png"
     scrollbar_thumb = "scroll_thumb_*.png"
     scrollbar_width = @SCROLL_W@
+    scrollbar_left_pad = @SCROLL_GAP@
 }

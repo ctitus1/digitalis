@@ -1,30 +1,31 @@
 /* DIGITALIS: the volume / brightness indicator (widgets/osd). Not a template: osd.py puts the
    mode's colours in front of this sheet as named colours (@dg_<token>, from palette.json) and fills
    in the three font names, so the card recolours live with the hue slider.
-   The card is the quick panels' (templates/hud.css: 3 px corners, 0.985 alpha, the slanted tab). */
+   The card is the quick panels' (templates/hud.css: 3 px corners, 0.985 alpha, the slanted tab, the
+   shadow in the shadow token) with the menu card's head (templates/menu.css: 30 px, a 7 px tab). */
 window.osd-win { background: transparent; }
 
 .osd {
   background: alpha(@dg_bg_alt, 0.985);
   border: 1px solid @dg_border_strong;
   border-radius: 3px;
-  box-shadow: 0 10px 26px rgba(0,0,0,0.45);
+  box-shadow: 0 14px 34px alpha(@dg_shadow, 0.5);
   color: @dg_fg;
 }
-.osd-head { min-height: 28px; padding-right: 14px; }
+.osd-head { min-height: 30px; padding-right: 14px; }
 .osd-tab {
   font-family: "{{fonts.display}}";
   font-weight: 600;
   letter-spacing: 3px;
   font-size: 11.5px;
   color: @dg_on_primary;
-  padding: 6px 30px 6px 14px;
-  background-image: linear-gradient(110deg, @dg_primary_fill 86%, transparent 86%);
+  padding: 7px 30px 7px 14px;
+  background-image: linear-gradient(110deg, @dg_primary_fill calc(100% - 11px), transparent calc(100% - 11px));
 }
-/* the figure: mono, so it keeps its place as it counts. Medium: at the 1.25 scale Regular's
-   horizontal strokes render thin (templates/hud.css, .hud-frame) */
+/* The figure is in the mono font, so that it stays in place as it counts. Regular's horizontal
+   strokes are too thin at a scale of 1.25 (.hud-frame in templates/hud.css), so it is Medium. */
 .osd-value { font-family: "{{fonts.mono}}"; font-weight: 500; font-size: 12px; color: @dg_fg; }
-/* a word instead (MUTED, ON, OFF, LIVE): the labels' tracked caps */
+/* A word in its place (MUTED, ON, OFF, LIVE) is in the spaced capitals of the labels. */
 .osd.word .osd-value {
   font-family: "{{fonts.display}}";
   font-weight: 600;
@@ -32,8 +33,27 @@ window.osd-win { background: transparent; }
   font-size: 11px;
 }
 .osd-body { border-top: 1px solid @dg_border; padding: 11px 14px; }
-/* off (muted, caps lock off): dim. osd.py draws the meter (slanted segments) and dims it too */
+/* Muted, or caps lock off. osd.py dims the meter, which it draws. */
 .osd.off .osd-value { color: @dg_fg_dim; }
-/* worth a second look (louder than 100 %: the meter is full and the figure says by how much;
-   caps lock on): the figure in the warning colour */
+/* Over 100 %, where the meter is full and only the figure tells how loud, or caps lock on. */
 .osd.warn .osd-value { color: @dg_warn; }
+.osd-model { font-family: "{{fonts.ui}}"; font-size: 12px; color: @dg_fg_dim; }
+
+/* Super+P: the choices for a second screen, as a list in the menus (templates/menu.css). The
+   selection has the accent bar. What is on now has accent text and a check. */
+.osd-list { border-top: 1px solid @dg_border; padding: 6px 0; }
+.osd-row { min-height: 32px; padding: 0 14px; }
+.osd-row.selected { background: @dg_primary_soft; box-shadow: inset 2px 0 @dg_primary; }
+.osd-pic { margin-right: 12px; }
+.osd-row-label {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 2px;
+  font-size: 11.5px;
+  color: @dg_fg_dim;
+}
+.osd-row.selected .osd-row-label { color: @dg_fg; }
+.osd-row.current .osd-row-label { color: @dg_primary_text; }
+.osd-check { font-family: "{{fonts.mono}}"; font-size: 12px; color: @dg_primary_text; margin-left: 12px; }
+.osd-note { font-family: "{{fonts.ui}}"; font-size: 12px; color: @dg_fg_dim; padding: 6px 14px; }
+.osd-hint { border-top: 1px solid @dg_border; padding: 10px 14px; }

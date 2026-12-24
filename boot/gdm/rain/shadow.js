@@ -1,22 +1,19 @@
 // DIGITALIS · the sign-in panel's shadow: the desktop's window shadow, as Hyprland draws it.
 //
-// A window on the desktop casts black that fades as (1 - d / range) ^ power with the distance d from
-// its rounded edge, pushed down by an offset, and none of it lies under the window: the glass shows
-// what is behind it, not a shadow (config/hypr/hyprland.conf: range 18, render_power 3, offset 0 6,
-// #000000a0; boot/generate.py shadow() draws the same for the splash and the lock screen).
+// Black fades as (1 - d / range) ^ power with the distance d from the panel's rounded edge, moved down
+// by an offset. None of it lies under the panel, whose glass would show it. boot/generate.py shadow()
+// draws the same for the splash and the lock screen.
 //
-// The stylesheet cannot draw that. St's box-shadow is a gaussian of the whole box, and it is painted
-// under the box too, so under the panel's 60 % glass it darkened everything behind it: a black
-// block with a halo. (St's border-image could cut the middle out, but at the greeter's 1.25 scale it
-// samples its slices at the wrong size; a GLSL effect drew the right curve 2 px too far out, its
-// offscreen texture being a little larger than the actor.) So the panel has no box-shadow, and this
-// layer under the dialog paints the shadow with cairo, in the layer's own logical px: the points at
-// one distance from a rounded box form the same box grown by that distance (its corners' radius too),
-// so filling those boxes from the reach of the shadow inwards, each in its alpha, draws the curve
-// exactly; then the panel's own box is cleared. It is painted again only when the panel's size
-// changes, follows the panel's place and opacity, and hides with it (the user list has no panel).
+// A layer under the dialog paints it with cairo, in logical px. The points at distance d from a
+// rounded box form that box grown by d, corners included. So filled boxes from the full range inwards,
+// each in its own alpha, draw the curve. Then the panel's box is cleared. The layer is painted again
+// only if the panel's size changes. It follows the panel's place and opacity and hides with it (the
+// user list has no panel).
 //
-// Fail-safe like the rain: any error removes the layer, and the panel simply has no shadow.
+// St's box-shadow, its border-image and a GLSL effect all failed at this:
+// docs/decisions/0018-boot-and-login-frame.md
+//
+// An error removes the layer, and the panel then has no shadow.
 
 import Cairo from 'cairo';
 import Graphene from 'gi://Graphene';
@@ -43,7 +40,7 @@ export class PanelShadow {
         this._size = null;         // the panel size the layer was last painted for
     }
 
-    // true once it stands under the panel; false while the dialog is not there yet
+    // Return true once the shadow stands under the panel, false while there is no dialog yet.
     build() {
         if (this._actor)
             return true;

@@ -1,27 +1,19 @@
 #!/usr/bin/env python3
-"""digitalis-keys: the keybind cheat sheet (Super+/).
+"""digitalis-keys: the cheat sheet, every shortcut with a description, read live from Hyprland.
 
-Every bind with a description, live from Hyprland, grouped by the sections of binds.conf: the action
-on the left, its key caps on the right. Type to filter, arrows or the wheel/touchpad to move (the
-list glides to the selection), Enter or a click runs the bind, Esc or Super+/ closes it.
+Shortcuts with one description share a row: several ways to do one thing (Super+Q, Alt+F4), or a
+family, which does one thing for each key (Super+1 to 0). Enter runs a shortcut or opens the family.
+Typing also finds the members of a family.
 
-It is drawn on the card every menu uses (widgets/menu/card.py). The resident menu (widgets/menu)
-shows it from this module, so Super+/ opens in a frame; run as a program, this file is the same
-sheet on its own, which is what `digitalis keys` falls back to while the menu isn't running.
-
-On its own it is one at a time: the first thing it does is take a lock (RUN/keys.only) and write its
-pid; a second copy, started by a second Super+/ before the first had got that far, finds the lock
-held and closes the first instead of opening beside it. (Not RUN/keys.lock: `digitalis keys` holds
-that one while it starts us and hands it down, and a second lock on the same file would find it
-taken.) Started without a terminal, its errors go to RUN/keys.log.
-Signals: SIGTERM close
+The menu process shows menu() from this module. Run as a program, it is the same sheet in a process
+of its own, which `digitalis keys` uses while the menus aren't running. SIGTERM closes it, SIGUSR2
+reads the colours again. Started without a terminal, it logs to RUN/keys.log.
 """
 from __future__ import annotations
 
 import fcntl
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -29,9 +21,10 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "menu"))
-import card  # noqa: E402  (widgets/menu/card.py: the card, and GTK with it)
+import card  # also loads GTK and puts widgets/ on the path
 from card import GLib, Gtk  # noqa: E402
-from common import env as _env  # noqa: E402  (card.py has put widgets/ on the path)
+from common import env as _env
+from common import binds, hypr, modal, resident  # noqa: E402
 
 HOME = Path.home()
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
@@ -39,83 +32,154 @@ CURRENT = CONF / "digitalis" / "current"
 REPO = Path(os.environ.get("DIGITALIS_REPO", Path(__file__).resolve().parents[2]))
 RUN = _env.runtime_dir()
 
-MODS = ((64, "Super"), (4, "Ctrl"), (8, "Alt"), (1, "Shift"))
-KEY_NAMES = {
-    "Return": "Enter", "slash": "/", "grave": "`", "Escape": "Esc", "Print": "PrtSc", "Space": "Space",
-    "space": "Space", "Tab": "Tab", "bracketleft": "[", "bracketright": "]", "left": "←", "right": "→",
-    "up": "↑", "down": "↓", "comma": ",", "period": ".", "Caps_Lock": "Caps", "mouse:272": "Left drag",
-    "mouse:273": "Right drag", "mouse_down": "Wheel ↓", "mouse_up": "Wheel ↑", "AudioRaiseVolume": "Vol +",
-    "AudioLowerVolume": "Vol −", "AudioMute": "Mute", "AudioMicMute": "Mic mute", "MonBrightnessUp": "Bright +",
-    "MonBrightnessDown": "Bright −", "AudioPlay": "Play", "AudioPause": "Pause", "AudioNext": "Next",
-    "AudioPrev": "Prev", "Page_Up": "PgUp", "Page_Down": "PgDn", "Delete": "Del", "Insert": "Ins",
-    "Home": "Home", "End": "End", "BackSpace": "Backspace", "minus": "−", "equal": "=", "semicolon": ";",
-    "apostrophe": "'", "backslash": "\\", "Super_L": "Super", "Super_R": "Super",
+# Which member of a family a shortcut is, by its key. See one_of().
+WAYS = {"left": "left", "right": "right", "up": "up", "down": "down", "AudioRaiseVolume": "up", "AudioLowerVolume": "down",
+        "MonBrightnessUp": "up", "MonBrightnessDown": "down"}
+# What the row of a family says, and what stands there for each member.
+NAMED = {
+    "the window that way": {"left": "the window on the left", "right": "the window on the right", "up": "the window above", "down": "the window below"},
+    "a half: same arrow again to maximise": {"left": "the left half", "right": "the right half", "up": "the top half", "down": "the bottom half"},
 }
-# a heading's name, without a note in brackets after it ("hardware keys (swayosd draws the OSD)")
-SECTION_RE = re.compile(r"^#\s*──\s*(.+?)\s*(?:\(.*\)\s*)?─")
+# More words that find a row: older names, and what people open its menu for.
+OLD_WORDS = {
+    "terminal": "ghostty", "drop-down terminal": "show hide", "overview: every window on this workspace": "show hide",
+    "emoji": "picker", "system console": "show hide", "bar over a fullscreen window": "show hide", "clear all notifications": "dismiss",
+    "bring back the last notification": "restore", "next mode": "switch theme", "Digitalis menu": "open", "wallpaper on or off": "turn",
+    "next wallpaper": "switch", "wallpaper manager": "open", "next screen effect": "switch", "screen effect off": "turn",
+    "window gaps": "turn on off", "performance mode": "turn on off", "close the window and its tray icon": "quit app",
+    "fullscreen": "enter exit window", "maximise": "window restore size", "float or tile": "window tiled",
+    "go to the window that way": "focus above below", "snap to a half: same arrow again to maximise": "move window top bottom",
+    "swap with the window that way": "above below", "resize the window": "make narrower wider shorter taller",
+    "even out the tiles": "tiled windows", "flip the split: side by side or stacked": "turn", "tab group": "make break up",
+    "keep a floating window on every workspace": "pin unpin", "keep its own size inside the tile": "window fill",
+    "move a window": "with the pointer", "resize a window": "with the pointer", "take the window to a workspace": "move",
+    "scratchpad": "show hide", "send the window to the scratchpad": "move take", "put the window in the drop-down": "move",
+    "what the second screen shows": "choose arrangement display monitor tv", "screenshot or recording": "open capture tool stop",
+    "screenshot of a selection": "take stop recording", "screenshot of the window": "take", "screenshot of the whole screen": "take pointer",
+    "record the screen": "start stop recording", "pick a colour off the screen": "copy hex code", "lock": "screen", "Power menu": "open log out sign out restart reboot shut down turn off sleep suspend",
+    "this cheat sheet": "help shortcuts keys",
+    "keyboard stuck? Take it back": "from an open menu", "replay the start-up check": "sequence", "volume": "turn", "mute": "unmute sound",
+    "mute the microphone": "unmute", "screen brightness": "turn", "next track": "play", "previous track": "play", "stop playback": "media",
+}
 HINTS = (("ENTER", "RUN"), ("↑ ↓", "MOVE"), ("PGUP PGDN", "PAGE"), ("ESC", "CLOSE"))
-BIND_RE = re.compile(r"^\s*bind[a-z]*d[a-z]*\s*=\s*[^,]*,[^,]*,\s*([^,]+?)\s*,")
-
-
-hypr = card.hypr
+MOST_WAYS = 3                # different ways to do one thing, shown on its row
 
 
 def sections() -> dict[str, str]:
-    """description -> section heading, from the comments in binds.conf (and the plugin binds)."""
+    """Return {description: section heading} from binds.conf and the shortcuts of the plugins."""
     out: dict[str, str] = {}
     for f in (REPO / "config" / "hypr" / "binds.conf", CURRENT / "plugins.conf"):
-        sec = "more"
         try:
-            lines = f.read_text().splitlines()
+            text = f.read_text()
         except OSError:
             continue
-        for line in lines:
-            if m := SECTION_RE.match(line):
-                sec = m.group(1)
-            elif m := BIND_RE.match(line):
-                out.setdefault(m.group(1), sec)
+        for b in binds.read(text):
+            out.setdefault(b.action, b.section or "more")
     return out
 
 
+def stroke(b: dict) -> binds.Stroke:
+    return binds.stroke({n for bit, n in binds.MODS if b.get("modmask", 0) & bit}, b.get("key", ""))
+
+
+def words(b: dict) -> str:
+    """Return more text that finds a shortcut by its keys.
+
+    That is the chord as written (super+ctrl+g) and the name of a key whose cap shows a symbol.
+    """
+    s = stroke(b)
+    arrow = "+".join([*s.mods, s.key]) if s.key in ("left", "right", "up", "down") else ""
+    return " ".join(filter(None, ("+".join(caps(b)), arrow, binds.name(s.key).search))).lower()
+
+
 def caps(b: dict) -> list[str]:
-    mods = [n for bit, n in MODS if b.get("modmask", 0) & bit]
-    key = b.get("key", "")
-    key = KEY_NAMES.get(key.removeprefix("XF86")) or KEY_NAMES.get(key) or KEY_NAMES.get(key.lower()) \
-        or (key if len(key) > 1 else key.upper())
-    # a modifier tapped on its own (Super for the launcher) reads "Super", not "Super + Super"
-    return mods if key in mods else mods + [key]
+    s = stroke(b)
+    return [*s.mods, binds.name(s.key).cap]
+
+
+def row_caps(actions: list[list[dict]]) -> tuple:
+    """Return a row's key caps, with card.OR and card.TO between them.
+
+    actions: for each thing that the row does, the shortcuts that do it.
+    """
+    out: list[str] = []
+    for part in binds.parts([[stroke(b) for b in ways] for ways in actions])[:MOST_WAYS]:
+        names = [binds.name(k).cap for k in part.keys]
+        out += [card.OR] * bool(out) + [*part.mods] * (not part.again)
+        out += [names[0], card.TO, names[-1]] if part.run else names
+    return tuple(out)
+
+
+def one_of(label: str, way: str) -> str:
+    """Return the name of a member: Go to workspace 7, Swap with the window above, Volume · up."""
+    if way.isdigit() and "a workspace" in label:
+        return label.replace("a workspace", f"workspace {way}")
+    for all_of, each in NAMED.items():
+        if all_of in label and way in each:
+            return label.replace(all_of, each[way])
+    return f"{label} · {way}"
+
+
+def rows(section: str, description: str, alike: list[dict]) -> list[card.Item]:
+    """Return the row for the shortcuts of one description, and the rows of a family's members.
+
+    Only typing shows a member's row. A row's data is its shortcut, or for a family its members'
+    rows, which family() puts in a menu.
+    """
+    label = description[:1].upper() + description[1:]
+    also = f"{section} {OLD_WORDS.get(description, '')}"
+    actions = binds.alike(alike, lambda b: (b.get("dispatcher"), b.get("arg")))
+
+    def row(name: str, ways: list[dict], under: str = "") -> card.Item:
+        return card.Item(label=name, section=section, caps=row_caps([ways]), data=ways[0], under=under,
+                         text=" ".join((name, also, *map(words, ways))).lower())
+    if len(actions) == 1:
+        return [row(label, alike)]
+    members = [(one_of(label, arg if (arg or "").isdigit() else WAYS.get(stroke(ways[0]).key) or caps(ways[0])[-1]), ways)
+               for (_, arg), ways in actions.items()]
+    family = card.Item(label=label, section=section, caps=row_caps([*actions.values()]), more=True,
+                       data=[row(name, ways) for name, ways in members], text=f"{label} {also} {'+'.join(stroke(alike[0]).mods)}".lower())
+    return [family, *(row(name, ways, under=label) for name, ways in members)]
 
 
 def menu(raw: str | None = None) -> card.Menu:
-    """The sheet as a menu: one row per bind, in the order and under the headings of binds.conf.
-    `raw` is Hyprland's answer to j/binds when the caller has already asked."""
+    """Return the sheet as a menu, in the order and under the headings of binds.conf.
+
+    raw: Hyprland's answer to j/binds, if the caller has it. Otherwise this blocks for the request.
+    """
     try:
-        binds = [b for b in json.loads(hypr("j/binds") if raw is None else raw) if b.get("has_description")]
+        found = [b for b in json.loads(hypr.request("j/binds") if raw is None else raw) if b.get("has_description")]
     except (OSError, ValueError) as e:
         print("keys: reading the binds:", repr(e), file=sys.stderr, flush=True)
-        binds = []
+        found = None
+    empty = (("The shortcuts couldn't be read", "Hyprland didn't answer.") if found is None else
+             ("No shortcuts here", "The sheet lists the ones that have a description in Hyprland."))
     sec = sections()
     order = {s: i for i, s in enumerate(dict.fromkeys(sec.values()))}
-    binds.sort(key=lambda b: order.get(sec.get(b["description"], "more"), 99))   # stable: keeps file order
-    items = []
-    for b in binds:
-        # binds.conf writes them in lower case; shown, they start with a capital like all UI text
-        text = b["description"]
-        items.append(card.Item(label=text[:1].upper() + text[1:], section=sec.get(text, "more"),
-                               caps=tuple(caps(b)), data=b))
-    return card.Menu(tag="KEYS", items=items, name="keys", noun=("bind", "binds"), hints=HINTS, width=720,
-                     fill=True, placeholder="Search a key, an action or a section",
-                     empty=("No binds found", "Only binds with a description (bindd) show here"),
-                     nomatch=("No match", "Try a key, an action or a section"))
+    alike = binds.alike(found or [], lambda b: b["description"])
+    named = sorted(alike, key=lambda d: order.get(sec.get(d, "more"), 99))       # sorted() keeps the file's order in a section
+    return card.Menu(tag="CHEAT SHEET", items=[it for d in named for it in rows(sec.get(d, "more"), d, alike[d])], name="keys",
+                     noun=("shortcut", "shortcuts"), hints=HINTS, width=720, fill=True, placeholder="What do you want to do?",
+                     empty=empty, nomatch=("No shortcut for that", "Super+Shift+T finds things that have no key."))
+
+
+def family(it: card.Item) -> card.Menu | None:
+    """Return the menu that a family's row opens, or None for a row with one shortcut."""
+    if not isinstance(it.data, list):
+        return None
+    return card.Menu(tag="CHEAT SHEET", items=it.data, name="keys-family", hints=(HINTS[0], *card.HINTS[1:]), width=720,
+                     back=["menu", "keys"])
 
 
 def run_bind(b: dict, done=None) -> None:
-    """Run a picked bind, once the sheet is off the screen. A mouse bind can't be run: say how."""
+    """Run a shortcut 0.12 s later, then call done(). For one with the mouse, say how to use it."""
     if b.get("mouse"):
-        hold = " + ".join(caps(b)[:-1])
+        hold = "+".join(caps(b)[:-1])
+        button = {"mouse:272": "left", "mouse:273": "right", "mouse:274": "middle"}.get(b["key"])
         try:
-            subprocess.Popen(["notify-send", "-a", "digitalis", "Mouse binding",
-                              f"Hold {hold} and drag with the {'left' if b['key'].endswith('272') else 'right'} button"],
+            subprocess.Popen(["notify-send", "-a", "Cheat sheet", "-h", "string:desktop-entry:digitalis", "That one needs the mouse",
+                              (f"Hold {hold} and drag" if hold else "Drag") + f" with the {button} button." if button else
+                              f"Use {'+'.join(caps(b))}."],
                              env=_env.child_env(), cwd=HOME, stdin=subprocess.DEVNULL)
         except OSError as e:
             print("keys: notify-send:", repr(e), file=sys.stderr, flush=True)
@@ -125,36 +189,57 @@ def run_bind(b: dict, done=None) -> None:
 
     def dispatch() -> bool:
         try:
-            hypr(f"dispatch {b['dispatcher']} {b.get('arg', '')}".rstrip())
-        except OSError as e:                       # finish all the same: never linger hidden
+            hypr.request(f"dispatch {b['dispatcher']} {b.get('arg', '')}".rstrip())
+        except OSError as e:                       # done() has to run, or the process stays, hidden
             print(f"keys: {b.get('dispatcher')}:", repr(e), file=sys.stderr, flush=True)
         if done:
             done()
         return False
-    # let focus return to the window the action is meant for, then run it
+    # Wait until focus is back on the window that the shortcut is meant for.
     GLib.timeout_add(120, dispatch)
 
 
 class Keys(Gtk.Application):
-    """The sheet on its own (the menu isn't running)."""
+    """The sheet in a process of its own."""
 
     def __init__(self) -> None:
         super().__init__(application_id=None)
         self.connect("activate", self.build)
 
     def build(self, _app) -> None:
-        self.win = card.Window(self, "digitalis-keys", self.picked, self.quit, plain="--window" in sys.argv)
-        self.win.show(menu())
-        card.unix_signal(signal.SIGTERM, self.quit)
+        _env.panel_theme()                   # the colours of menu.css
+        sheet = menu()
+        self.win = card.Window(self, "digitalis-keys", self.picked, self.close, plain="--window" in sys.argv,
+                               back=lambda _step: self.win.show(sheet))
+        self.win.show(sheet)
+        resident.on_signal(signal.SIGTERM, self.close, stay=True)        # also for a second one
+        resident.on_signal(signal.SIGUSR2, self.win.restyle, stay=True)     # a mode switch
+
+    def close(self) -> None:
+        """Hide the sheet, and quit once the keyboard is released (card.Window.hide).
+
+        The PID file goes first: the next Super+/ has to open a new sheet, not close this one again.
+        """
+        drop_pid()
+        self.win.hide(then=self.quit)
 
     def picked(self, it, _query, _shift) -> None:
-        self.win.hide()
-        run_bind(it.data, self.quit)
+        if more := family(it):
+            self.win.show(more)
+            return
+        drop_pid()
+        left = [2]                                 # the sheet hidden, and the shortcut run
+
+        def one() -> None:
+            left[0] -= 1
+            if not left[0]:
+                self.quit()
+        self.win.hide(then=one)
+        run_bind(it.data, one)
 
 
 def log_errors() -> None:
-    """Started by a keybind there is nowhere for errors to be read: they go to RUN/keys.log (this
-    run's only). Started in a terminal, they stay there."""
+    """Send stderr to RUN/keys.log, emptied first, unless it is a terminal."""
     try:
         if os.isatty(2):
             return
@@ -162,26 +247,28 @@ def log_errors() -> None:
         pass
     try:
         fd = os.open(RUN / "keys.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        os.dup2(fd, 2)                             # GTK's own warnings too
+        os.dup2(fd, 2)                             # the file descriptor: GTK writes to it too
         os.close(fd)
     except OSError:
         pass
 
 
 def only_one() -> int | None:
-    """The lock that makes the sheet one at a time, held until the process ends, with our pid
-    written at once; None when another sheet holds it. That one was started a moment ago by the
-    same key (its pid file wasn't there yet for `digitalis keys` to find), so this press was the
-    second: it closes the first, as a second press does."""
+    """Take the lock for the only sheet and write the PID. Keep the result open until the end.
+
+    None: another sheet has it, opened by the same key a moment ago. This press is then the second
+    one, so that sheet gets SIGTERM.
+    """
+    # Not keys.lock: start_daemon() in lib/digitalis/proc.py holds that one and passes it down.
     fd = os.open(RUN / "keys.only", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(fd)
-        for _ in range(20):                        # its pid is written right after its lock
+        for _ in range(20):                        # its PID comes right after its lock
             try:
                 pid = int((RUN / "keys.pid").read_text())
-                # a pid left by a sheet that was killed may be some other program's by now
+                # The number may belong to another program by now.
                 if b"keys.py" in Path(f"/proc/{pid}/cmdline").read_bytes():
                     os.kill(pid, signal.SIGTERM)
                     break
@@ -194,7 +281,7 @@ def only_one() -> int | None:
 
 
 def drop_pid() -> None:
-    """A pid file left behind would point the next Super+/ at whatever process reuses the number."""
+    """Remove the PID file if it is this process's. The number can be used again."""
     pf = RUN / "keys.pid"
     try:
         if pf.read_text().strip() == str(os.getpid()):
@@ -205,11 +292,15 @@ def drop_pid() -> None:
 
 def main() -> None:
     RUN.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if modal.refused():                            # never open over the password prompt
+        return
+    # A mode switch may signal as soon as there is a PID file. Ignore it until GTK has a handler.
+    signal.signal(signal.SIGUSR2, signal.SIG_IGN)
     lock = only_one()
     if lock is None:
         return
     log_errors()
-    # a SIGTERM before GTK is up (the second press came that fast) still tidies the pid file
+    # A SIGTERM can come before GTK is up. Remove the PID file then too.
     signal.signal(signal.SIGTERM, lambda *_: (drop_pid(), os._exit(0)))
     try:
         Keys().run([])

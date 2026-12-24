@@ -1,0 +1,377 @@
+/* DIGITALIS generated, the wallpaper manager (widgets/wall/manager.py), mode {{mode}}. Edit templates/wall-manager.css
+   A window, not a card on a dim (the file chooser and drag and drop must reach it), drawn in the
+   menu card's vocabulary (templates/menu.css): graphite, 1 px borders, 3 px corners, the slanted
+   tab and a mono status in the head, small-caps headings, a foot with where you are and the keys.
+   Three panes for a video or a model, left to right: the library's list, every effect drawn on the
+   one picked, that effect's settings. The controls are the quick panels' (templates/hud.css: .seg,
+   .quick-chip, the slider, the switch), repeated here because this sheet is loaded on its own.
+   One accent: the tab, what is on the wallpaper (the tile, the effect, the lit segment, a layer
+   that is on). A 1 px ring in the focus colour marks the keyboard's place. 120 ms for feedback. */
+
+window.wm-win { background: {{bg_alt}}; color: {{fg}}; font-family: "{{fonts.ui}}"; font-size: 13px; font-weight: 500; }
+.wm-root { background: {{bg_alt}}; }
+/* like the panels' (hud.css); the ground and edge come from GTK's sheet (gtk4-vars.css) */
+tooltip label { padding: 1px 2px; font-family: "{{fonts.ui}}"; font-size: 12px; }
+
+/* The head: the tab, then what plays in mono on the right, and the close button. The window's
+   full-width rules sit on whole device pixels at scale 1.25. A 1 px line is crisp there if it
+   starts 3 or 4 logical px past a multiple of 4: one full row and a quarter, not two halves.
+
+   The head is 31 px over its rule (y 31), the tabs' line 39 (y 71), the foot 30 under its own (y
+   703 of 734), the settings' actions 42 under theirs (y 660). The window itself starts on a
+   whole pixel (rules.conf). */
+.wm-head { min-height: 31px; border-bottom: 1px solid {{border}}; padding-right: 6px; }
+.wm-tab {
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 3px; font-size: 11.5px;
+  color: {{on_primary}};
+  padding: 7px 30px 7px 14px;
+  /* a cut in px: at 110 degrees over 30 px the corner is 10.3 px before the end, for a word of
+     any length */
+  background-image: linear-gradient(110deg, {{primary_fill}} calc(100% - 11px), transparent calc(100% - 11px));
+}
+.wm-status { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 11.5px; margin-left: 24px; }
+
+/* The tabs, the filter and + ADD are one line of the card, like the menus' search line. A tab is
+   as tall as the line, so the picked one's underline is on the rule. Its hover ground is only
+   the word's box. */
+.wm-bar { min-height: 39px; padding: 0 14px; border-bottom: 1px solid {{border}}; }
+button.wm-tabbtn {
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 11px;
+  color: {{fg_dim}};
+  min-height: 39px; min-width: 0;
+  padding: 0 8px; margin: 0;
+  border: none; border-radius: 2px; background: transparent; box-shadow: none; outline: none;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+/* the first word and its underline start on the 14 px gutter, and neighbouring hover boxes meet */
+button.wm-tabbtn:first-child { padding-left: 0; }
+button.wm-tabbtn:hover { background: {{active}}; color: {{fg}}; }
+button.wm-tabbtn:active { background: {{primary_soft}}; }
+button.wm-tabbtn.on { color: {{primary_text}}; box-shadow: inset 0 -2px {{primary}}; border-radius: 0; }
+button.wm-tabbtn:focus-visible { box-shadow: inset 0 0 0 1px {{border_focus}}; }
+button.wm-tabbtn.on:focus-visible { box-shadow: inset 0 -2px {{primary}}, inset 0 0 0 1px {{primary_text}}; }
+.wm-count { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 10.5px; margin-left: 4px; }
+button.wm-tabbtn.on .wm-count { color: {{primary_text}}; }
+.wm-count.found { margin-left: 10px; }
+.wm-search-glyph { font-family: "{{fonts.mono}}"; font-size: 13px; color: {{fg_dim}}; margin-right: 8px; }
+.wm-filter {
+  font-size: 13px; color: {{fg}}; caret-color: {{primary}};
+  background: none; border: none; box-shadow: none; outline: none; min-height: 0; padding: 0;
+}
+.wm-filter > placeholder { color: {{fg_dim}}; opacity: 1; }
+.wm-filter > selection { background: {{selection}}; color: {{fg}}; }
+
+/* buttons in the quick panels' capitals (.quick-btn); the one that saves is lit like a chosen
+   segment */
+button.wm-btn {
+  background: {{overlay}}; color: {{fg_dim}};
+  border: 1px solid {{border}}; border-radius: 2px;
+  padding: 3px 12px; min-height: 0;
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10.5px;
+  box-shadow: none;
+  transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
+}
+button.wm-btn:hover { color: {{fg}}; border-color: {{border_strong}}; background: {{active}}; }
+button.wm-btn.primary { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
+button.wm-btn.primary:hover:not(:disabled) { color: {{fg}}; border-color: {{primary}}; }
+/* a quiet button (REMOVE, RESET) has no ground until the pointer is on it */
+button.wm-btn.quiet { background: transparent; border-color: transparent; }
+button.wm-btn.quiet:hover { background: {{active}}; border-color: {{border}}; color: {{fg}}; }
+button.wm-btn.small { padding: 1px 8px; }
+/* RESET, in the heading line of its block, left of the cost */
+button.wm-btn.reset { padding: 0 8px; letter-spacing: 1px; }
+/* UNDO in the foot, beside its key, while something that was just removed can be restored */
+button.wm-btn.foot { padding: 1px 10px; margin-left: 5px; }
+/* A button that acts gets a neutral ground while held, so that it never looks like the lit one.
+   The lit one gets darker. */
+button.wm-btn:active:not(:disabled) { background: {{surface}}; border-color: {{border_strong}}; color: {{fg}}; }
+button.wm-btn.primary:active:not(:disabled) { background: {{selection}}; border-color: {{primary}}; }
+button.wm-btn:disabled { color: {{muted}}; background: {{surface}}; border-color: {{border}}; }
+button.wm-btn.quiet:disabled { background: transparent; }
+
+/* The panes, each behind a 1 px rule: the library (a grid of scenes, or a list of videos or
+   models), the effects, the settings. */
+.wm-body { background: transparent; }
+.wm-side, .wm-fx, .wm-mid { border-left: 1px solid {{border}}; }
+/* a tile's picture is 7 px inside it, so with 7 here the pictures start on the 14 px gutter */
+.wm-grid { padding: 8px 7px 14px 7px; }
+/* a scene's tile reaches 6 px past its picture, so two pictures are 12 px apart */
+.wm-scenes { padding: 8px 8px 14px 8px; }
+.wm-scenes .wm-tile { padding: 5px; }
+.wm-list .wm-grid { padding: 6px 0 8px 7px; }
+.wm-grid flowboxchild { padding: 0; margin: 0; outline: none; background: none; border-radius: 3px; }
+/* A tile: the picture on surface, with a 1 px border. Hover lights the ground, as in a menu. A
+   selected one has the accent's border and soft fill, and keyboard focus is a ring. */
+.wm-tile {
+  padding: 6px; border: 1px solid transparent; border-radius: 3px;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.wm-grid flowboxchild:hover .wm-tile { background: {{active}}; }
+.wm-grid flowboxchild:active .wm-tile { background: {{primary_soft}}; }
+.wm-grid flowboxchild.on .wm-tile { background: {{primary_soft}}; border-color: {{primary_border}}; }
+/* keyboard focus: a ring outside the tile, so that the picked tile shows it too */
+.wm-grid flowboxchild:focus-visible .wm-tile, button.wm-fx-tile:focus-visible { outline: 1px solid {{border_focus}}; outline-offset: 1px; }
+.wm-grid flowboxchild.on:focus-visible .wm-tile, button.wm-fx-tile.on:focus-visible { outline-color: {{primary_text}}; }
+.wm-pic { background: {{surface}}; border: 1px solid {{border}}; border-radius: 2px; }
+.wm-pic-glyph { font-family: "{{fonts.mono}}"; font-size: 34px; color: {{fg_dim}}; }
+.wm-tile-name { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 11px; color: {{fg}}; margin-top: 6px; min-height: 16px; }
+.wm-grid flowboxchild.on .wm-tile-name { color: {{primary_text}}; }
+.wm-tile-meta { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 10.5px; }
+.wm-tile-meta.bad { color: {{error}}; font-family: "{{fonts.ui}}"; font-size: 11.5px; }
+/* what plays now: a check and the accent on its name, like the current row in a menu */
+.wm-on { font-family: "{{fonts.mono}}"; font-size: 11px; color: {{primary_text}}; margin-right: 3px; }
+.wm-tile .wm-on { margin-top: 6px; margin-right: 2px; }
+/* on the picture: a dim strip with the import's step or the error's word */
+.wm-badge {
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10px;
+  color: {{fg}}; background: {{bg|rgba(0.82)}}; padding: 2px 6px; border-radius: 2px; margin: 6px;
+}
+.wm-badge.bad { color: {{error}}; background: {{bg_alt}}; }
+/* the + ADD tile and the empty tab's drop zone have a 1 px border, not a dashed one */
+.wm-addtile { border: 1px solid {{border_strong}}; border-radius: 2px; background: {{bg_alt}}; }
+.wm-addtile .glyph { font-family: "{{fonts.mono}}"; font-size: 18px; color: {{fg_dim}}; }
+.wm-addtile .word { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10.5px; color: {{fg_dim}}; }
+.wm-grid flowboxchild:hover .wm-addtile .glyph, .wm-grid flowboxchild:hover .wm-addtile .word { color: {{primary_text}}; }
+/* Nothing here yet, or nothing found. Every pane shows it the same way, in its middle: the fact
+   in capitals, and what to do about it. */
+.wm-empty { margin: 14px; }
+.wm-empty .msg { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 11px; color: {{fg}}; }
+.wm-empty .hint { color: {{fg_dim}}; font-size: 12px; margin-top: 6px; }
+.wm-empty button.wm-btn { margin-top: 12px; }
+
+/* The effects pane: a heading line with the filter, then the effects by group, four in a row. A
+   tile is the item drawn in that effect, over its name. The one on the wallpaper is lit like a
+   chosen segment. */
+.wm-fx-head { min-height: 36px; padding: 0 14px; border-bottom: 1px solid {{border}}; }
+.wm-fx-head .wm-count { margin-left: 8px; }
+/* The grid reaches 6 px past the padding, which is a tile's own inset, so the pictures are on
+   the gutter. The groups' names are moved back to it. */
+.wm-fx-list { padding: 2px 14px 14px 14px; }
+.wm-fx-grid { margin: 0 -6px; }
+.wm-fx-grid > .wm-sec.group { margin-left: 6px; }
+.wm-fx-fail { padding: 6px 14px; border-bottom: 1px solid {{border}}; }
+.wm-fx-note { color: {{error}}; font-size: 12px; }
+.wm-sec.group { margin-top: 12px; margin-bottom: 2px; }
+button.wm-fx-tile {
+  padding: 5px; min-height: 0; min-width: 0;
+  background: transparent; border: 1px solid transparent; border-radius: 3px; box-shadow: none; outline: none;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+button.wm-fx-tile:hover { background: {{active}}; }
+button.wm-fx-tile:active, button.wm-fx-tile.on { background: {{primary_soft}}; }
+button.wm-fx-tile.on { border-color: {{primary_border}}; }
+.wm-fx-name { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10.5px; color: {{fg_dim}}; margin-top: 5px; }
+button.wm-fx-tile:hover .wm-fx-name { color: {{fg}}; }
+button.wm-fx-tile.on .wm-fx-name { color: {{primary_text}}; }
+button.wm-fx-tile.broken .wm-fx-name { color: {{error}}; }
+
+/* draw_progress reads the drawing area's foreground for its 20° segments. What isn't done yet
+   looks like a slider's empty trough. On a tile it covers the picture's lower edge, so the tile
+   keeps its height. */
+.wm-progress { color: {{primary}}; min-height: 6px; margin: 4px 0; }
+.wm-tile .wm-progress { margin: 0; background: {{bg_alt}}; }
+
+/* The settings pane. The name and one line of facts stay in place, the settings scroll, and the
+   actions stay under a rule, like the foot. */
+.wm-top { padding: 6px 14px; border-bottom: 1px solid {{border}}; min-height: 36px; }
+/* For words that change or move. GTK redraws only the lines that the font asks for, and at scale
+   1 a letter reaches a pixel above them (an f, a dot) or below (a comma). That pixel would stay
+   behind. The shadow, too faint to see, makes the redrawn area that much taller. */
+.wm-top .wm-meta, .wm-status, .wm-filter { text-shadow: 0 2px rgba(0, 0, 0, 0.01), 0 -2px rgba(0, 0, 0, 0.01); }
+.wm-insp { padding: 12px 14px 16px 14px; }
+.wm-acts { padding: 9px 14px; border-top: 1px solid {{border}}; min-height: 24px; }
+.wm-title { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 14px; color: {{fg}}; }
+.wm-title-entry { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 14px; }
+/* as tall as the field for a new name, so that the panes don't move while one is typed */
+.wm-title-row { min-height: 28px; }
+.wm-meta { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 11px; }
+.wm-meta.bad { color: {{error}}; font-family: "{{fonts.ui}}"; font-size: 12px; }
+.wm-meta.warn { color: {{warn}}; }
+.wm-about { color: {{fg_dim}}; font-size: 12px; }
+.wm-insp > .wm-about { margin-bottom: 6px; }
+.wm-sec {
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 11px;
+  color: {{fg_dim}}; margin-top: 12px; min-height: 20px;
+}
+.wm-sec.flat { margin-top: 0; min-height: 0; }
+.wm-secline { margin-top: 12px; min-height: 20px; }
+.wm-secline.first { margin-top: 0; }
+.wm-cost { font-family: "{{fonts.mono}}"; font-size: 10.5px; color: {{fg_dim}}; }
+.wm-row { min-height: 28px; }
+.wm-row-label { color: {{fg_dim}}; font-size: 12px; min-width: 84px; }
+.wm-row-label.alone { margin-top: 6px; }
+.wm-val { font-family: "{{fonts.mono}}"; font-size: 11.5px; color: {{fg_dim}}; min-width: 49px; }
+/* The note describes a capability, also at OFF. Align it with the row's text. */
+.wm-row.music .wm-row-label { color: {{fg}}; }
+.wm-music-glyph { font-family: "{{fonts.mono}}"; font-size: 12px; color: {{fg_dim}}; }
+/* DETAILS: a quiet line that folds the facts away */
+button.wm-fold {
+  background: none; border: none; border-radius: 2px; box-shadow: none;
+  min-height: 0; padding: 2px 8px; margin: 12px -8px 0;
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 11px; color: {{fg_dim}};
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+button.wm-fold .glyph { font-family: "{{fonts.mono}}"; font-size: 11px; letter-spacing: 0; }
+button.wm-fold:hover, button.wm-fold:focus-visible { background: {{active}}; color: {{fg}}; }
+
+/* the looks: chips, three in a row, like the quick panels' saved modes */
+.wm-chips flowboxchild { padding: 0; outline: none; background: none; }
+button.wm-chip {
+  background: {{surface}}; border: 1px solid {{border}}; border-radius: 2px;
+  min-height: 0; padding: 4px 6px; box-shadow: none;
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.2px; font-size: 10.5px; color: {{fg_dim}};
+  transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+button.wm-chip:hover { background: {{active}}; border-color: {{border_strong}}; color: {{fg}}; }
+button.wm-chip.on { background: {{primary_soft}}; border-color: {{primary_border}}; color: {{primary_text}}; }
+button.wm-chip:disabled { color: {{muted}}; }
+
+/* segmented controls and the switch, as in hud.css */
+.seg { margin: 2px 0; }
+.seg button {
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10.5px;
+  padding: 4px 0; min-height: 0; border-radius: 0;
+  border: 1px solid {{border}}; margin-left: -1px;
+  background: {{surface}}; color: {{fg_dim}}; box-shadow: none;
+  transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
+}
+.seg button:first-child { margin-left: 0; border-radius: 2px 0 0 2px; }
+.seg button:last-child { border-radius: 0 2px 2px 0; }
+.seg button:only-child { border-radius: 2px; }
+.seg button:hover { color: {{fg}}; background: {{active}}; }
+.seg button.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
+.seg button.on + button { border-left-color: {{primary_border}}; }
+.seg button:active, .seg button.on:hover, button.wm-chip:active, button.wm-chip.on:hover {
+  background: {{primary_soft}}; color: {{fg}};
+}
+switch {
+  background: {{border}}; border: 1px solid {{border_strong}}; border-radius: 2px;
+  min-width: 36px; min-height: 16px; padding: 1px; box-shadow: none;
+  transition: background-color 120ms ease-out;
+}
+switch:checked { background: {{primary_fill}}; border-color: {{primary_fill}}; }
+switch slider { background: {{fg}}; border-radius: 1px; min-width: 16px; min-height: 16px; box-shadow: none; border: none; }
+switch:checked slider { background: {{on_primary}}; }
+switch:disabled { background: {{border}}; border-color: {{border}}; }
+switch:disabled slider { background: {{fg_dim}}; }
+switch image { opacity: 0; }
+scale { padding: 6px 0; }
+scale trough { background: {{border}}; min-height: 4px; border-radius: 0; border: none; outline-width: 0; transition: none; }
+scale trough > highlight, scale trough > fill { border: none; margin: 0; box-shadow: none; transition: none; }
+scale trough > fill { background: transparent; }
+scale highlight { background: {{primary}}; border-radius: 0; }
+scale slider {
+  background: {{fg}}; min-width: 12px; min-height: 12px; margin: -5px 0;
+  border-radius: 2px; border: none; box-shadow: none; transition: background-color 120ms ease-out;
+}
+scale slider:hover, scale slider:active { background: {{primary_text}}; }
+/* at OFF or disabled: the grey of the empty part and a quiet knob, as for a muted volume */
+scale.off highlight, scale:disabled highlight { background: {{muted}}; }
+scale.off slider, scale:disabled slider { background: {{fg_dim}}; }
+scale.off slider:hover { background: {{fg}}; }
+
+/* Reels: the list on the left as menu rows, the items as rows with a small picture. The lists
+   have the card's graphite, not the GTK theme's list colour. */
+list.wm-reels, list.wm-items { background: transparent; color: {{fg}}; }
+.wm-items-head { min-height: 36px; padding: 0 14px; }
+.wm-items-head .wm-count { margin-left: 8px; }
+.wm-reels { padding: 6px 0 8px; }
+.wm-reels row { padding: 0 14px; min-height: 32px; border-radius: 0; background: transparent; outline: none; }
+.wm-reels row:hover { background: {{active}}; }
+.wm-reels row:active, .wm-items row:active { background: {{primary_soft}}; }
+.wm-reels row:selected { background: {{primary_soft}}; box-shadow: inset 2px 0 {{primary}}; }
+/* The check marks playback. A row that is only selected keeps the menu row's foreground. */
+.wm-reel-name { color: {{fg}}; font-size: 13.5px; }
+.wm-newreel { border-top: 1px solid {{border}}; padding: 9px 14px; }
+.wm-items { padding-bottom: 8px; }
+.wm-items row { padding: 4px 8px; border-radius: 2px; background: transparent; outline: none; }
+.wm-items row:hover { background: {{active}}; }
+.wm-items row:selected { background: {{primary_soft}}; box-shadow: inset 2px 0 {{primary}}; border-radius: 0 2px 2px 0; }
+.wm-reels row:focus-visible, .wm-items row:focus-visible { outline: 1px solid {{border_focus}}; outline-offset: -1px; }
+.wm-reels row:selected:focus-visible, .wm-items row:selected:focus-visible { outline-color: {{primary_text}}; }
+/* a dragged row: a line where it would go, while the row itself is quiet */
+.wm-items row.drop-above { box-shadow: inset 0 2px {{primary}}; border-radius: 0; }
+.wm-items row.drop-below { box-shadow: inset 0 -2px {{primary}}; border-radius: 0; }
+.wm-items row.dragged { opacity: 0.45; }
+.wm-items .wm-pic-glyph { font-size: 18px; }
+.wm-item-name { color: {{fg}}; font-size: 12.5px; }
+/* the item that the playlist is at, and one whose clip, model or effect is missing */
+.wm-items row.playing .wm-item-name { color: {{primary_text}}; }
+.wm-items row.gone .wm-item-name { color: {{muted}}; }
+.wm-items row.gone:selected .wm-item-name { color: {{fg_dim}}; }
+.wm-gone { font-family: "{{fonts.mono}}"; font-size: 11px; color: {{error}}; }
+button.wm-dur {
+  font-family: "{{fonts.mono}}"; font-size: 11px; color: {{fg_dim}};
+  background: {{surface}}; border: 1px solid {{border}}; border-radius: 2px; padding: 1px 6px; min-height: 0; box-shadow: none;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+button.wm-dur:hover { background: {{active}}; border-color: {{border_strong}}; color: {{fg}}; }
+button.wm-dur:active { background: {{primary_soft}}; }
+button.wm-x {
+  background: none; border: none; box-shadow: none; min-height: 0; min-width: 0; padding: 0 6px;
+  color: {{fg_dim}}; font-size: 13px; transition: color 120ms ease-out;
+}
+button.wm-x:hover { color: {{primary_text}}; }
+/* its glyph ends on the gutter in the settings, and on the row's edge in a playlist */
+.wm-items button.wm-x { margin-right: -6px; }
+/* the head's close button: the title bars' glyph, quiet until the pointer is on it */
+button.wm-x.close { font-family: "{{fonts.mono}}"; font-size: 13px; padding: 2px 8px; margin-left: 8px; border-radius: 2px;
+  transition: color 120ms ease-out, background-color 120ms ease-out; }
+button.wm-x.close:hover { color: {{fg}}; background: {{active}}; }
+
+/* text fields in the inspector (a new name for an item or a reel) look like the panels' */
+entry.wm-entry {
+  background: {{surface}}; border: 1px solid {{border_strong}}; border-radius: 2px;
+  color: {{fg}}; min-height: 26px; box-shadow: none; outline: none; caret-color: {{primary}};
+  transition: border-color 120ms ease-out;
+}
+entry.wm-entry:focus-within { border-color: {{primary}}; }
+entry.wm-entry text > placeholder { color: {{fg_dim}}; opacity: 1; }
+entry.wm-entry text > selection { background: {{selection}}; color: {{fg}}; }
+
+/* popovers (ADD TO REEL ▾): a small card of rows */
+popover.wm-pop > contents { background: {{bg_alt}}; border: 1px solid {{border_strong}}; border-radius: 3px; padding: 6px 0; box-shadow: 0 8px 20px {{shadow|rgba(0.4)}}; }
+popover.wm-pop button.wm-pop-row {
+  background: transparent; border: none; border-radius: 0; box-shadow: none; padding: 0 14px; min-height: 32px;
+  color: {{fg}}; font-family: "{{fonts.ui}}"; font-size: 13.5px; font-weight: 500; letter-spacing: 0;
+}
+popover.wm-pop button.wm-pop-row:hover, popover.wm-pop button.wm-pop-row:focus-visible, popover.wm-pop button.wm-pop-row:active { background: {{primary_soft}}; color: {{fg}}; }
+popover.wm-pop button.wm-pop-row.caps { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10.5px; }
+popover.wm-pop button.wm-pop-row.on { color: {{primary_text}}; box-shadow: inset 2px 0 {{primary}}; }
+
+/* the foot: what is shown, then the keys, as in the menus */
+.wm-foot { min-height: 30px; padding: 0 14px; border-top: 1px solid {{border}}; }
+.wm-note { color: {{fg_dim}}; font-size: 12px; }
+.wm-note.bad { color: {{error}}; }
+.wm-foot-tab { font-family: "{{fonts.mono}}"; font-size: 11px; color: {{primary_text}}; margin-right: 8px; }
+.wm-key {
+  font-family: "{{fonts.mono}}"; font-size: 9.5px; color: {{fg_dim}};
+  border: 1px solid {{border_strong}}; border-radius: 2px; padding: 0 4px; margin-left: 12px; margin-top: 2px;
+}
+.wm-keyword { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10px; color: {{fg_dim}}; margin-left: 5px; }
+
+/* files dragged over the window: a 1 px accent frame, and what a drop does */
+.wm-drop { border: 1px solid {{primary_border}}; background: {{bg|rgba(0.55)}}; }
+.wm-drop-word {
+  font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 13px;
+  color: {{primary_text}}; background: {{bg_alt}}; border: 1px solid {{primary_border}}; border-radius: 3px; padding: 10px 18px;
+}
+
+scrolledwindow scrollbar { background: transparent; border: none; }
+scrolledwindow scrollbar slider { background: {{border_strong}}; min-width: 3px; min-height: 28px; border: none; border-radius: 1px; margin: 2px; }
+scrolledwindow scrollbar:hover slider, scrolledwindow scrollbar slider:active { background: {{fg_dim}}; }
+/* Keyboard focus is a 1 px ring in the focus colour, as in the panels. It needs its own rules,
+   because this window keeps the apps' GTK theme, whose rings differ. */
+*:focus-visible { outline-color: {{border_focus}}; }
+button:focus-visible, switch:focus-visible { outline: 1px solid {{border_focus}}; outline-offset: 1px; }
+/* on a ground that is already lit the focus colour doesn't show: use the accent's text colour or
+   fg */
+button.wm-chip.on:focus-visible { outline-color: {{primary_text}}; }
+button.wm-btn.primary:focus-visible, switch:checked:focus-visible { outline: 1px solid {{fg}}; outline-offset: 2px; }
+.seg button:focus-visible { outline-offset: -2px; }
+.seg button.on:focus-visible { outline-color: {{primary_text}}; outline-offset: -3px; }
+/* a slider's ring is on its knob, not around the trough */
+scale:focus-visible > trough { outline: none; }
+scale:focus-visible > trough > slider { outline: 1px solid {{primary_text}}; outline-offset: 2px; }
+button.wm-tabbtn:focus-visible { outline: none; }
+button.wm-x:focus-visible, popover.wm-pop button.wm-pop-row:focus-visible { outline-offset: -1px; }

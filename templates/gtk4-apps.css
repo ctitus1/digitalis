@@ -1,0 +1,162 @@
+
+/* ─── GTK 4 programs (Files, Settings, the text editor, zenity), with or without libadwaita, in
+   the desktop's shapes. The sizes are those of the panels (hud.css) and Rhythmbox
+   (rhythmbox.css): 3 px corners on cards, dialogs and menus, 2 px on controls, 1 px edges,
+   meters of 4 px. Spacing and type stay the toolkit's.
+
+   The desktop's own windows also read this sheet, and what their sheets don't set would come
+   from here. Their class leaves them out (widgets/common/env.py). */
+
+/* one look for a selected row: menus, lists, and Files' icons and rows, which have their own
+   grey */
+window:not(.digitalis) row:selected, window:not(.digitalis) row.activatable:selected:hover, window:not(.digitalis) row.activatable:selected:active,
+window:not(.digitalis) treeview.view:selected, window:not(.digitalis) .navigation-sidebar > row:selected, window:not(.digitalis) .navigation-sidebar > row:selected:hover,
+window:not(.digitalis) popover.menu modelbutton:hover, window:not(.digitalis) popover.menu modelbutton:selected,
+window:not(.digitalis) popover.menu listview > row:hover, window:not(.digitalis) popover.menu listview > row:selected, window:not(.digitalis) popover.menu list > row:hover {
+  background-color: @digitalis_primary_soft; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary;
+}
+window:not(.digitalis) row, window:not(.digitalis) .navigation-sidebar > row, window:not(.digitalis) columnview > listview > row,
+window:not(.digitalis) popover.menu modelbutton, window:not(.digitalis) popover.menu listview > row, window:not(.digitalis) popover.menu list > row {
+  border-radius: 0 2px 2px 0;
+}
+window:not(.digitalis) popover.menu modelbutton { transition: none; }
+window:not(.digitalis) treeview.view:selected { border-radius: 0; }
+window:not(.digitalis) dropdown > button row, window:not(.digitalis) dropdown > button row:selected { background: none; box-shadow: none; }
+/* a tile has no left side to mark, so it gets an edge all round */
+window:not(.digitalis) gridview > child, window:not(.digitalis) flowbox > flowboxchild, window:not(.digitalis) gridview > child .nautilus-view-cell { border-radius: 2px; }
+window:not(.digitalis) gridview > child:selected, window:not(.digitalis) gridview > child:selected:hover,
+window:not(.digitalis) flowbox > flowboxchild:selected, window:not(.digitalis) iconview:selected {
+  background-color: @digitalis_primary_soft; color: @digitalis_fg; box-shadow: inset 0 0 0 1px @digitalis_primary;
+}
+window:not(.digitalis) rubberband { background-color: alpha(@digitalis_primary, 0.15); border: 1px solid @digitalis_primary; border-radius: 0; }
+/* selected text */
+window:not(.digitalis) selection { background-color: @digitalis_selection; color: @digitalis_fg; }
+
+/* buttons */
+window:not(.digitalis) button, window:not(.digitalis) menubutton > button, window:not(.digitalis) button.pill, window:not(.digitalis) menubutton.pill > button,
+window:not(.digitalis) button.circular, window:not(.digitalis) menubutton.circular > button, window:not(.digitalis) splitbutton,
+window:not(.digitalis) toggle-group, window:not(.digitalis) toggle-group > toggle, window:not(.digitalis) .nautilus-pathbar, window:not(.digitalis) .nautilus-path-button,
+window:not(.digitalis) tabbar tab, window:not(.digitalis) tabbar tabbox > tabboxchild { border-radius: 2px; }
+window:not(.digitalis) windowcontrols > button { border-radius: 100%; }
+window:not(.digitalis) menubutton.suggested-action, window:not(.digitalis) menubutton.opaque { border-radius: 2px; }
+window:not(.digitalis) .linked:not(.vertical) > button:not(:first-child), window:not(.digitalis) splitbutton > menubutton > button { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+window:not(.digitalis) .linked:not(.vertical) > button:not(:last-child), window:not(.digitalis) splitbutton > button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+window:not(.digitalis) .linked.vertical > button:not(:first-child) { border-top-left-radius: 0; border-top-right-radius: 0; }
+window:not(.digitalis) .linked.vertical > button:not(:last-child) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+window:not(.digitalis) spinbutton > button, window:not(.digitalis) columnview > header > button, window:not(.digitalis) treeview.view > header > button, window:not(.digitalis) calendar > header > button { border-radius: 0; }
+window:not(.digitalis) button.text-button { font-weight: 600; }
+window:not(.digitalis) button.suggested-action { background-color: @digitalis_primary_fill; background-image: none; color: @digitalis_on_primary; border-color: @digitalis_primary_fill; }
+window:not(.digitalis) button.suggested-action:hover { background-color: @digitalis_primary_hover; }
+window:not(.digitalis) button.suggested-action:disabled { background-color: @digitalis_surface; color: @digitalis_muted; border-color: @digitalis_border; filter: none; }
+/* Its colour marks what can't be undone, but the default button beside it stays stronger. */
+window:not(.digitalis) button.destructive-action { background-color: @digitalis_error_soft; background-image: none; color: @digitalis_error; border-color: @digitalis_error_soft; }
+window:not(.digitalis) button.destructive-action:hover { background-color: @digitalis_error; color: @digitalis_on_primary; }
+window:not(.digitalis) button.destructive-action:disabled { background-color: @digitalis_surface; color: @digitalis_muted; border-color: @digitalis_border; filter: none; }
+window:not(.digitalis) button.toggle:checked, window:not(.digitalis) menubutton > button:checked, window:not(.digitalis) toggle-group > toggle:checked,
+window:not(.digitalis) viewswitcher button.toggle:checked {
+  background-color: @digitalis_primary_soft; background-image: none; color: @digitalis_primary_text; border-color: @digitalis_primary_border;
+}
+
+/* fields */
+window:not(.digitalis) entry:not(.flat), window:not(.digitalis) spinbutton:not(.flat) {
+  background-color: @digitalis_surface; border-radius: 2px; box-shadow: inset 0 0 0 1px @digitalis_border_strong;
+}
+window:not(.digitalis) entry:not(.flat):focus-within, window:not(.digitalis) spinbutton:not(.flat):focus-within {
+  outline: none; box-shadow: inset 0 0 0 1px @digitalis_primary;
+}
+window:not(.digitalis) entry:not(.flat):disabled, window:not(.digitalis) spinbutton:not(.flat):disabled { background-color: @digitalis_bg_alt; box-shadow: inset 0 0 0 1px @digitalis_border; }
+window:not(.digitalis) entry.error:not(.flat) { color: @digitalis_error; box-shadow: inset 0 0 0 1px @digitalis_error; }
+window:not(.digitalis) entry.warning:not(.flat) { color: @digitalis_warn; box-shadow: inset 0 0 0 1px @digitalis_warn; }
+window:not(.digitalis) text > placeholder { color: @digitalis_fg_dim; opacity: 1; }
+/* if a row is a field, or a popover's line is a search, the row is the box */
+window:not(.digitalis) row.entry entry, window:not(.digitalis) row.spin spinbutton { background: none; box-shadow: none; }
+
+/* checks, radios, switches */
+window:not(.digitalis) check { border-radius: 2px; }
+window:not(.digitalis) check:not(:checked):not(:indeterminate), window:not(.digitalis) radio:not(:checked):not(:indeterminate) {
+  background-color: @digitalis_surface; box-shadow: inset 0 0 0 1px @digitalis_border_strong; border-color: transparent;
+}
+window:not(.digitalis) check:not(:checked):not(:indeterminate):hover, window:not(.digitalis) radio:not(:checked):not(:indeterminate):hover { box-shadow: inset 0 0 0 1px @digitalis_fg_dim; }
+window:not(.digitalis) check:checked, window:not(.digitalis) check:indeterminate, window:not(.digitalis) radio:checked, window:not(.digitalis) radio:indeterminate {
+  background-color: @digitalis_primary_fill; background-image: none; color: @digitalis_on_primary; box-shadow: none; border-color: transparent;
+}
+window:not(.digitalis) check:disabled, window:not(.digitalis) radio:disabled { filter: none; background-color: @digitalis_bg_alt; box-shadow: inset 0 0 0 1px @digitalis_border; }
+window:not(.digitalis) check:checked:disabled, window:not(.digitalis) radio:checked:disabled { background-color: @digitalis_muted; color: @digitalis_bg; box-shadow: none; }
+window:not(.digitalis) switch { border-radius: 2px; border: none; padding: 2px; background-color: @digitalis_overlay; background-image: none; box-shadow: inset 0 0 0 1px @digitalis_border_strong; }
+window:not(.digitalis) switch > slider { min-width: 18px; min-height: 16px; border-radius: 1px; border: none; margin: 0; background-color: @digitalis_fg; background-image: none; box-shadow: none; }
+window:not(.digitalis) switch:checked { background-color: @digitalis_primary_fill; box-shadow: none; }
+window:not(.digitalis) switch:checked > slider { background-color: @digitalis_on_primary; }
+window:not(.digitalis) switch:disabled { filter: none; background-color: @digitalis_bg_alt; box-shadow: inset 0 0 0 1px @digitalis_border; }
+window:not(.digitalis) switch:disabled > slider { background-color: @digitalis_muted; }
+window:not(.digitalis) switch:checked:disabled { background-color: @digitalis_muted; box-shadow: none; }
+window:not(.digitalis) switch:checked:disabled > slider { background-color: @digitalis_fg_dim; }
+
+/* sliders and meters */
+window:not(.digitalis) scale:not(.color) > trough, window:not(.digitalis) progressbar > trough, window:not(.digitalis) levelbar > trough > block.empty {
+  background-color: @digitalis_border; background-image: none; border: none; border-radius: 0; box-shadow: none;
+}
+window:not(.digitalis) scale:not(.color) > trough > highlight, window:not(.digitalis) progressbar > trough > progress {
+  background-color: @digitalis_primary; background-image: none; border: none; border-radius: 0; box-shadow: none; margin: 0;
+}
+window:not(.digitalis) entry > progress > trough > progress, window:not(.digitalis) spinbutton > progress > trough > progress { border-color: @digitalis_primary; }
+window:not(.digitalis) progressbar.horizontal > trough, window:not(.digitalis) progressbar.horizontal > trough > progress { min-height: 4px; }
+window:not(.digitalis) progressbar.vertical > trough, window:not(.digitalis) progressbar.vertical > trough > progress { min-width: 4px; }
+window:not(.digitalis) scale:not(.color) > trough > slider {
+  min-width: 12px; min-height: 12px; margin: -4px; border-radius: 2px; border: none; box-shadow: none; background-image: none; background-color: @digitalis_fg;
+  transform: none;   /* (libadwaita stands it on a corner beside marks) */
+}
+window:not(.digitalis) scale:not(.color) > trough > slider:hover, window:not(.digitalis) scale:not(.color) > trough > slider:active { background-color: @digitalis_primary_text; }
+window:not(.digitalis) scale:disabled { filter: none; }
+window:not(.digitalis) scale:not(.color):disabled > trough > highlight { background-color: @digitalis_muted; }
+window:not(.digitalis) scale:not(.color):disabled > trough > slider { background-color: @digitalis_fg_dim; }
+window:not(.digitalis) levelbar > trough { border: none; border-radius: 0; box-shadow: none; padding: 0; }
+window:not(.digitalis) levelbar > trough > block { border: none; border-radius: 0; box-shadow: none; }
+window:not(.digitalis) levelbar.horizontal > trough > block { min-height: 4px; }
+window:not(.digitalis) levelbar.vertical > trough > block { min-width: 4px; }
+window:not(.digitalis) levelbar > trough > block:not(.empty) { background-color: @digitalis_primary; background-image: none; }
+window:not(.digitalis) scrollbar > range > trough > slider { border-radius: 1px; }
+
+/* cards */
+window:not(.digitalis) .card, window:not(.digitalis) list.boxed-list, window:not(.digitalis) list.content, window:not(.digitalis) list.boxed-list-separate > row,
+window:not(.digitalis) frame, window:not(.digitalis) .floating-bar { border-radius: 3px; }
+window:not(.digitalis) .card, window:not(.digitalis) list.boxed-list, window:not(.digitalis) list.content { box-shadow: 0 0 0 1px @digitalis_border; }
+window:not(.digitalis) list.boxed-list > row, window:not(.digitalis) list.content > row { border-radius: 0; border-bottom-color: @digitalis_border; }
+window:not(.digitalis) list.boxed-list > row:first-child, window:not(.digitalis) list.content > row:first-child,
+window:not(.digitalis) list.boxed-list > row:first-child.expander row.header { border-top-left-radius: 3px; border-top-right-radius: 3px; }
+window:not(.digitalis) list.boxed-list > row:last-child, window:not(.digitalis) list.content > row:last-child,
+window:not(.digitalis) list.boxed-list > row:last-child.expander:not(:checked) row.header { border-bottom-left-radius: 3px; border-bottom-right-radius: 3px; border-bottom-width: 0; }
+window:not(.digitalis) floating-sheet > sheet, window:not(.digitalis) dialog-host > dialog.alert sheet, window:not(.digitalis) bottom-sheet > sheet {
+  border-radius: 3px; outline: 1px solid @digitalis_border_strong; outline-offset: -1px; box-shadow: 0 14px 34px alpha(black, 0.5);
+}
+window:not(.digitalis) dialog.alert sheet .body-scrolled-window > viewport { border-radius: 3px 3px 0 0; }
+window:not(.digitalis) floating-sheet > dimming, window:not(.digitalis) bottom-sheet > dimming { background-color: alpha(black, 0.45); }
+window.messagedialog.csd:not(.solid-csd), window.dialog-window.alert.csd:not(.solid-csd), window.dialog.message.csd:not(.solid-csd) { border-radius: 0; }
+window:not(.digitalis) toast, window:not(.digitalis) .app-notification {
+  background-color: @digitalis_overlay; background-image: none; color: @digitalis_fg; border-radius: 3px;
+  box-shadow: inset 0 0 0 1px @digitalis_border_strong, 0 14px 34px alpha(black, 0.5);
+}
+window:not(.digitalis) banner > revealer > widget, window:not(.digitalis) banner > revealer > widget:backdrop {
+  background-color: @digitalis_surface; box-shadow: inset 0 -1px @digitalis_border;
+}
+/* An information bar is graphite. Its left edge has the colour of its kind. */
+window:not(.digitalis) infobar > revealer > box { background-color: @digitalis_surface; background-image: none; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary, inset 0 -1px @digitalis_border; }
+window:not(.digitalis) infobar.warning > revealer > box { box-shadow: inset 2px 0 @digitalis_warn, inset 0 -1px @digitalis_border; }
+window:not(.digitalis) infobar.error > revealer > box { box-shadow: inset 2px 0 @digitalis_error, inset 0 -1px @digitalis_border; }
+window:not(.digitalis) infobar .close { border-radius: 2px; }
+window:not(.digitalis) calendar > grid > label.day-number.other-month { color: @digitalis_muted; }
+window:not(.digitalis) calendar > grid > label.day-number:selected { border-radius: 2px; background-color: @digitalis_primary_fill; color: @digitalis_on_primary; }
+
+/* keyboard focus: 1 px, in the accent's text colour on a ground that is already lit */
+window:not(.digitalis) button:focus:focus-visible, window:not(.digitalis) menubutton:focus-within:focus-visible > button, window:not(.digitalis) toggle:focus:focus-visible,
+window:not(.digitalis) checkbutton:focus:focus-visible, window:not(.digitalis) switch:focus:focus-visible, window:not(.digitalis) modelbutton:focus:focus-visible,
+window:not(.digitalis) row:focus:focus-visible, window:not(.digitalis) gridview > child:focus:focus-visible, window:not(.digitalis) flowboxchild:focus:focus-visible,
+window:not(.digitalis) list.boxed-list > row:focus:focus-visible, window:not(.digitalis) .navigation-sidebar > row:focus:focus-visible, window:not(.digitalis) tab:focus:focus-visible {
+  outline: 1px solid @digitalis_border_focus; outline-offset: -1px;
+}
+window:not(.digitalis) list.boxed-list > row.entry:focus-within, window:not(.digitalis) list.boxed-list > row.spin:focus-within { outline: 1px solid @digitalis_primary; outline-offset: -1px; }
+window:not(.digitalis) row:selected:focus:focus-visible, window:not(.digitalis) .navigation-sidebar > row:selected:focus:focus-visible,
+window:not(.digitalis) gridview > child:selected:focus:focus-visible, window:not(.digitalis) flowboxchild:selected:focus:focus-visible,
+window:not(.digitalis) button.toggle:checked:focus:focus-visible { outline-color: @digitalis_primary_text; }
+window:not(.digitalis) button.suggested-action:focus:focus-visible, window:not(.digitalis) switch:checked:focus:focus-visible { outline-color: @digitalis_fg; outline-offset: 2px; }
+window:not(.digitalis) button.destructive-action:focus:focus-visible { outline-color: @digitalis_error; }
+window:not(.digitalis) scale:not(.color):focus:focus-visible > trough > slider { outline: 1px solid @digitalis_primary_text; outline-offset: 2px; }

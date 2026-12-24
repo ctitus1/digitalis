@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # DIGITALIS · what ~/.local/bin/digitalis links to: runs bin/digitalis from its bytecode cache.
-# Python compiles a script it is handed every time it starts, and caches only what it imports:
-# for the 3100 lines of bin/digitalis that is 22 of the 43 ms each start takes, paid by every key,
-# bar module and script that calls it. Loaded the way an import is, it is read from
-# bin/__pycache__ (written here on the first run after an edit; without it, compiled as before).
+# Python compiles a script at each start and caches only what it imports. lib/digitalis is imported,
+# and this does the same for bin/digitalis. It also sets argv[0], by which supervisors are known.
+import gc
 import os
 import sys
 from importlib.machinery import SourceFileLoader
 
+# No garbage collection until the command's modules are loaded: 2 ms less for each key and each
+# reading of the bar. command() in lib/digitalis/cli.py turns it on again.
+gc.disable()
 __file__ = os.path.join(os.path.dirname(os.path.realpath(__file__)), "digitalis")
 sys.argv[0] = __file__
 exec(SourceFileLoader("__main__", __file__).get_code("__main__"))

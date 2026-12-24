@@ -23,14 +23,17 @@ void main() {
     col.r = texture(tex, uv + vec2(0.6, 0.0) / size).r;
     col.g = texture(tex, uv).g;
     col.b = texture(tex, uv - vec2(0.6, 0.0) / size).b;
-    // shadow mask: every third column favours one channel
-    int m = int(mod(uv.x * size.x, 3.0));
+    // A shadow mask (every third column favours one channel) and scanlines (every other row) on the
+    // screen's own pixels. A pattern of 2 or 3 pixels can't follow the curve: worked out from the
+    // curved uv, it makes moiré, wide arcs of stripes and flat grey.
+    vec2 pix = floor(v_texcoord * size);
+    int m = int(mod(pix.x, 3.0));
     vec3 mask = m == 0 ? vec3(1.0, 0.82, 0.82) : (m == 1 ? vec3(0.82, 1.0, 0.82) : vec3(0.82, 0.82, 1.0));
     col *= mask;
-    float scan = 0.78 + 0.22 * sin(uv.y * size.y * 3.14159);
+    float scan = 0.78 + 0.22 * sin((pix.y + 0.5) * 3.14159);
     col *= scan * 1.18;
     col += TINT * 0.025;                                   // phosphor never fully black
     vec2 v = uv - 0.5;
-    col *= smoothstep(0.82, 0.25, length(v * vec2(0.95, 1.1)));
+    col *= mix(0.70, 1.0, smoothstep(0.82, 0.25, length(v * vec2(0.95, 1.1))));    // (the corners hold the bar and the clock)
     fragColor = vec4(col, 1.0);
 }

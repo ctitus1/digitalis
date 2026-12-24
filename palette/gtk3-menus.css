@@ -1,0 +1,14 @@
+/* ---- menus and popovers: a raised card, and the row under the pointer lit as in every list ---- */
+menu, .menu, .context-menu {
+  background-color: @digitalis_overlay; background-image: none; color: @digitalis_fg;
+  border: 1px solid @digitalis_border_strong; border-radius: 3px; box-shadow: none; padding: 6px; margin: 0; }
+menu menuitem {
+  color: @digitalis_fg; background-color: transparent; background-image: none; border: none; border-radius: 0 2px 2px 0;
+  box-shadow: none; text-shadow: none; min-height: 28px; padding: 0 10px; transition: none; }
+menu menuitem:hover, menu menuitem:selected {
+  background-color: @digitalis_primary_soft; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary; }
+menu menuitem:disabled { color: @digitalis_muted; background-color: transparent; box-shadow: none; }
+menu menuitem accelerator, menu menuitem arrow { color: @digitalis_fg_dim; }
+menu separator { background-color: @digitalis_border; min-height: 1px; margin: 6px 0; }
+menu > arrow { background-color: @digitalis_overlay; border-color: @digitalis_border; color: @digitalis_fg_dim; }
+menu decoration, tooltip decoration { box-shadow: none; }

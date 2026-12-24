@@ -1,11 +1,10 @@
-"""The machine, read from sysfs: which GPUs there are and which one drives the screens, whether the
-power is from the wall, the batteries, the backlight and the CPU's temperature sensor.
+"""What the machine has: GPUs and which one drives the screens, power, backlight, sensors, network.
 
-Everything here reads files only. Nothing asks a GPU driver anything (no nvidia-smi, no EGL or Vulkan
-enumeration, no lspci), so a discrete GPU that is asleep stays asleep. Every function copes with the
-thing being absent: a desktop has no battery or backlight, a VM has one GPU and no sensors.
+All of it is read from files in /sys and /proc. Nothing here asks a GPU driver (no nvidia-smi, no
+EGL or Vulkan list, no lspci), so a sleeping discrete GPU stays asleep. Each function also works
+where the part is missing: a desktop has no battery or backlight, a virtual machine has no sensors.
 
-Shared by bin/digitalis and the widgets (`sys.path` + `from common import hw`).
+lib/digitalis and the widgets share it: `from common import hw`.
 """
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ PCI = Path("/sys/bus/pci/devices")
 POWER = Path("/sys/class/power_supply")
 VENDORS = {"0x8086": "intel", "0x10de": "nvidia", "0x1002": "amd"}
 MESA_DRIVERS = ("i915", "xe", "amdgpu", "radeon", "nouveau", "virtio_gpu", "vmwgfx")
-PANEL_CONNECTORS = ("eDP", "LVDS", "DSI")
+PANEL_CONNECTORS = ("eDP", "LVDS", "DSI")      # how a built-in screen's port begins
 
 
 def _read(path: Path) -> str:
@@ -31,10 +30,11 @@ def _read(path: Path) -> str:
 # ───────────────────────────────────────────────────────────────── GPUs
 @functools.cache
 def gpus() -> tuple[dict, ...]:
-    """Every GPU with a DRM card node: {"pci", "card", "vendor", "driver", "boot_vga", "panel",
-    "connected"}, the one that drives the screens first. `panel` is True for the GPU wired to the
-    built-in panel (an eDP/LVDS/DSI connector that is connected); `connected` lists its connected
-    connectors."""
+    """Return every GPU that has a DRM card node, the one that drives the screens first.
+
+    The keys are pci, card, vendor, driver, boot_vga, panel and connected. `panel` is True for the
+    GPU wired to the built-in panel (eDP, LVDS or DSI). `connected` lists its connected ports.
+    """
     found = []
     for card in sorted(DRM.glob("card[0-9]*")):
         if "-" in card.name:
@@ -63,15 +63,17 @@ def gpus() -> tuple[dict, ...]:
 
 
 def display_gpu() -> dict | None:
-    """The GPU that draws the desktop: the one wired to the built-in panel, else the one the
-    firmware booted on, else the first with a screen connected."""
+    """Return the GPU that draws the desktop, or None.
+
+    That is the one wired to the built-in panel, else the one the firmware booted on, else the
+    first with a screen connected.
+    """
     g = gpus()
     return g[0] if g else None
 
 
 def discrete_gpu() -> dict | None:
-    """A second GPU that does not drive the screens (a hybrid laptop's dGPU), NVIDIA's first.
-    None on a machine with one GPU."""
+    """Return a second GPU that doesn't drive the screens, NVIDIA's first. None without one."""
     disp = display_gpu()
     rest = [g for g in gpus() if g is not disp]
     rest.sort(key=lambda g: g["vendor"] != "nvidia")
@@ -79,27 +81,79 @@ def discrete_gpu() -> dict | None:
 
 
 def hybrid_nvidia() -> bool:
-    """Mesa draws the desktop and an NVIDIA card sits beside it: the case where our own surfaces
-    must keep away from the NVIDIA driver, or they would wake the dGPU and keep it awake."""
+    """Return whether Mesa draws the desktop with an NVIDIA card beside it.
+
+    Then the widgets have to keep away from NVIDIA's driver, or they would wake the card and keep
+    it awake.
+    """
     disp, dis = display_gpu(), discrete_gpu()
     return bool(disp and dis and disp["driver"] in MESA_DRIVERS and dis["vendor"] == "nvidia")
 
 
 def pci_node(gpu: dict | None) -> Path | None:
-    """The GPU's PCI device in sysfs (power/runtime_status and the rest)."""
+    """Return the GPU's PCI device in sysfs, which has power/runtime_status."""
     return PCI / gpu["pci"] if gpu else None
 
 
 def by_path(gpu: dict | None) -> Path | None:
-    """The stable /dev/dri/by-path link for the GPU's card (card numbers change between boots)."""
+    """Return the /dev/dri/by-path link of the GPU's card. Card numbers change between boots."""
     if not gpu:
         return None
     p = Path(f"/dev/dri/by-path/pci-{gpu['pci']}-card")
     return p if p.exists() else None
 
 
+MESA_EGL = Path("/usr/share/glvnd/egl_vendor.d/50_mesa.json")
+VA_DRIVERS = {"i915": "iHD", "xe": "iHD", "amdgpu": "radeonsi", "radeon": "r600"}
+MESA_VK = {"i915": ("intel_icd", "intel_hasvk_icd"), "xe": ("intel_icd",), "amdgpu": ("radeon_icd",)}
+
+
+def igpu_env(base: dict | None = None) -> dict:
+    """Return an environment in which GL, Vulkan and VA-API use the GPU of the screens.
+
+    A decoder, a render helper or a GL check needs it to keep off NVIDIA's driver. The variables
+    are set again whatever `base` (or this process) has: child_env() in env.py removes the one for
+    EGL, and a shell has none. Without a hybrid NVIDIA card, only VA-API's driver is set.
+    """
+    env = dict(os.environ if base is None else base)
+    gpu = display_gpu() or {}
+    drv = gpu.get("driver", "")
+    if drv in VA_DRIVERS:
+        env["LIBVA_DRIVER_NAME"] = VA_DRIVERS[drv]
+    if hybrid_nvidia():
+        if MESA_EGL.exists():
+            env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(MESA_EGL)
+        icds = [f"/usr/share/vulkan/icd.d/{n}.json" for n in MESA_VK.get(drv, ())]
+        icds = [i for i in icds if os.path.exists(i)]
+        if icds:
+            env["VK_DRIVER_FILES"] = env["VK_ICD_FILENAMES"] = ":".join(icds)
+        else:
+            env["VK_LOADER_DRIVERS_DISABLE"] = "*nvidia*"
+        env["CUDA_VISIBLE_DEVICES"] = ""          # nothing here may start CUDA
+    env.pop("LD_PRELOAD", None)
+    return env
+
+
+def render_node(gpu: dict | None = None) -> Path | None:
+    """Return a GPU's render node (such as /dev/dri/renderD128), by default of the screens' GPU.
+
+    Give it to each video decoder and GL helper. Without it, VA-API, Mesa and GStreamer's va plugin
+    try every node in turn, also the discrete GPU's. The by-path link is resolved, so a sandbox can
+    bind the node alone.
+    """
+    gpu = gpu if gpu is not None else display_gpu()
+    if not gpu:
+        return None
+    p = Path(f"/dev/dri/by-path/pci-{gpu['pci']}-render")
+    try:
+        node = p.resolve(strict=True)
+    except OSError:
+        return None
+    return node if node.name.startswith("renderD") else None
+
+
 def _pci_ids_name(vendor_id: str, device_id: str) -> str:
-    """The device's name from the PCI ID database (pciutils or hwdata), '' if unknown."""
+    """Return the device's name from the PCI ID database (pciutils or hwdata), "" if unknown."""
     v, d = vendor_id.removeprefix("0x").lower(), device_id.removeprefix("0x").lower()
     for db in (Path("/usr/share/misc/pci.ids"), Path("/usr/share/hwdata/pci.ids")):
         try:
@@ -120,8 +174,10 @@ def _pci_ids_name(vendor_id: str, device_id: str) -> str:
 
 @functools.cache
 def gpu_name(pci: str) -> str:
-    """A short name for the GPU at this PCI address ("RTX 5090", "Arc Graphics", "Radeon 780M"),
-    read without waking it. '' if unknown."""
+    """Return a short name for the GPU at this PCI address, such as "RTX 5090". "" if unknown.
+
+    This doesn't wake the GPU.
+    """
     info = Path(f"/proc/driver/nvidia/gpus/{pci}/information")
     for line in _read(info).splitlines():
         if line.startswith("Model:"):
@@ -131,22 +187,22 @@ def gpu_name(pci: str) -> str:
             return " ".join(name.split())
     dev = PCI / pci
     name = _pci_ids_name(_read(dev / "vendor"), _read(dev / "device"))
-    if "[" in name and "]" in name:                  # "AD107M [GeForce RTX 4060 Max-Q / Mobile]"
+    if "[" in name and "]" in name:                  # as in "AD107M [GeForce RTX 4060 Max-Q / Mobile]"
         inner, outer = name[name.index("[") + 1:name.index("]")], name[:name.index("[")].strip()
-        # Intel's brackets hold a generic "Intel Graphics": the codename before them says more
+        # Intel's brackets say only "Intel Graphics". The codename before them says more.
         name = outer if _read(dev / "vendor") == "0x8086" and outer else inner
     return " ".join(name.replace("GeForce ", "").split())[:28]
 
 
 def runtime_status(gpu: dict | None) -> str:
-    """'suspended', 'active', … from runtime PM ('' if unknown). Reading it never wakes the GPU."""
+    """Return "suspended", "active" and so on, "" if unknown. This never wakes the GPU."""
     node = pci_node(gpu)
     return _read(node / "power" / "runtime_status") if node else ""
 
 
 # ───────────────────────────────────────────────────────────────── power
 def batteries() -> list[Path]:
-    """The machine's own batteries (not a mouse's or a headset's: those have scope Device)."""
+    """Return the machine's own batteries. Those of a mouse or headset have the scope Device."""
     out = []
     for d in sorted(POWER.glob("*")):
         if _read(d / "type") == "Battery" and _read(d / "scope") != "Device" and (d / "capacity").exists():
@@ -155,9 +211,11 @@ def batteries() -> list[Path]:
 
 
 def on_battery() -> bool:
-    """True only when the machine is running from its own battery: a desktop (no battery) is on
-    the wall, and so is a laptop with any Mains/USB supply online. Without a supply that says
-    either way, the batteries' own status decides."""
+    """Return whether the machine runs from its own battery.
+
+    A machine without a battery doesn't, nor does one with a Mains or USB supply online. If there
+    is no supply to ask, the status of the batteries decides.
+    """
     bats = batteries()
     if not bats:
         return False
@@ -174,8 +232,11 @@ def on_ac() -> bool:
 
 
 def battery() -> tuple[int, str] | None:
-    """(percent, status) over every battery, weighted by capacity when the batteries say it;
-    None without a battery. status is the kernel's ("Discharging", "Charging", "Full", …)."""
+    """Return (percent, status) over all batteries, or None without one.
+
+    The percentage is weighted by capacity if the batteries tell it. The status is the kernel's:
+    "Discharging", "Charging", "Not charging", "Full".
+    """
     pcts, weights, statuses = [], [], []
     for b in batteries():
         try:
@@ -196,23 +257,24 @@ def battery() -> tuple[int, str] | None:
 
 # ───────────────────────────────────────────────────────────────── panel, sensors
 def backlight() -> Path | None:
-    """The built-in panel's backlight, the kind the kernel docs say to prefer first: firmware,
-    then platform, then raw. None on a desktop."""
+    """Return the built-in panel's backlight, or None.
+
+    The kernel's documentation prefers firmware, then platform, then raw.
+    """
     rank = {"firmware": 0, "platform": 1, "raw": 2}
     devs = [d for d in Path("/sys/class/backlight").glob("*") if (d / "max_brightness").exists()]
     devs.sort(key=lambda d: (rank.get(_read(d / "type"), 3), d.name))
     return devs[0] if devs else None
 
 
-# hwmon drivers that report the CPU package, best first, with the label of the reading to take
+# The hwmon drivers that report the CPU package, best first, and the label of the reading to take.
 CPU_SENSORS = (("coretemp", ("Package id 0",)), ("k10temp", ("Tctl", "Tdie")), ("zenpower", ("Tdie", "Tctl")),
                ("cpu_thermal", ()), ("acpitz", ()))
 
 
 @functools.cache
 def cpu_temp_input() -> Path | None:
-    """The temp*_input file of the CPU package's sensor (Intel coretemp, AMD k10temp/zenpower, ARM
-    cpu_thermal, else ACPI's zone). None if there is none."""
+    """Return the temp*_input file of the CPU package's sensor, or None. See CPU_SENSORS."""
     mons = {}
     for h in Path("/sys/class/hwmon").glob("hwmon*"):
         mons.setdefault(_read(h / "name"), h)
@@ -230,7 +292,7 @@ def cpu_temp_input() -> Path | None:
 
 
 def cpu_temp() -> float | None:
-    """The CPU package temperature in °C, None without a sensor."""
+    """Return the CPU package's temperature in °C, or None without a sensor."""
     f = cpu_temp_input()
     try:
         return int(_read(f)) / 1000 if f else None
@@ -238,19 +300,26 @@ def cpu_temp() -> float | None:
         return None
 
 
-def hwmon_temp(name: str) -> float | None:
-    """temp1 of the first hwmon called `name` (nvme, …) in °C."""
-    for h in Path("/sys/class/hwmon").glob("hwmon*"):
-        if _read(h / "name") == name:
-            try:
-                return int(_read(h / "temp1_input")) / 1000
-            except ValueError:
-                return None
-    return None
+# ───────────────────────────────────────────────────────────────── network
+ROUTES = Path("/proc/net/route"), Path("/proc/net/ipv6_route")
 
 
+def default_iface() -> str | None:
+    """Return the network interface of the default route: IPv4's, else IPv6's, else None."""
+    v4, v6 = ROUTES
+    for f in map(str.split, _read(v4).splitlines()[1:]):
+        if len(f) > 2 and f[1] == "00000000":
+            return f[0]
+    # A line has: destination, length of its prefix, source, length of its prefix, next hop, metric,
+    # …, interface. The kernel also keeps such a line for lo, which leads nowhere.
+    found = [(int(f[5], 16), f[-1]) for f in map(str.split, _read(v6).splitlines())
+             if len(f) > 9 and f[:2] == ["0" * 32, "00"] and f[-1] != "lo"]
+    return min(found)[1] if found else None
+
+
+# ───────────────────────────────────────────────────────────────── the lot
 def summary() -> dict:
-    """What `digitalis status` and the installer show."""
+    """Return what `digitalis status` and the installer show."""
     disp, dis = display_gpu(), discrete_gpu()
     return {
         "display_gpu": disp and {**disp, "name": gpu_name(disp["pci"])},

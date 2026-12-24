@@ -1,7 +1,7 @@
 # DIGITALIS generated. Edit templates/cursor-default.theme in the repo.
-# The "default" cursor theme: what an app falls back to when nothing told it a theme's name, as
-# Steam's interface (inside Steam's own runtime) wasn't. Without this it found no theme there and
-# drew X's old core cursors. Ubuntu's own default, in /usr/share/icons/default, is Adwaita.
+# The "default" cursor theme, for an app that is told no theme's name, such as Steam's interface in its
+# own runtime. Without it, such an app draws X's old core cursors. Ubuntu's own default, in
+# /usr/share/icons/default, is Adwaita.
 [Icon Theme]
 Name=Default
 Comment=The Digitalis cursor

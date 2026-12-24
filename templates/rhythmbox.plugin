@@ -1,0 +1,13 @@
+# DIGITALIS generated. Edit templates/rhythmbox.plugin in the repo.
+[Plugin]
+Loader=python3
+Module=digitalis
+IAge=2
+Name=Digitalis look
+Description=Rhythmbox in the Digitalis style, following the mode
+Authors=Digitalis
+Copyright=Digitalis, GPL-3.0-or-later
+Website=https://github.com/ctitus1/digitalis
+
+[RB]
+InitiallyEnabled=true

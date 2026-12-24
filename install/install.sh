@@ -4,24 +4,27 @@
 #    install/install.sh               packages, fonts, configs, the lock screen's PAM service
 #    install/install.sh --with-boot   also the boot and login screens (GRUB, Plymouth, GDM):
 #                                     shows what it would change first and asks
-#    install/install.sh --dry-run     list what it would do, change nothing
+#    install/install.sh --dry-run     list everything it would do, change nothing
 #  More: --help. Undo: install/uninstall.sh. GNOME stays installed and selectable at the login screen.
 # ═══════════════════════════════════════════════════════════════════════════
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/digitalis/install.state"   # what install/uninstall.sh undoes
 PAM_LOCK=/etc/pam.d/digitalis-lock
-# Ubuntu enables these packages' user units for every graphical session (see "session services")
+# Ubuntu enables the user units of these packages for every graphical session. See below.
 UNITS=(hypridle.service waybar.service mako.service hyprpolkitagent.service app-com.mitchellh.ghostty.service)
 
 usage() {
   cat <<EOF
-usage: install/install.sh [--with-boot] [--no-extras] [--dry-run] [--yes]
-  --with-boot   also theme the boot and login screens (GRUB, Plymouth, GDM; install/boot.sh)
-  --no-extras   leave out the optional packages (games, toys, gh, recording helpers)
-  --dry-run     print what would be done and change nothing
-  --yes         don't ask (another Ubuntu release, the boot screens' changes)
-  --no-boot     the default; kept for old instructions
+usage: install/install.sh [--dry-run] [--with-boot|--no-boot] [--no-extras] [--yes]
+  Installs Digitalis on Ubuntu 26.04. GNOME stays, and shares some of the settings.
+  --dry-run    List everything it would do, and do none of it.
+  --with-boot  The boot and login screens too, for every account. It lists those
+               changes and asks before it makes them.
+  --no-boot    Leave the boot and login screens alone (the default).
+  --no-extras  Leave out the optional packages, such as gamescope, gh and vainfo.
+  --yes        Answer yes to its questions: another Ubuntu release or another
+               system, and the changes of --with-boot. sudo may still want your password.
 EOF
 }
 BOOT=0 EXTRAS=1 DRY=0 YES=0
@@ -33,22 +36,23 @@ while (($#)); do
     --dry-run)   DRY=1 ;;
     -y|--yes)    YES=1 ;;
     -h|--help)   usage; exit 0 ;;
-    *) echo "install.sh: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
+    *) echo "install.sh: There's no option '$1'." >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
-[[ $EUID -eq 0 ]] && { echo "run as your user, not root"; exit 1; }
+[[ $EUID -eq 0 ]] && { echo "install.sh: Run it as yourself, without sudo. It asks for your password when it needs it." >&2; exit 1; }
 
-g() { printf '\033[38;2;255;130;0m%s\033[0m\n' "$*"; }   # SODIUM, the default mode
-warn() { printf '\033[38;2;255;200;0m%s\033[0m\n' "$*" >&2; }
+g() { if [[ -t 1 ]]; then printf '\033[38;2;255;130;0m%s\033[0m\n' "$*"; else printf '%s\n' "$*"; fi; }   # SODIUM, the default mode
+warn() { if [[ -t 2 ]]; then printf '\033[38;2;255;200;0m%s\033[0m\n' "$*"; else printf '%s\n' "$*"; fi >&2; }
 ask() {  # ask QUESTION: 0 = yes. --yes answers yes; without a terminal there is no one to ask: no
   ((YES)) && return 0
-  [[ -t 0 ]] || { warn "$1 (no terminal to ask in: re-run with --yes to go ahead)"; return 1; }
+  [[ -t 0 ]] || { warn "$1
+  There's no terminal to answer in, so that's a no. --yes would answer yes to everything."; return 1; }
   local a; read -r -p "$1 [y/N] " a; [[ "$a" == [yY]* ]]
 }
-run() { if ((DRY)); then echo "  would run: $*"; else "$@"; fi; }
+export DIGITALIS_STEP=1        # (the scripts this one runs: they leave their own first and last lines out)
 
-# packages in one group of packages.txt ([core], [optional], [intel])
+# The packages in one group of packages.txt: core, optional or intel.
 group() { awk -v want="[$1]" '/^\[.*\]$/ { on = ($0 == want); next } on && !/^[[:space:]]*(#|$)/ { print $1 }' "$REPO/install/packages.txt"; }
 has_intel_gpu() {
   local v
@@ -56,131 +60,163 @@ has_intel_gpu() {
   return 1
 }
 
-# the record install/uninstall.sh reads back: one fact per line, the first value of a setting wins
+# The record that install/uninstall.sh reads: one fact on a line, and the first value of a setting
+# wins.
 note() { ((DRY)) && return 0; mkdir -p "$(dirname "$STATE")"; touch "$STATE"; grep -qxF -- "$*" "$STATE" || printf '%s\n' "$*" >>"$STATE"; }
 noted() { [[ -f "$STATE" ]] && grep -q -- "^$1 " "$STATE"; }
 
+# Check for a settings folder that can't work before any package, unit or file changes.
+"$REPO/install/link.sh" --check || exit 1
+
 # ─────────────────────────────────────────────────────────────── which system
-# Digitalis is built against 26.04's Hyprland (0.53), GTK and GNOME Shell; elsewhere package names,
-# config syntax and the login screen's extension differ
+# Digitalis is built for Ubuntu 26.04's Hyprland (0.53), GTK and GNOME Shell. Elsewhere, package
+# names, the configuration's syntax and the login screen's extension differ.
 # shellcheck source=/dev/null
 . /etc/os-release 2>/dev/null || true
 if [[ "${ID:-}" != ubuntu || "${VERSION_ID:-}" != 26.04 ]]; then
-  warn "This is ${PRETTY_NAME:-an unknown system}; Digitalis is made for Ubuntu 26.04 and may not install or work here."
-  ask "Continue anyway?" || exit 1
+  warn "This is ${PRETTY_NAME:-a system that gives no name}, and Digitalis is made for Ubuntu 26.04.
+Packages, Hyprland's settings and the login screen may not fit."
+  ask "Install it anyway?" || { echo "Nothing changed."; exit 1; }
 fi
 
-g "DIGITALIS · installing from $REPO$( ((DRY)) && echo ' (dry run: nothing changes)')"
-if ((BOOT)); then
-  # the boot and login screens change files outside your home: show them all before asking
-  g "» boot and login screens: what install/boot.sh would change"
+if ((DRY)); then
+  g "Digitalis installer · dry run"
+  echo "  This is everything it would do. None of it happens now."
+else g "Digitalis installer"; fi
+echo "  It installs from $REPO, and the desktop then runs from there.
+  GNOME stays, and shares some of the settings."
+if ((BOOT && !DRY)); then
+  # These change files outside the home folder, so list them all before asking. A dry run lists them
+  # at the end.
+  g "» Boot and login screens, for every account: what would change"
   "$REPO/install/boot.sh" --dry-run
-  if ((!DRY)) && ! ask "Install the boot and login screens as listed?"; then
-    BOOT=0; echo "  boot screens skipped (install/boot.sh installs them later)"
+  if ! ask "Make these changes too?"; then
+    BOOT=0; echo "  The boot and login screens stay as they are"
   fi
 fi
 
 if ((!DRY)); then
   sudo -v
-  # keep sudo's ticket fresh until the last root step; stopped when this script ends, however it ends
+  # Keep sudo's ticket fresh until the last root step. The loop ends with this script.
   ( while sleep 50; do sudo -n true || exit; kill -0 "$$" || exit; done ) >/dev/null 2>&1 &
   keep=$!
   trap 'kill "$keep" 2>/dev/null || true' EXIT
 fi
 
-g "» packages"
+g "» Packages"
 mapfile -t core < <(group core)
 extra=()
 ((EXTRAS)) && mapfile -t extra < <(group optional)
 if has_intel_gpu && [[ "$(dpkg --print-architecture)" == amd64 ]]; then
   mapfile -t -O "${#extra[@]}" extra < <(group intel)
 fi
-apt_install() { run sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"; }
+apt_install() { sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"; }
 installed() { [[ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" == installed ]]; }
-# the packages this install adds (not those that were here already): what install/uninstall.sh names
+# The packages that weren't here before, for install/uninstall.sh to name.
 added=()
 for p in "${core[@]}" "${extra[@]}"; do installed "$p" || added+=("$p"); done
-run sudo apt-get update -qq
-apt_install "${core[@]}"
-# the extras one by one in a second transaction: one that isn't available here (multiverse off, another
-# architecture) is skipped and named, and doesn't take the others or the install down with it
-if ((${#extra[@]})); then
-  if ! apt_install "${extra[@]}" 2>/dev/null; then
+if ((DRY)); then
+  echo "  Would refresh apt's package lists"
+  if ((${#added[@]})); then
+    echo "  Would install ${#added[@]} package$( ((${#added[@]} == 1)) || echo s)"
+    echo "    ${added[*]}" | fold -s -w 96 | sed '2,$s/^/    /'
+  fi
+  here=$((${#core[@]} + ${#extra[@]} - ${#added[@]}))
+  ((here)) && echo "  Would update those with a newer version among the $here packages it needs that are here already"
+else
+  # Go on if one source, such as an old PPA, doesn't answer: only Ubuntu's own matter.
+  sudo apt-get update -qq || warn "  apt couldn't refresh every package source; going on with what it has"
+  apt_install "${core[@]}"
+  # The extras are a transaction of their own. If one isn't available (multiverse is off, another
+  # architecture), try each alone, so that only that one is left out.
+  if ((${#extra[@]})) && ! apt_install "${extra[@]}" 2>/dev/null; then
     missing=()
     for p in "${extra[@]}"; do apt_install "$p" >/dev/null 2>&1 || missing+=("$p"); done
-    ((${#missing[@]})) && warn "  optional packages not installed: ${missing[*]}"
+    ((${#missing[@]})) && warn "  apt couldn't install these. Digitalis works without them.
+    ${missing[*]}"
   fi
 fi
 for p in "${added[@]}"; do installed "$p" && note "package $p"; done
 
-# Ubuntu enables these packages' user units for every graphical session, the login screen's
-# included: there hypridle (no config) dumped core five times at every boot, waybar (no layer shell)
-# failed six times and mako once, each leaving a report in /var/crash. Under GNOME they would
-# start beside GNOME's own. hyprland.conf starts what Digitalis needs; D-Bus still starts mako,
-# Ghostty and hyprpolkitagent on demand. This is a system-wide setting (it covers the greeter's
-# session and other accounts too), so only units that were enabled are switched off, and each is
-# recorded: install/uninstall.sh enables exactly those again.
-g "» session services"
+# Ubuntu enables these units for every graphical session, the login screen's too. There they fail:
+# hypridle dumps core without a config, and Waybar finds no layer shell. Under GNOME they would run
+# beside GNOME's own services. hyprland.conf starts what Digitalis needs, and D-Bus starts mako,
+# Ghostty and hyprpolkitagent on demand. The change covers all accounts, so only units that were
+# enabled are disabled, and each is recorded for install/uninstall.sh.
+g "» Services that start with every session, for every account"
+quiet=1
 for u in "${UNITS[@]}"; do
   [[ "$(systemctl --global is-enabled "$u" 2>/dev/null)" == enabled ]] || continue
-  run sudo systemctl --global disable "$u" 2>/dev/null && note "unit-disabled $u"
-  echo "  $u: off for every graphical session"
+  quiet=0
+  if ((DRY)); then echo "  Would stop $u from starting by itself"
+  elif sudo systemctl --global disable "$u" 2>/dev/null; then
+    note "unit-disabled $u"
+    echo "  $u no longer starts by itself"
+  else warn "  $u still starts by itself: the change didn't go through"; fi
 done
+if ((quiet)); then echo "  Nothing to change"; else echo "  Digitalis starts what it needs of these in its own session"; fi
 
-# The lock screen's own PAM service: only the password check (auth) and the account's state
-# (account). The "login" service hyprlock includes also runs pam_nologin and a 3 s pam_faildelay
-# after each wrong password, both meant for logging in, not unlocking.
-g "» lock screen (PAM)"
+# The lock screen has its own PAM service. The "login" service, which hyprlock's includes, also runs
+# pam_nologin and a 3 s pam_faildelay after a wrong password. Both are meant for a login.
+# widgets/lock uses only the auth rules. The account rules are there for a lock screen that asks
+# them.
+g "» Lock screen"
 pam_text='# DIGITALIS · the lock screen (widgets/lock). Installed by install/install.sh; install/uninstall.sh removes it.
 @include common-auth
 @include common-account'
 if [[ -e "$PAM_LOCK" ]] && ! grep -q '^# DIGITALIS' "$PAM_LOCK"; then
-  warn "  $PAM_LOCK exists and isn't ours: left as it is"
+  warn "  $PAM_LOCK isn't one Digitalis wrote, so it stays as it is.
+  The lock screen checks your password by what it says."
 elif [[ "$(cat "$PAM_LOCK" 2>/dev/null)" == "$pam_text" ]]; then
-  echo "  $PAM_LOCK: up to date"
+  echo "  $PAM_LOCK is up to date"
 elif ((DRY)); then
-  echo "  would write $PAM_LOCK"
+  echo "  Would write $PAM_LOCK, which says how the password is checked"
 else
   printf '%s\n' "$pam_text" | sudo tee "$PAM_LOCK" >/dev/null
   sudo chmod 644 "$PAM_LOCK"
   note "file $PAM_LOCK"
-  echo "  $PAM_LOCK: installed"
+  echo "  Wrote $PAM_LOCK, which says how the password is checked"
 fi
 
-# GNOME's settings that the configs step and every mode switch change (interface fonts, themes,
-# cursor, dark mode, title-bar buttons), as they are now, before the first install: what
-# install/uninstall.sh puts back
-g "» settings as they are"
+# GNOME's settings that the configs step and every mode switch change: fonts, themes, cursor, accent
+# colour, dark mode and title-bar buttons. Record them once, before the first install, for
+# install/uninstall.sh to restore.
+g "» GNOME's settings as they are now"
+had=0 new=0
 if command -v gsettings >/dev/null; then
   for k in "org.gnome.desktop.interface color-scheme" "org.gnome.desktop.interface gtk-theme" \
            "org.gnome.desktop.interface icon-theme" "org.gnome.desktop.interface cursor-theme" \
            "org.gnome.desktop.interface font-name" "org.gnome.desktop.interface document-font-name" \
            "org.gnome.desktop.interface monospace-font-name" "org.gnome.desktop.interface font-rendering" \
+           "org.gnome.desktop.interface accent-color" \
            "org.gnome.desktop.wm.preferences button-layout"; do
-    noted "gsetting $k" && continue
+    noted "gsetting $k" && { had=1; continue; }
     # shellcheck disable=SC2086 # schema and key: two words
     v="$(gsettings get $k 2>/dev/null)" || continue
     note "gsetting $k $v"
+    new=1
   done
-  if ((DRY)); then echo "  would record them in ${STATE/#$HOME/\~}"; else echo "  recorded in ${STATE/#$HOME/\~}"; fi
 fi
+where="${STATE/#$HOME/\~}, for the uninstaller"
+if ((new && DRY)); then echo "  Would write them down in $where"
+elif ((new)); then echo "  Written down in $where"
+elif ((had)); then echo "  Already written down in $where"
+else echo "  They can't be read here, so the uninstaller will go back to GNOME's defaults"; fi
 
-g "» fonts"
-if ((DRY)); then
-  echo "  would run install/fonts.sh (JetBrainsMono Nerd Font, Symbols Nerd Font, Barlow Semi Condensed into ~/.local/share/fonts)"
-elif ! "$REPO/install/fonts.sh"; then
-  warn "  some fonts are missing; everything works with fallbacks until install/fonts.sh is run again"
-fi
+g "» Fonts"
+if ((DRY)); then "$REPO/install/fonts.sh" --dry-run
+elif ! "$REPO/install/fonts.sh"; then warn "  Going on without the missing ones"; fi
 
-g "» configs"
-run "$REPO/install/link.sh"
+if ((DRY)); then "$REPO/install/link.sh" --dry-run; else "$REPO/install/link.sh"; fi
 
 if ((BOOT)); then
-  g "» boot themes"
-  run "$REPO/install/boot.sh"          # builds the assets itself (boot/generate.py)
+  g "» Boot and login screens, for every account"
+  if ((DRY)); then "$REPO/install/boot.sh" --dry-run
+  else "$REPO/install/boot.sh"; fi     # builds the assets itself (boot/generate.py)
 fi
 
-((DRY)) && { g "» dry run: nothing was changed"; exit 0; }
-g "» done. Log out, pick 'Hyprland' from the gear on the login screen, log in."
-g "  Super+/ lists every keybind · Super+T cycles the modes (SODIUM, RADIUM, ARGON, NEON, LITHIUM, IRIDIUM) · Super+W turns the live wallpaper on and off"
-((BOOT)) || g "  The boot and login screens are left stock: install/boot.sh (--dry-run first) themes them."
+((BOOT)) || echo "The boot and login screens stay as they are. install/boot.sh --dry-run lists what Digitalis would change there."
+((DRY)) && { g "That's everything. Nothing changed."; exit 0; }
+g "Digitalis is installed.
+Log out, click your name and pick Hyprland from the gear menu.
+Your first key is Super+/ . It lists all the others."

@@ -15,18 +15,21 @@ void main() {
     vec2 px = 1.0 / vec2(textureSize(tex, 0));
     vec4 base = texture(tex, v_texcoord);
     vec3 bloom = vec3(0.0);
-    float wsum = 0.0;
+    float wsum = 0.0, around = 0.0;
     for (int i = 0; i < 10; i++) {
         float a = float(i) * 2.39996;
         float r = 2.6 * sqrt(float(i) + 0.5);
         vec3 s = texture(tex, v_texcoord + vec2(cos(a), sin(a)) * r * px).rgb;
         float w = 1.0 / (1.0 + r);
         bloom += s * smoothstep(0.55, 1.0, luma(s)) * w;
+        around += luma(s) * w;
         wsum += w;
     }
-    bloom /= wsum;
+    // no glow on a bright page, or the light bleeds into the letters and greys them
+    float dark = 1.0 - smoothstep(0.35, 0.75, around / wsum);
+    bloom *= dark / wsum;
     vec3 col = base.rgb + bloom * 0.45 + GLOW * luma(bloom) * 0.05;
-    col = mix(NIGHT, vec3(1.0), col);                     // lift blacks into the palette night
+    col = mix(NIGHT * mix(0.5, 1.0, dark), vec3(1.0), col);    // lift blacks into the palette night (half as far there)
     col *= 1.0 - 0.035 * (0.5 + 0.5 * sin(v_texcoord.y / px.y * 3.14159));
     vec2 v = v_texcoord - 0.5;
     col *= 1.0 - dot(v, v) * 0.35;

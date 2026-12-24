@@ -1,38 +1,44 @@
 # ─────────────────────────────────────────────────────────────────────────────
 #  DIGITALIS palette spec. `python3 palette/build.py` turns this into
-#  palette/digitalis.toml (the file every template reads) + palette/report.md.
+#  palette/digitalis.toml, which every template reads, and palette/report.md.
 #
 #  Method
-#  · Every colour is defined in OKLCH, the perceptually uniform space used by CSS
-#    Color 4: equal steps of L look like equal steps of lightness.
-#  · Each mode = one neutral scale + ONE accent scale, 12 steps each (Radix model:
-#    1-2 grounds, 3-5 component fills, 6-8 borders, 9-10 solid accent, 11-12 text).
-#  · Neutrals carry a whisper of the accent hue (chroma ≤ 0.012) so greys and
-#    accent belong together without looking tinted.
-#  · Every accent shares one lightness curve, so every mode has identical contrast.
-#  · Status + terminal hues are harmonised: rotated toward the accent hue and
-#    held at one lightness and chroma each (status_L, ansi_L), so nothing fights the accent.
-#  · Out-of-gamut colours are mapped to sRGB by reducing chroma at fixed L and h.
-#  · Every text/ground pair the templates draw is listed in [contrast] below and scored with
-#    APCA (Lc) and WCAG 2 ratio, for every mode and every hue the custom slider can give;
-#    the build exits 1, and writes nothing, if any check fails.
+#  · Colours are in OKLCH (CSS Color 4): equal steps of L look like equal steps of lightness.
+#  · A mode is one neutral and one accent scale of 12 steps, as in Radix: 1-2 grounds,
+#    3-5 component fills, 6-8 borders, 9-10 solid accent, 11-12 text.
+#  · Neutrals have a little of the accent's hue (chroma ≤ 0.012), so greys and accent match.
+#  · All accents share one lightness curve, so every mode has the same contrast.
+#  · Status and terminal hues turn a little towards the accent. Each group has one lightness
+#    and chroma (status_L, ansi_L).
+#  · A colour outside sRGB loses chroma. L and h stay.
+#  · The build scores the pairs in [contrast] with APCA (Lc) and the WCAG 2 ratio, for every mode
+#    and every custom hue. If one fails, it exits with 1 and writes nothing.
 #
-#  How the tokens are used (templates and widgets follow this)
+#  How to use the tokens
 #  · Text: fg for body, fg_dim for secondary text, primary_text for accent text.
-#    muted is for placeholders and disabled text only (Lc 35): never for something to read.
-#  · Solid accent: primary_fill under an on_primary label. primary (step 9) is for lines,
-#    borders and the cursor; it is too dark to be text and too dark under a label.
-#  · Selection: selected text is fg on selection; the selected row of a list is fg on
-#    primary_soft with an accent bar. A solid fill marks only the one active tab or the
-#    default action, never a selection.
+#    muted (Lc 35) is only for disabled text, never for text to read, such as a placeholder.
+#  · Solid accent: primary_fill under an on_primary label, also for a terminal's block cursor.
+#    primary (step 9) is for lines and borders. As text, or under a label, it is too dark.
+#  · primary_hi is the palest accent text, between primary_text and fg: values in the editor,
+#    executables in a listing. hi_L and hi_Cf set it, because step 12 looks like plain text.
+#  · Selection: selected text is fg on selection. A list's selected row is fg on primary_soft
+#    with an accent bar. A solid fill marks only the active tab or the default action.
 # ─────────────────────────────────────────────────────────────────────────────
 
-# shared lightness ramps (dark theme), index = step 1..12
+# A recording's red (OKLCH L, C, h), the same in every mode, for the capture button's disc and the
+# bar's dot. It is a fill, never text. For text, use error.
+record = [0.62, 0.21, 27]
+
+# lightness for dark themes, steps 1 to 12
 [curves]
 neutral_L = [0.198, 0.222, 0.255, 0.280, 0.305, 0.340, 0.400, 0.480, 0.610, 0.660, 0.795, 0.945]
 accent_L  = [0.205, 0.235, 0.280, 0.315, 0.350, 0.395, 0.460, 0.580, 0.705, 0.775, 0.835, 0.945]
-# accent chroma as a fraction of the anchor's chroma, per step
+# accent chroma as a fraction of the anchor's chroma, for each step
 accent_Cf = [0.14, 0.18, 0.30, 0.40, 0.48, 0.55, 0.62, 0.75, 1.00, 0.98, 0.72, 0.30]
+# primary_hi lies half-way in lightness between primary_text (0.835) and fg (0.945), with about half
+# the anchor's chroma. Beside either of them it reads as the accent: see `edges`.
+hi_L  = 0.89
+hi_Cf = 0.55
 
 [harmony]
 hue_pull   = 0.12      # fraction of the angle toward the accent hue (Material-style harmonize)
@@ -41,13 +47,13 @@ ansi_L     = 0.785     # normal ANSI colours: text on the ground, Lc 60
 ansi_L_br  = 0.85      # bright ANSI colours
 ansi_C     = 0.115
 ansi_C_far = 0.075     # hues opposite the accent are muted so they never compete
-# error and warning text: Lc 60 on every ground a control gets, up to `active` (a hovered button,
-# the prompt's raised segment), and on their own soft fills. At 0.785 they sat at Lc 57-59 there.
+# Error and warning text: Lc 60 on every ground of a control up to `active`, and on its own soft
+# fill. At 0.785 it is Lc 57 to 59 there.
 status_L   = 0.81
 status_C   = 0.14
 
 [status_hues]          # OKLCH hue angles. "info" and "ok" reuse the accent: one hue per mode.
-                       # A mode whose accent sits near one of these overrides it (mode.X.status_hues).
+                       # If a mode's accent is near one of these, mode.X.status_hues replaces it.
 error = 22
 warn  = 72
 
@@ -59,10 +65,10 @@ blue    = 250
 magenta = 318
 cyan    = 205
 
-# Every text/ground pair the templates draw: [text, ground, target, what and where]. The build scores
-# each one for every mode and every custom hue (APCA |Lc|: 90 preferred body text, 75 body text,
-# 60 UI text, 30 placeholders and disabled text) and fails if one misses. A template that puts a
-# token on a new ground adds its pair here, so a later change to the scales can't break it unseen.
+# Every pair of text and ground that the templates draw: [text, ground, target, what and where].
+# Targets are APCA |Lc|: 90 preferred for body text, 75 body text, 60 UI text, 30 disabled text. If
+# a template puts a token on a new ground, add the pair here. Then a change to the scales can't
+# break it unseen.
 [contrast]
 text = [
   ["fg", "bg", 90, "body text"],
@@ -70,7 +76,7 @@ text = [
   ["fg", "bg_alt", 75, "body text on card (mako, menus)"],
   ["fg", "active", 75, "text on a hovered control (hud.css, menu.css), prompt directory (starship)"],
   ["fg_dim", "bg", 60, "secondary text"],
-  ["muted", "bg", 30, "placeholder / disabled"],
+  ["muted", "bg", 30, "disabled text"],
   ["primary_text", "bg", 60, "accent text"],
   ["primary_text", "surface", 60, "accent text on panel"],
   ["on_primary", "primary_fill", 60, "label on accent fill"],
@@ -85,8 +91,18 @@ text = [
   ["primary_text", "overlay", 60, "accent text on raised"],
   ["primary_text", "active", 60, "accent text on a hovered control (hud.css quick-icon)"],
   ["primary_text", "selection", 60, "accent text on selection"],
-  ["primary_text", "primary_soft", 60, "accent text on selected row"],
-  ["primary_hi", "selection", 75, "match in selected row (fzf hl+)"],
+  ["primary_text", "primary_soft", 60, "accent text on selected row (fzf's match on its current row)"],
+  ["primary_hi", "bg", 75, "values: strings, numbers, types (nvim), executables (eza)"],
+  ["primary_hi", "bg_alt", 75, "values on the cursor line (nvim CursorLine)"],
+  ["primary_hi", "surface", 75, "values in a float (nvim NormalFloat)"],
+  ["primary_hi", "selection", 60, "bracket under the cursor (nvim MatchParen)"],
+  ["primary_hi", "primary_soft", 60, "values on an added line (nvim DiffAdd)"],
+  ["primary_hi", "warn_soft", 60, "values on a changed line (nvim DiffChange)"],
+  ["on_primary", "cursor", 60, "the letter under the block cursor (terminals)"],
+  ["fg_dim", "overlay", 60, "a button's label (rhythmbox.css)"],
+  ["primary_text", "warn_soft", 60, "keywords on a changed line (nvim DiffChange)"],
+  ["fg_dim", "primary_soft", 60, "comments on an added line (nvim DiffAdd)"],
+  ["fg_dim", "warn_soft", 60, "comments on a changed line (nvim DiffChange)"],
   ["on_primary", "error", 60, "label on error fill"],
   ["on_primary", "warn", 60, "label on warning fill"],
   ["error", "bg_alt", 60, "error text on card"],
@@ -104,66 +120,95 @@ text = [
   ["c11", "bg", 60, "terminal colour 11"], ["c12", "bg", 60, "terminal colour 12"],
   ["c13", "bg", 60, "terminal colour 13"], ["c14", "bg", 60, "terminal colour 14"],
 ]
-# Lines, edges and fills, not text: scored by OKLCH lightness difference (APCA clamps very dark
-# pairs to 0). [mark, ground, minimum ΔL, what]
+# Lines, edges and fills: [mark, ground, minimum ΔL, what]. They are scored by the difference in
+# OKLCH lightness, because APCA gives 0 for very dark pairs.
 edges = [
   ["border_focus", "bg", 0.30, "focus ring vs ground"],
   ["primary", "bg", 0.40, "accent line vs ground"],
   ["border", "bg", 0.12, "border vs ground"],
   ["border_strong", "surface", 0.12, "strong border vs panel"],
   ["surface", "bg", 0.05, "panel vs ground"],
+  ["record", "bg_alt", 0.30, "the recording's disc vs its card (snap.css), and its dot on the bar"],
+  # Two text colours that must not look the same. APCA scores each only against its ground.
+  ["primary_hi", "fg", 0.045, "values vs names (nvim), executables vs files (eza)"],
+  ["primary_hi", "primary_text", 0.045, "values vs keywords (nvim)"],
 ]
 
-# Modes keep short ids (orange, green, purple, blue, pink: saved state and commands use them) and
-# show a name, an element known by its light: SODIUM (sodium-vapour orange), RADIUM (radium-dial
-# green), ARGON (argon-glow violet), NEON (neon-sign blue), LITHIUM (lithium's crimson flame, as
-# pink). The first one is the default. A sixth, IRIDIUM (id rainbow, after Iris, the rainbow),
-# has no entry here: its hue walks the spectrum (bin/digitalis, drift), built as a custom mode is.
+# The colours of the built-in modes by their id, in the order of MODES in
+# widgets/common/labels.py, which has their names. The first mode is the default. The last one
+# there, rainbow, has no entry here: `digitalis drift` moves its hue through the spectrum and
+# builds it as a custom mode.
 [mode.orange]
-label        = "SODIUM"
 glyph        = "◢"
 anchor       = "#ff8200"   # Flipper orange
 neutral_hue  = 55
 neutral_C    = 0.005       # graphite with the faintest warmth: Flipper's black and orange
-blurb        = "Flipper orange accent"
-# orange sits between the usual red (errors) and amber (warnings): errors go redder,
-# warnings go to yellow, so neither can be mistaken for the accent
+# This orange lies between the usual red and amber. Errors get redder and warnings yellow, so
+# neither looks like the accent.
 status_hues  = { error = 12, warn = 100 }
 
 [mode.green]
-label        = "RADIUM"
 glyph        = "◢"
 anchor       = "#76b900"   # NVIDIA green
 neutral_hue  = 135
 neutral_C    = 0.0045      # graphite, barely green: SDK-Manager neutral
-blurb        = "NVIDIA green accent"
 [mode.purple]
-label        = "ARGON"
 glyph        = "◢"
 anchor       = "#9480ed"   # Foxglove purple (dark theme primary)
 neutral_hue  = 286
 neutral_C    = 0.012       # Foxglove's cool violet-grey (#15151a / #27272b)
-blurb        = "Foxglove violet accent"
 
-# NEON and LITHIUM began as saved custom colours (hues 224 and 359): their anchors are what the
-# custom builder made of those hues (palette/build.py, _custom), so they look as they did
+# These anchors are what palette/build.py (_custom) makes of the hues 224 and 359.
 [mode.blue]
-label        = "NEON"
 glyph        = "◢"
 anchor       = "#00b6e3"   # hue 224: neon-sign blue
 neutral_hue  = 224
 neutral_C    = 0.006
-blurb        = "Neon-sign blue accent"
 
 [mode.pink]
-label        = "LITHIUM"
 glyph        = "◢"
 anchor       = "#fe68a2"   # hue 359: lithium-flame pink
 neutral_hue  = 359
 neutral_C    = 0.006
-blurb        = "Lithium-flame pink accent"
-# the usual red (22) is too near a pink: errors go to a red-orange, as a custom hue 359 had them
+# the usual red (22) is too near a pink, so errors are a red-orange
 status_hues  = { error = 36, warn = 72 }
+
+# What each colour is for: [its job, where you see it]. docs/reference/colours.md and docs/style
+# show this, and tools/docs refuses a token without a role. The steps n1-n12 and a1-a12 are the
+# scales that the tokens come from, c0-c15 the terminal's colours, cmap the ramp for data. label
+# (from widgets/common/labels.py), glyph and anchor describe the mode.
+[roles]
+bg             = ["Base background", "Lock screen password field, Ghostty, kitty and Neovim"]
+bg_alt         = ["Card background", "Menu cards, notifications and system console frame"]
+surface        = ["Sections within cards", "System console sections and lock screen avatar"]
+overlay        = ["Buttons and tracks", "System console buttons and level tracks"]
+active         = ["A button or row under the pointer", "Panels, menus and the prompt's folder"]
+border         = ["Dividers and window edges", "Inactive window borders, bar dividers and menu separators"]
+border_strong  = ["Card edges", "Menu and notification borders, btop boxes"]
+border_focus   = ["The ring round what has the keyboard", "Fields and buttons in the panels and in GTK and Qt apps"]
+fg             = ["Body text", "Menu rows and notification titles"]
+fg_dim         = ["Secondary text and placeholders", "Notification bodies and menu hints"]
+muted          = ["Disabled text", "Disabled controls and other months in the calendar"]
+faint          = ["Whitespace markers", "Whitespace and non-text characters in Neovim"]
+primary        = ["Lines and progress bars", "Focused window border, workspace underline and progress bars"]
+primary_fill   = ["Solid accent fill", "Logo tab, menu tab, system console title and Starship username"]
+primary_hover  = ["The same under the pointer", "Accent buttons"]
+primary_text   = ["Accent text on dark backgrounds", "Current menu choice, Neovim keywords and charging battery"]
+primary_hi     = ["The palest accent text", "Strings and numbers in Neovim, programs in a listing"]
+primary_soft   = ["Selected rows and workspaces", "Active workspace, selected menu row and GRUB selection"]
+primary_soft_hover = ["The same under the pointer", "Nowhere yet: free for a template of your own"]
+primary_border = ["Selected control edges", "Selected buttons and key caps on the selected menu row"]
+on_primary     = ["Text on solid accent fills", "Tab labels and text under the terminal block cursor"]
+selection      = ["Selected text background", "Selected text background in terminals and Neovim"]
+cursor         = ["The block cursor", "Ghostty, kitty and Terminator"]
+error          = ["Errors and critical alerts", "Critical notifications and battery alerts"]
+error_soft     = ["Behind error text", "Removed lines in Neovim"]
+warn           = ["Warnings", "Performance mode badge, low battery and Caps Lock warning"]
+warn_soft      = ["Behind warning text", "Changed lines in Neovim"]
+info           = ["News that is neither good nor bad", "Nowhere yet, as the accent says it"]
+ok             = ["All is well", "Nowhere yet, as the accent says it"]
+record         = ["The screen is being recorded. The same red in every mode", "The capture button and the dot on the bar"]
+shadow         = ["Window shadows. Black in every mode", "Windows, cards and Qt apps"]
 
 [fonts]
 ui      = "Inter"
@@ -171,14 +216,14 @@ display = "Barlow Semi Condensed"
 mono    = "JetBrainsMono Nerd Font"
 glyph   = "Noto Sans CJK JP"
 size    = 11
-# letter-spacing of the small-caps tags, in Pango units (1/1024 pt): cards and panels, and the
-# bar, where every label is tighter so the readouts fit
+# Letter-spacing of the small-caps tags, in Pango units (1/1024 pt): for cards and panels, and for
+# the bar, where labels are tighter so that the readouts fit.
 tracking     = 1200
 tracking_bar = 800
 
-# what the terminals share (Ghostty, kitty, Terminator). Opacity 0.60: glass, the wallpaper read
-# through behind the text and softened by a one-pass blur (hyprland.conf). At 0.94 only 6% of it showed
-# and the panel looked solid. The blur is computed behind any translucent window, so this costs no GPU.
+# For Ghostty, kitty and Terminator. At opacity 0.60 the wallpaper shows through behind the text,
+# softened by Hyprland's blur of one pass. At 0.94 the terminal looks solid. Hyprland computes the
+# blur behind any translucent window, so this costs no GPU time.
 [term]
 opacity = 0.60
 pad_x   = 16

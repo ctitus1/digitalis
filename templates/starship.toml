@@ -11,6 +11,13 @@ $directory[](fg:raised bg:panel)$git_branch$git_status$python$rust$nodejs$c$c
 $fill$cmd_duration$jobs$time
 $character"""
 
+# for a narrow split, which config/zsh/.zshrc chooses: no versions, duration or time
+[profiles]
+narrow = """
+[ $os$username ](bg:fill fg:on)[](fg:fill bg:raised)\
+$directory[](fg:raised bg:panel)$git_branch$git_status[](fg:panel)$jobs
+$character"""
+
 [palettes.digitalis]
 fill   = "{{primary_fill}}"
 on     = "{{on_primary}}"
@@ -24,18 +31,19 @@ accent = "{{primary_text}}"
 warn   = "{{warn}}"
 error  = "{{error}}"
 
-# The same colours as palette slots, for Ghostty and kitty (config/zsh/.zshrc picks this one there):
-# their configs put the mode's colours in these slots, so a prompt already printed changes colour
-# with the mode. Any other terminal gets the 24-bit palette above: its slots 17-21 are dark blues.
+# The same colours as palette slots, for Ghostty and kitty. config/zsh/.zshrc picks this palette
+# there. Their configs put the mode's colours in these slots, so a printed prompt changes colour
+# with the mode. Other terminals get the 24-bit palette above, because their slots 17 to 21 are dark
+# blues.
 [palettes.digitalis_slots]
 fill   = "17"
 on     = "233"
 raised = "236"
 panel  = "235"
-border = "8"
+border = "237"
 fg     = "15"
 fg_dim = "7"
-muted  = "8"
+muted  = "244"
 accent = "18"
 warn   = "19"
 error  = "20"
@@ -62,17 +70,29 @@ format = "[ $path ]($style)[$read_only]($read_only_style)"
 style = "bg:raised fg:fg"
 read_only = " ro"
 read_only_style = "bg:raised fg:warn"
-truncation_length = 4
+truncation_length = 2
 truncation_symbol = "…/"
 
 [git_branch]
 symbol = ""
+truncation_length = 24
 format = "[ $symbol $branch ]($style)"
 style = "bg:panel fg:accent"
 
 [git_status]
-format = "[$all_status$ahead_behind ]($style)"
+format = "[$all_status$ahead_behind]($style)"
 style = "bg:panel fg:fg_dim"
+
+conflicted = "= "
+stashed = "\\$ "
+deleted = "✘ "
+renamed = "» "
+modified = "! "
+staged = "+ "
+untracked = "? "
+ahead = "⇡ "
+behind = "⇣ "
+diverged = "⇕ "
 
 [python]
 format = "[ $symbol$version(\\($virtualenv\\)) ]($style)"
@@ -90,7 +110,8 @@ style = "bg:panel fg:fg_dim"
 format = "[ C $version ]($style)"
 style = "bg:panel fg:fg_dim"
 [cmake]
-format = "[ cmake $version ]($style)"
+format = "[ $symbol$version ]($style)"
+symbol = " "
 style = "bg:panel fg:fg_dim"
 [conda]
 format = "[ $environment ]($style)"

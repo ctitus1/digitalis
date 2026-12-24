@@ -1,7 +1,6 @@
 -- DIGITALIS generated, mode {{mode}}.  :colorscheme digitalis
--- One hue, like the rest of the desktop: syntax is drawn from the accent scale and the graphite
--- scale (weight and lightness tell the categories apart), never from the terminal's green or
--- magenta. Only errors and warnings carry another hue. Edit templates/nvim-digitalis.lua.
+-- One hue: syntax has the accent scale and the graphite scale, and weight and lightness tell the
+-- categories apart. Only errors and warnings have another hue. Edit templates/nvim-digitalis.lua.
 vim.cmd("hi clear")
 vim.g.colors_name = "digitalis"
 vim.o.termguicolors = true
@@ -15,11 +14,20 @@ local c = {
   warn = "{{warn}}", error = "{{error}}", warn_soft = "{{warn_soft}}", error_soft = "{{error_soft}}",
 }
 local function hl(g, o) vim.api.nvim_set_hl(0, g, o) end
+-- The terminals are glass: graphite at 60% over the blurred wallpaper. They draw a cell that names
+-- its own background solid, so in a terminal this names none and the terminal's shows. A GUI keeps
+-- bg.
+--
+-- Tildes after the end of a buffer can't be hidden by drawing them in bg, which is a dark mark on
+-- glass. So they are blanked, unless you chose your own.
+local glass = not (vim.g.neovide or vim.fn.has("gui_running") == 1)
+local ground = glass and "NONE" or c.bg
+if glass and vim.opt.fillchars:get().eob == nil then vim.opt.fillchars:append({ eob = " " }) end
 local function link(to, groups) for _, g in ipairs(groups) do hl(g, { link = to }) end end
 
 -- the editor
-hl("Normal", { fg = c.fg, bg = c.bg })
-hl("NormalNC", { fg = c.fg, bg = c.bg })
+hl("Normal", { fg = c.fg, bg = ground })
+hl("NormalNC", { fg = c.fg, bg = ground })
 hl("NormalFloat", { fg = c.fg, bg = c.surface })
 hl("FloatBorder", { fg = c.border_strong, bg = c.surface })
 hl("FloatTitle", { fg = c.accent, bg = c.surface, bold = true })
@@ -28,11 +36,13 @@ hl("CursorColumn", { bg = c.bg_alt })
 hl("ColorColumn", { bg = c.bg_alt })
 hl("CursorLineNr", { fg = c.accent, bold = true })
 hl("LineNr", { fg = c.fg_dim })
-hl("SignColumn", { fg = c.fg_dim, bg = c.bg })
-hl("FoldColumn", { fg = c.fg_dim, bg = c.bg })
+hl("SignColumn", { fg = c.fg_dim, bg = ground })
+hl("FoldColumn", { fg = c.fg_dim, bg = ground })
 hl("Folded", { fg = c.fg_dim, bg = c.surface })
-hl("Visual", { bg = c.sel })
-hl("VisualNOS", { bg = c.sel })
+-- Selected text is body text on the selection, as in the terminals. Otherwise every syntax colour,
+-- also that of comments, would need its own contrast on that ground.
+hl("Visual", { fg = c.fg, bg = c.sel })
+hl("VisualNOS", { fg = c.fg, bg = c.sel })
 hl("Search", { fg = c.fg, bg = c.soft })
 hl("CurSearch", { fg = c.on, bg = c.fill })
 hl("IncSearch", { fg = c.on, bg = c.fill })
@@ -40,8 +50,8 @@ hl("Substitute", { fg = c.on, bg = c.fill })
 hl("MatchParen", { fg = c.hi, bg = c.sel, bold = true })
 hl("StatusLine", { fg = c.fg, bg = c.overlay })
 hl("StatusLineNC", { fg = c.fg_dim, bg = c.bg_alt })
-hl("WinBar", { fg = c.fg, bg = c.bg, bold = true })
-hl("WinBarNC", { fg = c.fg_dim, bg = c.bg })
+hl("WinBar", { fg = c.fg, bg = ground, bold = true })
+hl("WinBarNC", { fg = c.fg_dim, bg = ground })
 hl("WinSeparator", { fg = c.border })
 hl("VertSplit", { fg = c.border })
 hl("TabLine", { fg = c.fg_dim, bg = c.surface })
@@ -70,10 +80,12 @@ hl("SpellCap", { undercurl = true, sp = c.warn })
 hl("SpellRare", { undercurl = true, sp = c.accent })
 hl("SpellLocal", { undercurl = true, sp = c.fg_dim })
 
--- syntax: keywords in the accent, strings a step deeper, values a step lighter, names in graphite
+-- Syntax: keywords in the accent, values (strings, numbers, constants, types) in primary_hi, its
+-- palest tint, names in graphite. The fill is too dark for strings: Lc 59 to 65 as text, 52 if
+-- selected.
 hl("Comment", { fg = c.fg_dim, italic = true })
-hl("String", { fg = c.fill })
-hl("Character", { fg = c.fill })
+hl("String", { fg = c.hi })
+hl("Character", { fg = c.hi })
 hl("Number", { fg = c.hi })
 hl("Boolean", { fg = c.hi })
 hl("Float", { fg = c.hi })
@@ -94,7 +106,7 @@ hl("Underlined", { fg = c.accent, underline = true })
 hl("Todo", { fg = c.accent, bold = true })
 hl("Error", { fg = c.error })
 
--- diagnostics: errors and warnings in the status hues, everything else in the mode's own
+-- diagnostics: errors and warnings in the status hues, the rest in the mode's
 hl("DiagnosticError", { fg = c.error })
 hl("DiagnosticWarn", { fg = c.warn })
 hl("DiagnosticInfo", { fg = c.accent })
@@ -115,7 +127,7 @@ hl("Added", { fg = c.accent })
 hl("Changed", { fg = c.warn })
 hl("Removed", { fg = c.error })
 
--- tree-sitter and LSP names, and the plugins most setups have, follow the groups above
+-- the names of tree-sitter, LSP and common plugins follow the groups above
 link("Identifier", { "@variable", "@property", "@variable.member" })
 link("Function", { "@function", "@function.call", "@method", "@constructor" })
 link("Keyword", { "@keyword", "@keyword.function", "@keyword.return", "@tag" })
@@ -140,13 +152,13 @@ link("Keyword", { "CmpItemAbbrMatch", "CmpItemKind", "WhichKey" })
 link("Comment", { "CmpItemAbbrDeprecated", "NvimTreeGitIgnored", "NeoTreeDimText", "LspInlayHint", "LspCodeLens" })
 link("WinSeparator", { "NvimTreeWinSeparator", "NeoTreeWinSeparator", "IblIndent", "IndentBlanklineChar" })
 
--- the terminal inside the editor wears the same sixteen colours as the terminals outside it
+-- the terminal inside the editor has the same sixteen colours as the others
 for i, hex in ipairs({ "{{c0}}", "{{c1}}", "{{c2}}", "{{c3}}", "{{c4}}", "{{c5}}", "{{c6}}", "{{c7}}",
                        "{{c8}}", "{{c9}}", "{{c10}}", "{{c11}}", "{{c12}}", "{{c13}}", "{{c14}}", "{{c15}}" }) do
   vim.g["terminal_color_" .. (i - 1)] = hex
 end
 
--- `digitalis theme` sends SIGUSR1 after regenerating this file: re-apply it in running editors
+-- `digitalis theme` sends SIGUSR1 after it writes this file: running editors apply it again
 vim.api.nvim_create_autocmd("Signal", {
   group = vim.api.nvim_create_augroup("digitalis_reload", { clear = true }),
   pattern = "SIGUSR1",

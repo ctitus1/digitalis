@@ -19,4 +19,10 @@
 @define-color on_primary {{on_primary}};
 @define-color warn {{warn}};
 @define-color error {{error}};
+@define-color record {{record}};
+@define-color shadow {{shadow}};
 @define-color bar_bg {{bg|rgba(0.86)}};
+
+/* The colours that the bar's GTK theme names (Digitalis-panels, widgets/bar/waybar-remap.c), in
+   this mode. So the tray's menus change with the bar, in the same reload. */
+{{gtk3_panels}}

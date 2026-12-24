@@ -1,12 +1,14 @@
 #!/bin/sh
 # DIGITALIS · `digitalis`, without starting Python for the words a resident widget only has to hear:
 #   overview [toggle|open|close] · shot [ui|region|screen|window|record|stop] · quick PANEL|close|hush KEY · hud
-# For those, digitalis itself only connects to the widget's socket and sends a word, or signals it
-# (bin/digitalis: cmd_overview, cmd_shot, cmd_quick, cmd_hud). The shell does the same here through
-# nc in 1 ms, where Python takes 26 to start: most of the wait between Super+Tab and the overview.
-# Everything else goes to digitalis as it is, and so do these when the widget is not there (not
-# running, a stale socket, no nc): digitalis then starts it. Keep the words in step with bin/digitalis.
-# (no XDG_RUNTIME_DIR: the private folder bin/digitalis uses then, never a guessable /tmp name)
+#   snap l|r|u|d · equalize (both in widgets/zones)
+#   close (Super+Q): asks Hyprland to close the window, then digitalis does the rest
+#   special dropdown|scratch (Super+`, Super+S): only here, bin/digitalis has no such word
+# nc sends a word to the widget's socket in 1 ms. Python takes 26 ms to start, which is most of the
+# wait between Super+Tab and the overview. Everything else goes to digitalis, and so do these words if
+# the widget doesn't answer: digitalis then starts it. Keep them in step with lib/digitalis/residents.py.
+#
+# Without XDG_RUNTIME_DIR, use the same private folder as bin/digitalis, never a guessable /tmp name.
 if [ -d "${XDG_RUNTIME_DIR:-}" ]; then run="$XDG_RUNTIME_DIR/digitalis"; else run="${XDG_CACHE_HOME:-$HOME/.cache}/digitalis/run"; fi
 say() { printf %s "$2" | nc -U -N -w 1 "$run/$1.sock" 2>/dev/null; }
 case "$*" in
@@ -19,11 +21,88 @@ case "$*" in
     "shot window")                 say snap window && exit 0 ;;
     "shot record" | "shot rec")    say snap "toggle rec" && exit 0 ;;
     "shot stop")                   say snap stop; exit 0 ;;
+    "snap l" | "snap r" | "snap u" | "snap d" | equalize)
+                                   say zones "$*" && exit 0 ;;
     "quick close")                 say quick close; exit 0 ;;
     "quick hush" | "quick hush "?*) [ $# -le 3 ] && { say quick "hush $3"; exit 0; } ;;
     "quick audio" | "quick display" | "quick network" | "quick bluetooth" | "quick power" | \
     "quick calendar" | "quick lighting" | "quick system" | "quick ai" | "quick media" | "quick local")
                                    say quick "toggle $2" && exit 0 ;;
+    close)                         # Super+Q: the window is asked to close at once (hyprctl: 2 ms, where
+                                   # Python takes 26). digitalis then follows it and quits a program
+                                   # that stays in the tray (lib/digitalis/closing.py).
+        w=$(hyprctl activewindow 2>/dev/null)
+        a=$(printf '%s\n' "$w" | sed -n '1s/^Window \([0-9a-f]\{1,\}\) -> .*/\1/p')
+        [ -n "$a" ] || exit 0
+        p=$(printf '%s\n' "$w" | sed -n 's/^[[:space:]]*pid: \([0-9]\{1,\}\)$/\1/p')
+        c=$(printf '%s\n' "$w" | sed -n 's/^[[:space:]]*class: //p' | head -n 1)
+        case $c in
+            steam)                 # Steam empties a window it is asked to close and keeps it up for
+                                   # 0.2 to 2 s, as a hollow frame. So it is hidden with the request
+                                   # (CLOSE_HIDE in lib/digitalis/closing.py). If it is still there
+                                   # later, it is shown again.
+                back=$(printf '%s\n' "$w" | sed -n 's/^[[:space:]]*workspace: \(-\{0,1\}[0-9]\{1,\}\) (\(.*\))$/\1 \2/p')
+                case $back in -*) back=${back#* } ;; *) back=${back%% *} ;; esac
+                hyprctl --batch "dispatch closewindow address:0x$a ; dispatch movetoworkspacesilent special:digitalis-closing,address:0x$a" >/dev/null 2>&1
+                exec "$HOME/.local/bin/digitalis" close --after "0x$a" "${p:-0}" "$c" "$back" ;;
+        esac
+        hyprctl dispatch closewindow "address:0x$a" >/dev/null 2>&1
+        exec "$HOME/.local/bin/digitalis" close --after "0x$a" "${p:-0}" "$c" ;;
+    "special scratch" | "special dropdown" | "special dropdown "?*)
+                                   # Show the scratchpad or the drop-down, or put it away.
+        name=$2
+        shift 2                    # what is left: the drop-down's terminal (binds.conf: $dropdown)
+        # Read what the focused screen shows over its workspace ("()" for nothing) and the window to
+        # tag. That window gets the tag digitalis-under, which dims it (rules.conf), in the same
+        # batch that opens the special workspace. If modal.py tags it a moment later, its border is
+        # already fading to the unfocused grey, and Hyprland's second change jumps 70 to 80% of the
+        # way in one frame.
+        #
+        # Never tagged: a window on a special workspace, and a pinned one, which stays in front.
+        f=$(hyprctl --batch "monitors ; activewindow" 2>/dev/null | awk '
+            /^Monitor /                { spc = ""; id = "" }
+            /^\tspecial workspace: /   { id = $3; spc = $4 }
+            /^\tfocused: yes/          { front = spc; fid = id }
+            /^Window [0-9a-f]+ -> /    { win = $2; ws = ""; pin = "" }
+            win != "" && ws == ""  && /^\tworkspace: / { ws = $2 }
+            win != "" && pin == "" && /^\tpinned: /    { pin = $2 }
+            END { print (front == "" ? "()" : front), (fid == "0" && win != "" && ws + 0 > 0 && pin == "0" ? win : "-") }')
+        front=${f% *} a=${f#* }
+        cmds="dispatch togglespecialworkspace $name"
+        if [ "$front" != "(special:$name)" ]; then
+            [ "${a:--}" = - ] || cmds="dispatch tagwindow +digitalis-under address:0x$a ; $cmds"
+            # Start the terminal only for a drop-down that exists and is empty, such as one that
+            # shows on another screen. If the toggle makes the drop-down, Hyprland starts its own
+            # (on-created-empty in hyprland.conf). If any window is already there, that window is
+            # what appears.
+            if [ "$name" = dropdown ] && [ $# -gt 0 ] && hyprctl workspaces 2>/dev/null | awk '
+                    /^workspace ID -?[0-9]+ \(special:dropdown\)/ { here = 1; next }
+                    /^workspace ID /                              { here = 0 }
+                    here && /^\twindows: /                        { made = 1; n = $2 }
+                    END { exit !(made && n == 0) }'; then
+                cmds="$cmds ; dispatch exec [workspace special:dropdown] $*"
+            fi
+        fi
+        hyprctl --batch "$cmds" >/dev/null
+        # An empty scratchpad looks like a dimmed screen and nothing else, so the indicator names
+        # it. The checks of its PID file and FIFO are those of hwkeys.sh. Without it, nothing is
+        # said.
+        if [ "$name" = scratch ] && [ -p "$run/osd.fifo" ]; then
+            say='scratch away'
+            [ "$front" = "(special:scratch)" ] || say=$(hyprctl workspaces 2>/dev/null | awk '
+                /^workspace ID -?[0-9]+ \(special:scratch\)/ { here = 1; next }
+                /^workspace ID /                             { here = 0 }
+                here && /^\twindows: /                       { n = $2 }
+                END { if (n + 0 == 0) print "scratch" }')
+            pid=''
+            read -r pid 2>/dev/null < "$run/osd.pid"
+            case "$say/$pid" in
+                /* | */ | */*[!0-9]*) ;;
+                *) tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -q '/osd\.py ' &&
+                       echo "$say" | dd of="$run/osd.fifo" oflag=nonblock conv=nocreat,notrunc status=none 2>/dev/null ;;
+            esac
+        fi
+        exit 0 ;;                  # (a word for this script alone: bin/digitalis has no `special`)
     hud)                           # the console toggles on SIGUSR1; the PID file may be stale, so ask /proc
         pid=''
         read -r pid 2>/dev/null < "$run/hud.pid"

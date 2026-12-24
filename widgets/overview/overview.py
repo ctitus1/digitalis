@@ -1,51 +1,26 @@
 #!/usr/bin/env python3
-"""digitalis-overview: this workspace's windows at once, and the workspaces under them, to pick
-one (Super+Tab, or three fingers up).
+"""The overview: the windows of a workspace in a grid, above a strip with the workspaces.
 
-Like Task View: the windows fly out of their places into a grid over a dimmed screen, each with its
-app and title; pick one and it flies back as the screen comes back. Along the bottom, each
-workspace with windows as a live miniature (this one underlined) and a + for a new one: rest the
-pointer on a workspace and the grid shows its windows, click it to go there. Typing searches the
-windows of every workspace (each card then says which).
+It starts hidden with the session. Each opening asks Hyprland what there is and takes a picture of
+every window. The first frame waits up to SHOW_WAIT for the visible ones, so that it matches the
+screen.
 
-Pointer: hover a window to light it, click to go to it, middle-click or its × to close it, click
-the backdrop to go back. Scroll to look through the workspaces. Rearranging, as in GNOME's
-overview: drag a window onto a workspace to move it there (onto the + for a new one), or onto
-another window of its workspace to swap the two; let go anywhere else and it goes back.
-Keys: arrows (or Tab / Shift+Tab) move, Down past the last row goes to the workspaces (Left / Right
-show each, Enter goes there, Up comes back), PageUp / PageDown show the previous / next workspace,
-Shift+1..0 sends the lit window to that workspace (while a search is typed they type their
-characters), Enter goes, Esc or Super+Tab goes back, Delete or Ctrl+W closes the lit window (one
-window a press: a held key doesn't repeat), typing searches (Backspace, Esc clears). Three fingers
-down on the touchpad goes back too. A workspace switch underneath closes it: a three-finger swipe
-sideways, or one a script dispatches (the workspace keys are set aside while it holds the keyboard:
-common/modal.py). Named workspaces (`workspace = name:web`) have tiles of their own, after the
-numbered ones; scratchpads don't.
+- No call to Hyprland runs on the UI thread: use ask() for dispatches in order, work() for the rest.
+- On the way to a window, release the keyboard first: Hyprland ignores a change of focus while a
+  layer holds it. The pointer goes onto the window too. Focus follows it, so a pointer left over
+  another window would give that one focus at the next touch.
 
-Going to a window: the keyboard is let go first (Hyprland ignores focus changes while a layer holds
-it, and keys typed as the cards fly home must reach the window), then the window is focused and
-the pointer put on it, where it was on the card (focus follows the mouse: a pointer left over
-another window would hand focus to that one at its next touch).
+cards.py has the cards and where they go, view.py draws them, capture.py takes the pictures.
 
-Pictures: Hyprland draws each window into memory for us (capture.py, the protocol window sharing
-uses), all in one batch on a worker thread, ~30 ms for a few windows. The overview opens once the
-windows on screen have theirs (so the first frame matches the screen exactly), or after 150 ms
-without them; the rest fade in as they arrive. A window a move or a swap resizes is pictured again
-(one batch, once Hyprland has animated it to its new size); until then its old picture is cropped
-to the new shape, never stretched. Pictures are dropped when it closes.
-
-Resident (the session starts it hidden): `digitalis overview [toggle|open|close]` talks to it over
-RUN/overview.sock. While it is open RUN/overview is kept fresh, so the bar's hover panels hold off.
-Signals: SIGUSR2 re-read palette · SIGTERM quit
+`digitalis overview` sends the words in common/protocol.py to overview.sock.
+SIGUSR2 reads the colours again. SIGTERM exits. For the user: docs/reference/windows.md#overview
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import queue
 import signal
-import socket
 import sys
 import threading
 import time
@@ -62,36 +37,26 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/: common
-from common import modal  # noqa: E402  (a layer holding the keyboard puts Hyprland's binds aside)
+from common import hypr as ipc  # noqa: E402
+from common import modal  # noqa: E402
+from common.keep import keep  # noqa: E402
+from common import resident, words  # noqa: E402
+from common.settings import json_object, read as read_settings  # noqa: E402
 
-try:                                    # GLib 2.80 moved its Unix helpers to GLibUnix; the old names warn
-    gi.require_version("GLibUnix", "2.0")
-    from gi.repository import GLibUnix  # noqa: E402
-    unix_signal_add = GLibUnix.signal_add
-except (ValueError, ImportError):
-    unix_signal_add = GLib.unix_signal_add
-
-try:                                    # and Gio's to GioUnix
-    gi.require_version("GioUnix", "2.0")
-    from gi.repository import GioUnix  # noqa: E402
-    DesktopAppInfo = GioUnix.DesktopAppInfo
-except (ValueError, ImportError):
-    DesktopAppInfo = Gio.DesktopAppInfo
-import cairo  # noqa: E402  (input regions: see let_go)
+import cairo  # noqa: E402  (for set_input)
 gi.require_foreign("cairo")
 
-try:
-    gi.require_version("Gtk4LayerShell", "1.0")
-    from gi.repository import Gtk4LayerShell as LayerShell  # noqa: E402
-except (ValueError, ImportError):
-    LayerShell = None
+LayerShell = _env.layer_shell()
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "zones"))
 import place  # noqa: E402
-from capture import ABGR8888, ARGB8888, XBGR8888, XRGB8888, Capture  # noqa: E402
+from capture import ABGR8888, ARGB8888, XBGR8888, XRGB8888, Capture, GpuPicture  # noqa: E402
+from cards import (CLOSE, DESK_LABEL, FADE, HOVER, LABEL, OPEN, REFLOW, STILL_AFTER, Card, Desk, Tween, arrange,  # noqa: E402
+                   cover, in_strip, listed, moving_times, now, one_line, place_desks, stacking)
+from view import LIFT, View  # noqa: E402
 
 HOME = Path.home()
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
@@ -106,48 +71,43 @@ FALLBACK = {"primary": "#f17b00", "primary_fill": "#ff984f", "primary_text": "#f
             "fg_dim": "#bfbbb8", "bg": "#171514", "bg_alt": "#1d1b19", "border": "#3a3736",
             "border_strong": "#4a4745", "overlay": "#2b2827", "muted": "#868280",
             "font": "Barlow Semi Condensed", "ui": "Inter", "mono": "JetBrainsMono Nerd Font"}
-SKIP = ("digitalis.boot", "digitalis.dropdown")
 FORMATS = {ARGB8888: Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED, XRGB8888: Gdk.MemoryFormat.B8G8R8X8,
            ABGR8888: Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED, XBGR8888: Gdk.MemoryFormat.R8G8B8X8}
+GPU_FORMATS = (0x34325241, 0x34325258, 0x34324241, 0x34324258)     # the same four as dmabufs: AR24, XR24, AB24, XB24
 
-GAP_X, GAP_Y, LABEL = 40, 26, 34          # between cards; the title row under each
-EDGE_X, TOP = 72, 78                      # side margins; the search line above the grid
-DESK_H, DESK_GAP, DESK_LABEL = 92, 18, 24 # the workspaces strip: tile height, gap, label row
-HINTS = 46                                # the hint line along the very bottom
-HEARTBEAT = 400                           # ms between touches of RUN/overview while it is open
-OPEN, CLOSE, REFLOW, FADE, HOVER = .26, .22, .22, .18, .12   # s, each an ease-out curve
-SHOW_WAIT = 0.15                          # s to wait for the on-screen windows' pictures
-CLOSE_WAIT = 1.5                          # s a card asked to close stays dim before it counts as refused
-REGRAB, RETRY, TRIES = .35, .15, 3        # s: a window a move or swap resized is pictured again REGRAB on
-                                          # (Hyprland's windowsMove animation, 320 ms, is over by then), then
-                                          # every RETRY while its picture is the wrong shape: TRIES at most
-OFF_SHAPE = .02                           # a picture this far off its window's aspect is of an old shape
-PEEK = 0.22                               # s resting on a workspace before the grid shows it
-DRAG_START = 8                            # px the pointer moves, button down, before a card lifts
-DRAG_W, DRAG_H = 300, 220                 # a lifted card shrinks to fit this (the strip stays in view)
-SCROLL_GAP = 0.18                         # s between two workspace steps by scrolling (a flick is one)
-LIFT, RING = 3, 3                         # px the lit card grows on every side; the gap to its accent frame
-CLOSE_BOX, CLOSE_IN = 22, 8               # the lit card's close button, and how far in from its corner
-TAN20 = math.tan(math.radians(20))        # the 20° cut of every tab
+HEARTBEAT = 400                           # ms between touches of MARK while it is open
+SHOW_WAIT = 0.15                          # s to wait for the pictures of the visible windows
+CLOSE_WAIT = 1.5                          # s until a window asked to close counts as refusing
+# s. Windows get a new picture REGRAB after a resize, once Hyprland's 320 ms animation is over,
+# and after a mode switch, once the apps have restyled. After a resize, one that still has the
+# wrong shape is taken again every RETRY, TRIES times in all.
+REGRAB, RETRY, TRIES = .35, .15, 3
+UNSEEN = 20                               # tries, 50 ms apart, for a screen that GDK doesn't have yet
+PEEK = 0.22                               # s the pointer rests on a tile until the grid shows it
+DRAG_START = 8                            # px that the pointer moves before a card lifts
+DRAG_W, DRAG_H = 300, 220                 # px that a lifted card fits in; the strip stays visible
+SCROLL_GAP = 0.18                         # s between two steps by scrolling: a flick is one
+CLOSE_BOX, CLOSE_IN = 22, 8               # px: the close button, and its distance from the corner
+MOVING = .27                              # s, if Hyprland can't be asked; its slide takes 0.3
 
-# The hint line: (key, word, rank). A key sits in a chip and its word follows, dim, as on the
-# capture toolbar; when the line is too wide for the screen the highest ranks go first.
-HINTS_GRID = (("CLICK", "GO", 1), ("DRAG", "MOVE OR SWAP", 2), ("SHIFT+1–0", "SEND", 5),
-              ("DEL", "CLOSE WINDOW", 4), ("SCROLL", "WORKSPACES", 6), ("TYPE", "SEARCH ALL", 3), ("ESC", "CLOSE", 0))
-# while a card is in hand, the chips are what it can be dropped on
+# Alt with one of these keys (by keycode: the number row, S and `) sends the lit window there. With
+# Super too, the modal submap in binds.conf takes the key and posts SEND_EVENT and the target.
+SEND_KEYS = {**{9 + n: n for n in range(1, 11)}, 39: "special:scratch", 49: "special:dropdown"}
+SEND_EVENT = b"custom>>digitalis:send:"
+
+# The hints as (key, word, rank). If they don't fit, the highest ranks are left out first.
+HINTS_GRID = (("CLICK", "GO TO", 1), ("DRAG", "MOVE OR SWAP", 2), ("ALT+1–0", "TO WORKSPACE", 5),
+              ("ALT+S", "TO SCRATCHPAD", 7), ("ALT+`", "TO DROP-DOWN", 8), ("DEL", "CLOSE WINDOW", 4),
+              ("SCROLL", "WORKSPACES", 6), ("TYPE", "SEARCH ALL", 3), ("ESC", "CLOSE", 0))
+# while a card is dragged: where it can be dropped
 HINTS_DRAG = (("WORKSPACE", "MOVE THERE", 1), ("+", "NEW WORKSPACE", 3), ("WINDOW", "SWAP", 2), ("ESC", "CANCEL", 0))
 
 
-def face(family: str, style: str) -> str:
-    """A Pango font string. The comma ends the family: without it "Barlow Semi Condensed SemiBold"
-    reads as the family "Barlow Semi" at condensed width, which isn't installed, and the text
-    comes out in the fallback face."""
-    return f"{family}, {style}"
-
-
 def tell(*cmds: str) -> str:
-    """Dispatches to Hyprland from the UI thread: an unreachable or slow Hyprland loses the
-    action, not the overview (a handler that raised would leave its state half changed)."""
+    """Send dispatches to Hyprland. Runs on the io thread: see Overview.ask().
+
+    If Hyprland can't be reached, the action is lost and the overview goes on.
+    """
     try:
         if len(cmds) == 1:
             return place.hypr(cmds[0])
@@ -159,637 +119,18 @@ def tell(*cmds: str) -> str:
 
 
 def palette() -> dict:
-    try:
-        pal = json.loads((CURRENT / "palette.json").read_text())
-    except (OSError, ValueError):
-        return dict(FALLBACK)
-    try:
-        mode = json.loads(STATE.read_text()).get("mode")
-    except (OSError, ValueError, AttributeError):
-        mode = None
+    pal = json_object(CURRENT / "palette.json")
     modes = pal.get("modes") or {}
-    m = modes.get(mode or pal.get("mode") or "orange") or modes.get("orange") or {}
+    mode = read_settings(STATE, mode=pal.get("mode"))["mode"]
+    m = modes.get(mode) or modes.get("orange") or {}
     fonts = pal.get("fonts") or {}
     return {**FALLBACK, **m, "font": fonts.get("display") or FALLBACK["font"], "ui": fonts.get("ui") or "Inter",
             "mono": fonts.get("mono") or FALLBACK["mono"]}
 
 
-def rgba(h: str | None, a: float = 1.0) -> Gdk.RGBA:
-    c = Gdk.RGBA()
-    if not h or not c.parse(h):
-        c.parse("#808080")
-    c.alpha = max(0.0, min(1.0, a))
-    return c
-
-
-def rect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
-    return Graphene.Rect().init(x, y, max(0.0, w), max(0.0, h))
-
-
-def rrect(x: float, y: float, w: float, h: float, r: float) -> Gsk.RoundedRect:
-    # init_from_rect hands back the struct it filled, borrowed from rr: once rr is gone it is
-    # garbage, and a clip made from it clips everything away. Keep and return rr itself
-    rr = Gsk.RoundedRect()
-    rr.init_from_rect(rect(x, y, w, h), r)
-    return rr
-
-
-def now() -> float:
-    return GLib.get_monotonic_time() / 1e6          # the frame clock's time base
-
-
 def gdk_monitor(name: str) -> Gdk.Monitor | None:
-    """GDK's monitor for a Hyprland output name (its connector)."""
+    """Return GDK's monitor for a Hyprland output name, which is also its connector, or None."""
     return next((g for g in Gdk.Display.get_default().get_monitors() if g.get_connector() == name), None)
-
-
-def in_strip(ws: int, name: str) -> bool:
-    """A workspace that gets a tile: a numbered one, or a named one (`workspace = name:web`, ids from
-    -1337 down). Not a scratchpad ("special:...", ids -99 to -2), nor an invalid id."""
-    return ws > 0 or (ws < -99 and not name.startswith("special"))
-
-
-class Tween:
-    """A value (a number or a rect) gliding to a target on an ease-out curve; retargeting starts
-    from wherever it is, so nothing jumps. Setting one, or sending it somewhere, calls Tween.wake
-    (the overview's kick): the frame tick runs only while something moves."""
-    __slots__ = ("a", "b", "t0", "dur")
-    wake = None
-
-    def __init__(self, v) -> None:
-        self.a = self.b = v
-        self.t0, self.dur = 0.0, 0.0
-
-    def to(self, b, dur: float, t: float | None = None, fresh: bool = False) -> None:
-        if b == self.b and not fresh:
-            return
-        t = now() if t is None else t
-        self.a, self.b, self.t0, self.dur = self.at(t), b, t, dur
-        if Tween.wake is not None:
-            Tween.wake()
-
-    def set(self, v) -> None:
-        self.a = self.b = v
-        self.dur = 0.0
-        if Tween.wake is not None:
-            Tween.wake()
-
-    def at(self, t: float):
-        if self.dur <= 0 or t >= self.t0 + self.dur:
-            return self.b
-        p = max(0.0, (t - self.t0) / self.dur)
-        e = 1 - (1 - p) ** 3
-        if isinstance(self.b, tuple):
-            return tuple(x + (y - x) * e for x, y in zip(self.a, self.b, strict=False))
-        return self.a + (self.b - self.a) * e
-
-    def busy(self, t: float) -> bool:
-        return self.dur > 0 and t < self.t0 + self.dur
-
-
-class Card:
-    """One window: where it really is, where the grid puts it, and where it is drawn now."""
-
-    def __init__(self, k: dict, mon: dict, here: bool):
-        self.addr = k["address"]
-        self.cls = k.get("class") or k.get("initialClass") or ""
-        self.title = (k.get("title") or self.cls or "window").strip()
-        ws = k.get("workspace") or {}
-        self.ws, self.ws_name = ws.get("id", 0), ws.get("name", "")
-        self.floating = bool(k.get("floating"))
-        self.mon_id = k.get("monitor")
-        self.fh = k.get("focusHistoryID", 99)
-        self.real = (k["at"][0] - mon["x"], k["at"][1] - mon["y"], k["size"][0], k["size"][1])
-        self.here = here
-        self.tex: Gdk.Texture | None = None
-        self.flip = False
-        self.old: tuple | None = None      # (texture, flip) taken before a resize, under the new one as it fades in
-        self.redo = 0                      # grabs left to picture it at the size a move or swap gave it
-        self.t: tuple | None = None        # where the grid puts it
-        self.shown = False                 # in the grid (this workspace's, or a match)
-        self.pos = Tween(tuple(self.real))
-        self.alpha = Tween(0.0)
-        self.lit = Tween(0.0)
-        self.pic = Tween(0.0)              # the picture fades in over the placeholder when it comes late
-        self.r, self.a, self.hov, self.pic_a = tuple(self.real), 0.0, 0.0, 0.0   # this frame's values
-        self.closing = 0.0                 # when we asked it to close (it may refuse)
-        self.gone = False                  # it closed: fade out, then drop
-        self.away = False                  # sent to a new workspace: out of the grid until resync says which
-
-    def frame(self, t: float) -> bool:
-        """This frame's values; True while anything still moves."""
-        self.r, self.a, self.hov, self.pic_a = self.pos.at(t), self.alpha.at(t), self.lit.at(t), self.pic.at(t)
-        if self.old is not None and self.pic_a >= .999:
-            self.old = None                # the new picture is in: the old one goes
-        return self.pos.busy(t) or self.alpha.busy(t) or self.lit.busy(t) or self.pic.busy(t)
-
-    def off_shape(self) -> bool:
-        """Its picture isn't its window's shape: taken before a move or a swap resized it (or while
-        Hyprland was still animating the resize)."""
-        if self.tex is None:
-            return False
-        ta = self.tex.get_width() / max(self.tex.get_height(), 1)
-        wa = self.real[2] / max(self.real[3], 1)
-        return abs(ta / max(wa, 1e-3) - 1) > OFF_SHAPE
-
-    @property
-    def ws_label(self) -> str:
-        if self.ws < 0:
-            return (self.ws_name.split(":", 1)[-1] or "special")[:7].upper()
-        return str(self.ws)
-
-
-class Desk:
-    """A workspace in the strip along the bottom (ws 0: the + for a new one; below 0 a named one)."""
-
-    def __init__(self, ws: int, name: str = ""):
-        self.ws, self.new = ws, ws == 0
-        self.name = name
-        self.current = False
-        self.r = (0.0, 0.0, 0.0, 0.0)
-        self.pos = Tween(self.r)          # tiles glide when one comes or goes
-        self.lit = Tween(0.0)
-        self.hov = 0.0
-
-    @property
-    def short(self) -> str:
-        """Its number, or its name (shortened): what the tile says when the room is tight."""
-        if self.new:
-            return "NEW"
-        return str(self.ws) if self.ws > 0 else (self.name.split(":", 1)[-1] or "?")[:10].upper()
-
-    @property
-    def label(self) -> str:
-        if self.new:
-            return "NEW"
-        return f"WORKSPACE {self.ws}" if self.ws > 0 else self.short
-
-    def frame(self, t: float) -> bool:
-        self.hov, self.r = self.lit.at(t), self.pos.at(t)
-        return self.lit.busy(t) or self.pos.busy(t)
-
-
-def place_desks(desks: list[Desk], W: float, H: float, t: float | None = None) -> float:
-    """The strip's tiles (the screen's shape), centred along the bottom; returns their top. With t,
-    tiles already placed glide to their new places."""
-    n = max(1, len(desks))
-    asp = W / max(H, 1)
-    dw = min(DESK_H * asp, (W - 2 * EDGE_X - (n - 1) * DESK_GAP) / n)
-    dh = dw / asp
-    top = H - HINTS - DESK_LABEL - dh
-    x = (W - n * dw - (n - 1) * DESK_GAP) / 2
-    placed = t is not None and any(d.r[2] > 0 for d in desks)
-    for d in desks:
-        goal = (x, top, dw, dh)
-        if d.r[2] <= 0 and placed:
-            # a tile that joins a strip already up (a window dropped on +) grows from its middle
-            # while the others make room, instead of landing full size on top of them
-            d.r = (x + dw / 2, top, 0.0, dh)
-            d.pos.set(d.r)
-            d.pos.to(goal, REFLOW, t)
-        elif t is None or d.r[2] <= 0:
-            d.pos.set(goal)
-            d.r = goal
-        else:
-            d.pos.to(goal, REFLOW, t)
-        x += dw + DESK_GAP
-    return top
-
-
-def arrange(cards: list[Card], W: float, H: float, bottom: float) -> None:
-    """Rows of cards, every card the same height, in order, filling the space best (above the
-    bottom margin: the workspaces strip and the hints)."""
-    n = len(cards)
-    if not n:
-        return
-    aw, ah = W - 2 * EDGE_X, H - TOP - bottom
-    asp = [max(.3, min(3.5, c.real[2] / max(1, c.real[3]))) for c in cards]
-    best = None
-    for rows in range(1, n + 1):
-        target = sum(asp) / rows
-        split, cur, acc = [], [], 0.0
-        for i, a in enumerate(asp):
-            left = rows - len(split) - 1
-            if cur and acc + a / 2 > target and left > 0 and n - i >= left:
-                split.append(cur)
-                cur, acc = [], 0.0
-            cur.append(i)
-            acc += a
-        split.append(cur)
-        h = min(min((aw - GAP_X * (len(r) - 1)) / sum(asp[i] for i in r) for r in split),
-                (ah - GAP_Y * (len(split) - 1)) / len(split) - LABEL, H * .58)
-        if h <= 20:
-            continue
-        score = sum(a * h * h for a in asp) * (0.97 ** len(split))
-        if best is None or score > best[0]:
-            best = (score, split, h)
-    if best is None:
-        best = (0, [list(range(n))], 40)
-    _, split, h = best
-    block = len(split) * (h + LABEL) + (len(split) - 1) * GAP_Y
-    y = TOP + (ah - block) / 2
-    for r in split:
-        widths = [asp[i] * h for i in r]
-        x = (W - sum(widths) - GAP_X * (len(r) - 1)) / 2
-        for i, w in zip(r, widths, strict=True):
-            c = cards[i]
-            # never bigger than the window really is (but a sliver of a window still gets a card)
-            s = max(.5, min(1.0, c.real[2] / w, c.real[3] / h))
-            cw, ch = w * s, h * s
-            c.t = (x + (w - cw) / 2, y + (h - ch), cw, ch)
-            x += w + GAP_X
-        y += h + LABEL + GAP_Y
-
-
-class View(Gtk.Widget):
-    def __init__(self, app: "Overview"):
-        super().__init__()
-        self.app = app
-        self.layouts: dict = {}
-        self.icon_cache: dict = {}
-        self.warming: list[str] = []
-        self.warm_src = 0
-
-    def layout(self, txt: str, font: str, width: float = 0, spacing: float = 0) -> tuple:
-        key = (txt, font, int(width), spacing)
-        if key not in self.layouts:
-            lay = self.create_pango_layout(txt)
-            lay.set_font_description(Pango.FontDescription.from_string(font))
-            if width:
-                lay.set_width(int(width) * Pango.SCALE)
-                lay.set_ellipsize(Pango.EllipsizeMode.END)
-            if spacing:
-                al = Pango.AttrList()
-                al.insert(Pango.attr_letter_spacing_new(int(spacing * Pango.SCALE)))
-                lay.set_attributes(al)
-            ext = lay.get_pixel_extents()[1]
-            if len(self.layouts) > 256:
-                self.layouts.clear()
-            self.layouts[key] = (lay, ext.width, ext.height)
-        return self.layouts[key]
-
-    def text(self, s: Gtk.Snapshot, lay, x: float, y: float, color: Gdk.RGBA) -> None:
-        s.save()
-        s.translate(Graphene.Point().init(x, y))
-        s.append_layout(lay, color)
-        s.restore()
-
-    def icon(self, cls: str):
-        """The app's icon (from its desktop file, or the icon theme), or None."""
-        if cls in self.icon_cache:
-            return self.icon_cache[cls]
-        theme = Gtk.IconTheme.get_for_display(self.get_display())
-        gicon = None
-        names = [cls, cls.lower(), cls.split(".")[-1].lower()]
-        if cls.startswith("digitalis."):
-            names.insert(0, "com.mitchellh.ghostty")
-        for name in names:
-            try:
-                info = DesktopAppInfo.new(f"{name}.desktop")
-            except TypeError:
-                info = None
-            if info and info.get_icon():
-                gicon = info.get_icon()
-                break
-        if gicon is None:
-            for hits in DesktopAppInfo.search(cls) or []:
-                for did in hits:
-                    info = DesktopAppInfo.new(did)
-                    if info and info.get_icon() and cls.lower() in (info.get_startup_wm_class() or did).lower():
-                        gicon = info.get_icon()
-                        break
-                if gicon:
-                    break
-        paint = None
-        try:
-            if gicon is not None:
-                paint = theme.lookup_by_gicon(gicon, 32, 2, Gtk.TextDirection.NONE, 0)
-            elif any(theme.has_icon(n) for n in names):
-                paint = theme.lookup_icon(next(n for n in names if theme.has_icon(n)), None, 32, 2,
-                                          Gtk.TextDirection.NONE, 0)
-        except (TypeError, GLib.Error):
-            paint = None
-        self.icon_cache[cls] = paint
-        return paint
-
-    def icon_ready(self, cls: str):
-        """The icon if it has been looked up; if not, None for this frame while it is looked up
-        from idle. The first lookups read the desktop files and the icon theme (~130 ms for a
-        handful of apps): a frame of the opening must never pay that."""
-        if cls in self.icon_cache:
-            return self.icon_cache[cls]
-        self.warm([cls])
-        return None
-
-    def warm(self, classes) -> None:
-        """Look these apps' icons up ahead of the frames that draw them, one per idle turn (below
-        the pictures coming in, which the opening waits for)."""
-        for cls in classes:
-            if cls not in self.icon_cache and cls not in self.warming:
-                self.warming.append(cls)
-        if self.warming and not self.warm_src:
-            self.warm_src = GLib.idle_add(self.warm_one, priority=GLib.PRIORITY_LOW)
-
-    def warm_one(self) -> bool:
-        if self.warming:
-            self.icon(self.warming.pop(0))
-            self.queue_draw()
-        if self.warming:
-            return True
-        self.warm_src = 0
-        return False
-
-    @staticmethod
-    def cover(s: Gtk.Snapshot, tex: Gdk.Texture, flip: bool, x: float, y: float, w: float, h: float,
-              a: float) -> None:
-        """tex filling the rect in its own shape: scaled to cover it, centred, the overflow cut off.
-        A picture taken before its window was resized is then cropped, never stretched."""
-        tw, th = max(tex.get_width(), 1), max(tex.get_height(), 1)
-        k = max(w / tw, h / th)
-        dw, dh = tw * k, th * k
-        cut = dw - w > .5 or dh - h > .5          # the same shape (the usual case): no clip to push
-        if cut:
-            s.push_clip(rect(x, y, w, h))
-        if a < .999:
-            s.push_opacity(a)
-        if flip:
-            s.save()
-            s.translate(Graphene.Point().init(0, 2 * y + h))
-            s.scale(1, -1)
-        s.append_scaled_texture(tex, Gsk.ScalingFilter.TRILINEAR, rect(x + (w - dw) / 2, y + (h - dh) / 2, dw, dh))
-        if flip:
-            s.restore()
-        if a < .999:
-            s.pop()
-        if cut:
-            s.pop()
-
-    def picture(self, s: Gtk.Snapshot, c: Card, x: float, y: float, w: float, h: float) -> None:
-        """c's picture in the rect (c.tex is there); one taken again after a resize fades in over
-        the one before it."""
-        if c.old is not None and c.pic_a < .999:
-            self.cover(s, *c.old, x, y, w, h, 1.0)
-        if c.pic_a > .004:
-            self.cover(s, c.tex, c.flip, x, y, w, h, c.pic_a)
-
-    def body(self, s: Gtk.Snapshot, c: Card, x: float, y: float, w: float, h: float, p: dict) -> None:
-        """A card's face: its picture, or its app's icon while the picture is on its way."""
-        s.push_rounded_clip(rrect(x, y, w, h, 3))
-        s.append_color(rgba(p["bg_alt"], 1), rect(x, y, w, h))
-        # under the picture, or under the one before it while a new one fades in: not needed
-        ic = self.icon_ready(c.cls) if c.tex is None or (c.pic_a < .999 and c.old is None) else None
-        if ic is not None:
-            z = min(64, w * .3, h * .3)
-            s.save()
-            s.translate(Graphene.Point().init(x + (w - z) / 2, y + (h - z) / 2))
-            ic.snapshot(s, z, z)
-            s.restore()
-        if c.tex is not None:
-            self.picture(s, c, x, y, w, h)
-        s.pop()
-
-    @staticmethod
-    def outline(s: Gtk.Snapshot, x: float, y: float, w: float, h: float, t: float, c: Gdk.RGBA, r: float = 0) -> None:
-        """A frame t thick just inside the rect, its corners rounded by r."""
-        s.append_border(rrect(x, y, w, h, r), [t, t, t, t], [c, c, c, c])
-
-    @staticmethod
-    def tab(s: Gtk.Snapshot, x: float, y: float, w: float, h: float, c: Gdk.RGBA) -> float:
-        """The mode's slanted tab, as on the panels: a bar whose right end is cut at 20°. Returns
-        how far the cut reaches past w."""
-        sl = h * TAN20
-        pb = Gsk.PathBuilder.new()
-        pb.move_to(x, y)
-        pb.line_to(x + w + sl, y)
-        pb.line_to(x + w, y + h)
-        pb.line_to(x, y + h)
-        pb.close()
-        s.append_fill(pb.to_path(), Gsk.FillRule.WINDING, c)
-        return sl
-
-    def hint_line(self, s: Gtk.Snapshot, p: dict, entries: tuple, W: float, mid: float, a: float) -> None:
-        """Keys in chips, each followed by its word, centred on W at height mid: the capture
-        toolbar's hints. Entries that don't fit the width are left out, the highest rank first."""
-        kf, wf = face(p["mono"], "8.5"), face(p["font"], "SemiBold 9.5")
-        pad, gap, between, ch = 5, 6, 18, 18
-
-        def measure(es: list) -> list:
-            out, x = [], 0.0
-            for key, word, _rank in es:
-                kl = self.layout(key, kf)
-                wl = self.layout(word, wf, spacing=1.5)
-                kw = kl[1] + 2 * pad
-                out.append((x, kl, kw, wl))
-                x += kw + gap + wl[1] + between
-            return out + [x - between]
-
-        es = list(entries)
-        placed = measure(es)
-        while placed[-1] > W - 2 * EDGE_X and len(es) > 1:
-            es.remove(max(es, key=lambda e: e[2]))
-            placed = measure(es)
-        x0 = (W - placed[-1]) / 2
-        for x, kl, kw, wl in placed[:-1]:
-            x += x0
-            self.outline(s, x, mid - ch / 2, kw, ch, 1, rgba(p["border_strong"], a), 2)
-            self.text(s, kl[0], x + pad, mid - kl[2] / 2, rgba(p["fg_dim"], a))
-            # the word in fg_dim, as on the capture toolbar and the menus' foot: muted is for
-            # placeholders and what is off, never for something to read
-            self.text(s, wl[0], x + kw + gap, mid - wl[2] / 2, rgba(p["fg_dim"], a))
-
-    def strip(self, s: Gtk.Snapshot, p: dict, lab: float) -> None:
-        """The workspaces along the bottom: each a miniature of its windows where they are. One cue
-        a state: the workspace on screen is underlined, the one the grid shows has its name in full
-        brightness, and the one the pointer or the keys are on has the accent frame."""
-        app = self.app
-        acc, disp, ui = p["primary"], p["font"], p["ui"]
-        tgt = app.drag["target"] if app.drag else None
-        font = face(disp, "SemiBold 10.5")
-        # the names in full only where every tile has the room (ten workspaces on a small screen
-        # run into each other): then the number alone, on all of them
-        room = app.desks[0].pos.b[2] + DESK_GAP - 12      # where the tiles are going: no flip mid-glide
-        short = max((self.layout(d.label, font, spacing=1.6)[1] for d in app.desks if not d.new), default=0) > room
-        s.push_opacity(lab)
-        rise = 10 * (1 - lab)
-        for d in app.desks:
-            x, y, w, h = d.r
-            if w < 7:                          # a joining tile, just born: too thin for its 3 px corners
-                continue
-            y += rise
-            viewing = not d.new and not app.filter and d.ws == app.view_ws
-            s.push_rounded_clip(rrect(x, y, w, h, 3))
-            s.append_color(rgba(p["bg_alt"], .97), rect(x, y, w, h))
-            if d.new:
-                pl, pw, ph = self.layout("+", face(ui, "Light 24"))
-                self.text(s, pl, x + (w - pw) / 2, y + (h - ph) / 2, rgba(p["fg_dim"]))
-            else:
-                sc = w / max(app.mon["lw"], 1)
-                for c in app.desk_cards(d.ws):
-                    rx, ry, rw, rh = c.real
-                    wx, wy, ww, wh = x + rx * sc, y + ry * sc, max(1.0, rw * sc), max(1.0, rh * sc)
-                    s.append_color(rgba(p["overlay"]), rect(wx, wy, ww, wh))
-                    if c.tex is not None:
-                        self.picture(s, c, wx, wy, ww, wh)
-                    self.outline(s, wx, wy, ww, wh, 1, rgba(p["border"], .9))
-            if d is tgt:
-                # dropping here moves the card in: the tint goes over the windows already there
-                s.append_color(rgba(p.get("primary_soft") or p["overlay"], .55 * d.hov), rect(x, y, w, h))
-            s.pop()
-            self.outline(s, x, y, w, h, 1, rgba(p["border"]), 3)
-            if d.hov > .01:
-                g = RING
-                self.outline(s, x - g, y - g, w + 2 * g, h + 2 * g, 2, rgba(acc, .95 * d.hov), 3 + g)
-            if d.current:
-                s.append_color(rgba(acc), rect(x + w * .3, y + h + 5, w * .4, 2))
-            if d is tgt:
-                names = ("NEW WORKSPACE", "NEW") if d.new else (f"MOVE TO {d.short}", f"TO {d.short}")
-            else:
-                names = ("NEW", "NEW") if d.new else (d.label, d.short)
-            label = names[1] if short or self.layout(names[0], font, spacing=1.6)[1] > room else names[0]
-            ll, lw, lh = self.layout(label, font, spacing=1.6)
-            grown = min(1.0, w / max(d.pos.b[2], 1.0)) ** 2      # a joining tile's name comes in as it grows
-            # the drop target's name in the accent's text colour (primary itself is for lines)
-            self.text(s, ll, x + (w - lw) / 2, y + h + 10,
-                      rgba(p["primary_text"] if d is tgt else p["fg"] if viewing else p["fg_dim"], grown))
-        s.pop()
-
-    def do_snapshot(self, s: Gtk.Snapshot) -> None:
-        app = self.app
-        p = app.pal
-        W, H = self.get_width(), self.get_height()
-        bg = app.bg
-        if bg > .002:
-            s.append_color(rgba(p["bg"], .965 * bg), rect(0, 0, W, H))
-        lab = app.lab
-        ui, disp = p["ui"], p["font"]
-        acc = p["primary"]
-        sel = app.sel if app.dsel is None else None     # with the keys on the workspaces, no card is the lit one
-        if lab > .01 and app.desks and app.mon:
-            self.strip(s, p, lab)
-        drag = app.drag
-        dc = drag["card"] if drag else None
-        tgt = drag["target"] if drag else None
-        for c in app.draw_order():
-            if c.r is None or c.a < .004:
-                continue
-            if c is dc:
-                # the slot it was lifted from
-                if c.t is not None and lab > .01:
-                    sx, sy, sw, sh = c.t
-                    s.append_color(rgba(p["bg_alt"], .45 * lab), rect(sx, sy, sw, sh))
-                    self.outline(s, sx, sy, sw, sh, 1, rgba(p["border_strong"], .7 * lab), 3)
-                continue
-            x0, y0, w0, h0 = c.r
-            a = c.a * (0.45 if c.closing and not c.gone else 1.0)
-            # depth: every card casts a soft shadow, and the lit one lifts toward you (by the same
-            # few pixels whatever its size: its frame then always clears the title under it)
-            x, y, w, h = app.lifted(c)
-            if lab > .01:
-                s.append_outset_shadow(rrect(x, y, w, h, 3), rgba("#000000", (.30 + .25 * c.hov) * a * lab),
-                                       0, 3 + 6 * c.hov, 0, 12 + 16 * c.hov)
-            if c.hov > .01 and lab > .01:
-                # lit: an accent frame just outside the picture
-                g = RING
-                self.outline(s, x - g, y - g, w + 2 * g, h + 2 * g, 2, rgba(acc, .95 * c.hov * lab * a), 3 + g)
-            if a < .999:
-                s.push_opacity(a)
-            self.body(s, c, x, y, w, h, p)
-            if lab > .01:
-                # a hairline frame, fading in with the grid
-                self.outline(s, x, y, w, h, 1, rgba(p["border_strong"], lab * .9), 3)
-                if c is tgt:
-                    # dropping here swaps the two: the card tinted, SWAP on the mode's tab along
-                    # its top (the middle is under the card in hand)
-                    s.push_rounded_clip(rrect(x, y, w, h, 3))
-                    s.append_color(rgba(p.get("primary_soft") or p["overlay"], .45 * c.hov), rect(x, y, w, h))
-                    s.pop()
-                    sl, sw, sh = self.layout("SWAP", face(disp, "SemiBold 11.5"), spacing=2.5)
-                    bw, bh = sw + 28, 28
-                    cut = bh * TAN20
-                    bx, by = x + (w - bw - cut) / 2, y + 16
-                    self.tab(s, bx, by, bw, bh, rgba(p["primary_fill"], c.hov))
-                    self.text(s, sl, bx + 14 + cut / 2, by + (bh - sh) / 2, rgba(p["on_primary"], c.hov))
-                # the close button (shown on the lit card): a small square, two strokes
-                if c is sel and c.hov > .05 and app.pointer and drag is None:
-                    bx, by, bs = app.close_box(c)
-                    hot = app.over_close
-                    ba = c.hov * lab
-                    s.push_rounded_clip(rrect(bx, by, bs, bs, 3))
-                    s.append_color(rgba(acc if hot else p["overlay"], .96 * ba), rect(bx, by, bs, bs))
-                    s.pop()
-                    self.outline(s, bx, by, bs, bs, 1, rgba(acc if hot else p["border_strong"], ba), 3)
-                    s.save()
-                    s.translate(Graphene.Point().init(bx + bs / 2, by + bs / 2))
-                    s.rotate(45)
-                    ink = rgba(p["on_primary"] if hot else p["fg"], ba)
-                    s.append_color(ink, rect(-5.5, -.75, 11, 1.5))
-                    s.append_color(ink, rect(-.75, -5.5, 1.5, 11))
-                    s.restore()
-                # the label (under the card as it sits, not as it lifts): its workspace when the grid
-                # mixes them, icon, title
-                ly = y0 + h0 + 9
-                tx = x0
-                if app.filter or c.ws != app.view_ws:
-                    wl, ww, wh = self.layout(c.ws_label, face(disp, "SemiBold 10"), spacing=1.2)
-                    chip_w = max(18, ww + 10)
-                    s.append_color(rgba(p["bg_alt"], lab), rect(tx, ly, chip_w, 18))
-                    self.outline(s, tx, ly, chip_w, 18, 1, rgba(p["border"], lab * .9), 2)
-                    self.text(s, wl, tx + (chip_w - ww) / 2, ly + (18 - wh) / 2, rgba(p["fg_dim"], lab))
-                    tx += chip_w + 8
-                ic = self.icon_ready(c.cls)
-                if ic is not None:
-                    s.save()
-                    s.translate(Graphene.Point().init(tx, ly + 1))
-                    ic.snapshot(s, 16, 16)
-                    s.restore()
-                    tx += 22
-                # the title is laid out for the width the card is going to, not the one it has
-                # this frame: one layout a card, not one a frame of every flight
-                room = (c.t[2] if c.t is not None else w0) - (tx - x0)
-                if room > 24:
-                    tl, tw, th = self.layout(c.title, face(ui, f"{'SemiBold' if c is sel else 'Regular'} 10.5"), room)
-                    self.text(s, tl, tx, ly + (18 - th) / 2,
-                              rgba(p["fg"] if c is sel else p["fg_dim"], lab))
-            if a < .999:
-                s.pop()
-        if drag is not None:
-            # the card in hand, over everything
-            x, y, w, h = app.drag_rect(now())
-            s.append_outset_shadow(rrect(x, y, w, h, 4), rgba("#000000", .55), 0, 14, 0, 34)
-            s.push_opacity(.82 if tgt is not None else .97)       # over a target, it shows through
-            self.body(s, dc, x, y, w, h, p)
-            self.outline(s, x, y, w, h, 1, rgba(acc, .9), 3)
-            s.pop()
-        if lab > .01:
-            if app.filter:
-                fl, fw, fh = self.layout(app.filter, face(ui, "SemiBold 15"))
-                kl, kw, kh = self.layout("SEARCH", face(disp, "SemiBold 11"), spacing=2.2)
-                bw = kw + fw + 38
-                bx, by = (W - bw) / 2, 26
-                s.append_color(rgba(p["bg_alt"], .95 * lab), rect(bx, by, bw, 32))
-                s.append_color(rgba(acc, lab), rect(bx, by + 30, bw, 2))
-                self.text(s, kl, bx + 12, by + (32 - kh) / 2, rgba(p["fg_dim"], lab))
-                self.text(s, fl, bx + 26 + kw, by + (32 - fh) / 2, rgba(p["fg"], lab))
-            if not app.visible_cards():
-                # as the panels' empty states: a sentence, and a dim hint under it
-                if app.filter:
-                    txt, sub = "No match", "Esc clears the search"
-                else:
-                    txt = "No windows here" if app.view_ws == app.cur else f"Workspace {app.ws_title(app.view_ws)} is empty"
-                    sub = "Pick a workspace below"
-                el, ew, eh = self.layout(txt, face(ui, "Regular 15"))
-                hl, hw, hh = self.layout(sub, face(ui, "Regular 11"))
-                ey = (TOP + H - app.grid_bottom - (eh + 6 + hh)) / 2
-                self.text(s, el, (W - ew) / 2, ey, rgba(p["fg_dim"], lab))
-                self.text(s, hl, (W - hw) / 2, ey + eh + 6, rgba(p["fg_dim"], lab))
-            if drag is not None:
-                hints = HINTS_DRAG
-            elif app.filter:
-                # Esc empties the search first, and Shift+digits type their characters
-                hints = tuple(e for e in HINTS_GRID[:-1] if e[1] != "SEND") + (("ESC", "CLEAR", 0),)
-            else:
-                hints = HINTS_GRID
-            self.hint_line(s, p, hints, W, H - HINTS / 2, lab)
 
 
 class Overview(Gtk.Application):
@@ -801,48 +142,76 @@ class Overview(Gtk.Application):
         self.gen = 0
         self.cards: list[Card] = []
         self.sel: Card | None = None
-        self.pointer = False                  # the lit card was lit by the pointer (not the keys)
+        self.pointer = False                  # the pointer lit the card, not the keys
         self.over_close = False
         self.press: tuple | None = None
         self.filter = ""
         self.mon: dict | None = None
         self.bgt, self.labt = Tween(0.0), Tween(0.0)     # the backdrop; labels, frames and hints
         self.bg = self.lab = 0.0
-        self.pending: set[str] = set()
-        self.cur: int | None = None           # the workspace on screen when it opened
-        self.ws_names: dict[int, str] = {}    # named workspaces' names, by id (dispatchers take the name)
-        self.spec: int | None = None          # ... and the special workspace shown over it
-        self.view_ws: int | None = None       # the workspace the grid shows
+        # These ease in and out too: the accent of the close button, the search line, a new set of
+        # hints, and the sentence of an empty grid.
+        self.hott, self.filt, self.hintt, self.empt = Tween(0.0), Tween(0.0), Tween(1.0), Tween(0.0)
+        self.hot = self.fa = self.ea = 0.0
+        self.ha = 1.0
+        self.typed = ""                       # the search text, kept while its line fades out
+        self.hints, self.hints_was = HINTS_GRID, None
+        self.empty_txt = ""
+        self.pending: set[Card] = set()      # cards whose pictures the first frame waits for
+        self.nameless: set[str] = set()       # windows without a card: no class or title yet
+        self.looking: dict[str, object] = {}  # windows being asked about, by address; see look()
+        self.cur: int | None = None           # the workspace on the screen when it opened
+        self.ws_names: dict[int, str] = {}    # names of the special and the named workspaces
+        self.spec: int | None = None          # the special workspace visible over it
+        self.view_ws: int | None = None       # the workspace in the grid
         self.desks: list[Desk] = []
-        self.hdesk: Desk | None = None        # the workspace under the pointer
-        self.dsel: Desk | None = None         # the workspace the keys are on (Down from the grid)
+        self.desks_out: list[Desk] = []       # tiles of emptied workspaces, shrinking away
+        self.hdesk: Desk | None = None        # the tile under the pointer
+        self.dsel: Desk | None = None         # the tile that the keys are on
         self.peek_src = 0
         self.grid_bottom = 200.0
-        self.ptr: tuple | None = None         # the pointer, over the overview
-        self.act = ""                         # the window focused when it opened
-        self.newest: str | None = None        # a window opened on this workspace while it was up
-        self.target: str | None = None        # the window to end up focused
+        self.ptr: tuple | None = None         # where the pointer is, None if not over the overview
+        self.act: str | None = ""             # the window with focus at the opening; None if closed since
+        self.newest: str | None = None        # a window opened on this workspace meanwhile
+        self.target: str | None = None        # the window to focus while closing
         self.target_float = False
-        self.carry: tuple | None = None       # where the pointer goes for it
-        self.drag: dict | None = None         # a card lifted off the grid (see lift)
+        self.carry: tuple | None = None       # where the pointer goes on it, in layout px
+        self.drag: dict | None = None         # the lifted card: see lift()
         self.scroll_acc, self.scrolled = 0.0, 0.0
-        self.held: set[int] = set()           # keys that are down (a press of one of them is a repeat)
-        self.want_ws = None                   # the workspace to end up on, closing ("new": an empty one)
-        self.close_t0 = 0.0
+        self.held: set[int] = set()           # keys that are down: another press is a repeat
+        self.want_ws = None                   # the workspace to go to while closing, or "new"
+        self.close_by = 0.0                   # frame time at which a close ends in any case
+        self.faded = False                    # this close follows a change of the screen: see leave()
+        self.dest_ws = None                   # the workspace that the close goes to
+        self.reopen = False                   # open again once this close is over
         self.jobs: queue.Queue = queue.Queue()
-        self.regrab_src = 0                   # the timer for pictures taken again after a resize
-        self.mark_src = 0                     # the heartbeat that keeps RUN/overview fresh while open
+        self.io: queue.Queue = queue.Queue()  # calls to Hyprland in order: see ask()
+        self.homing: list[Card] = []          # cards flying home onto their windows
+        self.reading = False                  # opening: Hyprland is being asked, see begin()
+        self.reread = False                   # ... and the screen changed meanwhile: ask again
+        self.gpu_formats: list[int] = []      # what GTK can show from a linear dmabuf
+        # WORKAROUND(hyprland 0.53, docs/decisions/0029-window-pictures.md): Hyprland leaves the
+        # rotation of a screen out of a GPU buffer. Windows on these go through shared memory.
+        self.turned: set[int] = set()
+        self.unseen = 0                       # tries for a screen that GDK doesn't have: see begin()
+        self.regrab_src = 0                   # the timer of regrab()
+        self.pal_at = -1e9                    # when the mode's colours last changed: see on_reload()
+        self.pics_old = False                 # they show the previous mode: see fresh_pictures()
+        self.mark_src = 0                     # the timer of heartbeat()
         self.layer = False
+        self.moving = {}                      # s until each of Hyprland's animations is at rest
+        self.still_at = 0.0                   # time.monotonic() when Hyprland's windows are at rest
         self.connect("activate", self.build)
 
     # ui ---------------------------------------------------------------------
     def build(self, _app) -> None:
         self.hold()
+        _env.steady_icons()
+        _env.steady_theme()                  # it draws nothing of the theme's
         css = Gtk.CssProvider()
         css.load_from_string("window.overview { background: transparent; }")
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
-        # without layer surfaces it would be a tiled window beside the user's, holding the keyboard
-        # (modal's submap on, the binds set aside): it doesn't run at all, and says why
+        # Without layer surfaces it would be a tiled window that holds the keyboard. Don't run then.
         self.layer = bool(LAYER_LIB and LayerShell is not None and LayerShell.is_supported())
         if not self.layer:
             print("overview: no layer surfaces here (gtk4-layer-shell missing, or the compositor lacks "
@@ -858,7 +227,9 @@ class Overview(Gtk.Application):
         for edge in (LayerShell.Edge.TOP, LayerShell.Edge.BOTTOM, LayerShell.Edge.LEFT, LayerShell.Edge.RIGHT):
             LayerShell.set_anchor(win, edge, True)
         LayerShell.set_exclusive_zone(win, -1)
-        modal.keyboard(win, LayerShell.KeyboardMode.NONE)
+        # close: a menu, the console or a pinned panel over it, or Super+Ctrl+Escape, closes it as
+        # Esc does. front=False: on_workspace() handles a workspace switch.
+        modal.keyboard(win, LayerShell.KeyboardMode.NONE, close=lambda: self.command("close"), front=False)
         self.view = View(self)
         self.view.set_hexpand(True)
         self.view.set_vexpand(True)
@@ -869,8 +240,8 @@ class Overview(Gtk.Application):
         motion.connect("motion", self.on_motion)
         motion.connect("leave", lambda *_: self.on_motion(None, -1, -1))
         self.view.add_controller(motion)
-        # one gesture for clicks and drags: a click is a drag that never went anywhere (a click
-        # gesture gives up on its release once the pointer has moved)
+        # One gesture for clicks and drags, because a click gesture reports no release once the
+        # pointer has moved. A click is a drag that went nowhere.
         click = Gtk.GestureDrag()
         click.set_button(0)
         click.connect("drag-begin", self.on_press)
@@ -884,145 +255,211 @@ class Overview(Gtk.Application):
         keys.connect("key-pressed", self.on_key)
         keys.connect("key-released", lambda _c, _kv, code, _m: self.held.discard(code))
         win.add_controller(keys)
-        # the animation's tick runs only while something moves (kick adds it, on_tick ends it): left
-        # on, GTK's frame clock called it every frame, 240 a second here, with nothing to do
+        # Keep the list: its signals end with the object.
+        self.screens = Gdk.Display.get_default().get_monitors()
+        self.screens.connect("items-changed", self.screens_changed)
+        # The tick runs only while something moves: kick() adds it, on_tick() ends it. If it stayed,
+        # GTK would call it on every frame for nothing.
         self.tick_id = 0
         Tween.wake = self.kick
 
+        can = Gdk.Display.get_default().get_dmabuf_formats()
+        self.gpu_formats = [f for f in GPU_FORMATS if can.contains(f, 0)]        # 0: linear
+
         RUN.mkdir(parents=True, exist_ok=True)
-        (RUN / "overview.pid").write_text(str(os.getpid()))
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self.on_reload)
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (self.quit(), False)[1])
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (self.quit(), False)[1])
-        threading.Thread(target=self.serve, daemon=True).start()
+        resident.on_signal(signal.SIGUSR2, self.on_reload, stay=True)
+        resident.on_signal(signal.SIGTERM, self.quit)
+        resident.on_signal(signal.SIGINT, self.quit)
+        resident.write_pid("overview")
+        words.serve(SOCK, self.command)
         threading.Thread(target=self.grabber, daemon=True).start()
         threading.Thread(target=self.events, daemon=True).start()
+        threading.Thread(target=self.io_loop, daemon=True).start()
         if self.show_at_start:
             GLib.idle_add(lambda: (self.open(), False)[1])
         else:
             GLib.idle_add(self.warm_icons)
 
     def warm_icons(self) -> bool:
-        """At the start, hidden: the icons of the windows that are open now, so the first opening
-        finds the desktop files and the icon theme already read."""
-        self.view.warm(dict.fromkeys(k.get("class") or k.get("initialClass") or ""
-                                     for k in place.hj("clients") or [] if isinstance(k, dict)))
+        """Look up the icons of the open windows at the start, for the first opening."""
+        def io() -> None:
+            classes = dict.fromkeys(k.get("class") or k.get("initialClass") or ""
+                                    for k in place.hj("clients") or [] if isinstance(k, dict))
+            GLib.idle_add(lambda: (self.view.warm(classes), False)[1])
+        self.work(io)
         return False
 
+    def ask(self, *cmds: str) -> None:
+        """Send dispatches in order on the io thread, so that no frame waits for Hyprland.
+
+        resync() reads on the same thread and sees what they did.
+        """
+        self.io.put((tell, cmds))
+
+    def io_loop(self) -> None:
+        while True:
+            fn, args = self.io.get()
+            try:
+                fn(*args)
+            except Exception as e:                # noqa: BLE001  (the thread has to go on)
+                print("overview: io:", repr(e), file=sys.stderr, flush=True)
+
     def on_reload(self) -> bool:
-        self.pal = palette()
-        self.view.layouts.clear()
+        """Take the mode's new colours, on SIGUSR2.
+
+        The pictures show the windows in the previous mode. Take them again REGRAB later, once the
+        apps have restyled. Not for IRIDIUM's own steps, which come several times a second.
+        """
+        old, new = self.pal, palette()
+        # Into or out of IRIDIUM is a switch. Only from drift to drift is a step.
+        switched = new.get("primary") != old.get("primary") and not (new.get("drift") and old.get("drift"))
+        if switched:
+            self.pal_at = now()
+            self.pics_old = self.state in ("waiting", "closing")      # see fresh_pictures()
+        if self.state == "open" and switched:
+            for c in self.cards:
+                if not c.gone:
+                    c.redo = max(c.redo, 1)
+            if self.regrab_src:                # a timer set by a move could be too early for the apps
+                GLib.source_remove(self.regrab_src)
+                self.regrab_src = 0
+            self.regrab_later(REGRAB)
+        self.pal = new                         # last: after an error above, the next signal does it all
         self.view.queue_draw()
         return True
 
     def quit(self) -> None:  # noqa: D401
         if not self.layer:
-            super().quit()                    # never started: nothing of ours to remove
+            super().quit()                    # it never started: there is nothing to remove
             return
-        for f in (RUN / "overview.pid", SOCK, MARK):
-            try:
-                f.unlink()
-            except OSError:
-                pass
+        resident.drop_pid("overview", SOCK, MARK)
         super().quit()
 
     # commands -----------------------------------------------------------------
-    def serve(self) -> None:
-        try:
-            SOCK.unlink()
-        except OSError:
-            pass
-        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        srv.bind(str(SOCK))
-        srv.listen(4)
-        while True:
-            conn, _ = srv.accept()
-            with conn:
-                conn.settimeout(0.5)
-                try:
-                    msg = conn.recv(64).decode(errors="replace").strip()
-                except OSError:
-                    continue
-            GLib.idle_add(lambda m=msg: (self.command(m), False)[1])
-
-    def command(self, msg: str) -> None:
+    def command(self, said: list[str]) -> None:
+        """Do one of overview.sock's words (common/protocol.py)."""
+        msg = said[0]
         if msg == "toggle":
             if self.state in ("open", "waiting"):
                 self.leave(None)
+            elif self.state == "closing" and self.reopen:
+                self.reopen = False            # toggled twice while it closes: it stays closed
             else:
                 self.open()
         elif msg == "open":
             self.open()
         elif msg == "close":
+            self.reopen = False
             self.leave(None)
 
     # pictures -------------------------------------------------------------------
     def grabber(self) -> None:
-        """Worker: a batch of window addresses in, a texture per window back on the UI thread."""
+        """Take the pictures of each batch in `jobs`, for on_pic(). Runs on a thread of its own."""
         cap = None
         while True:
-            gen, addrs = self.jobs.get()
-            if gen != self.gen:
+            # Leave out windows that have closed since, and cards of an overview that is over.
+            cards = {c.addr: c for c in self.jobs.get() if c.addr and c in self.cards}
+            if not cards:
                 continue
             try:
                 if cap is None:
-                    cap = Capture()
+                    cap = Capture(self.gpu_formats)
 
-                def got(addr, pic, gen=gen):
-                    tex = None
-                    if pic is not None:
-                        try:
-                            data = pic.data if isinstance(pic.data, GLib.Bytes) else GLib.Bytes.new(pic.data)
-                            tex = Gdk.MemoryTexture.new(pic.width, pic.height, FORMATS[pic.fmt], data, pic.stride)
-                        except (GLib.Error, KeyError, TypeError):
-                            tex = None
-                    GLib.idle_add(self.on_pic, gen, addr, tex, bool(pic and pic.flipped))
-                cap.grab_many(addrs, got, wrap=self.mapped)
-            except Exception as e:                # noqa: BLE001 (whatever it was, the thread lives on)
-                # a new connection next time; this batch's cards keep their icons. Before, anything
-                # but these three errors ended the thread, and every overview after had no pictures
+                def got(addr, pic, cards=cards):
+                    GLib.idle_add(self.on_pic, cards[addr], pic if isinstance(pic, GpuPicture) else self.memory(pic),
+                                  bool(pic and pic.flipped), pic and pic.ground)
+                plain = {a for a, c in cards.items() if c.plain or c.mon_id in self.turned}
+                # WORKAROUND(ghostty 1.4): it doesn't draw while its workspace is hidden. One that
+                # got bigger there shows its old text in a corner of the new size.
+                terminals = {a for a, c in cards.items() if c.ghostty}
+                cap.grab_many(list(cards), got, wrap=self.mapped, plain=plain, terminals=terminals)
+            except Exception as e:                # noqa: BLE001  (the thread has to go on)
+                # Open a new connection next time. The cards of this batch keep their icons.
                 print("overview: capture:", repr(e), file=sys.stderr, flush=True)
                 if cap:
                     cap.close()
                 cap = None
-                for a in addrs:
-                    GLib.idle_add(self.on_pic, gen, a, None, False)
+                for c in cards.values():
+                    GLib.idle_add(self.on_pic, c, None, False)
+
+    @staticmethod
+    def memory(pic) -> Gdk.Texture | None:
+        """Return a picture in shared memory as a texture, or None."""
+        if pic is None:
+            return None
+        try:
+            data = pic.data if isinstance(pic.data, GLib.Bytes) else GLib.Bytes.new(pic.data)
+            return Gdk.MemoryTexture.new(pic.width, pic.height, FORMATS[pic.fmt], data, pic.stride)
+        except (GLib.Error, KeyError, TypeError):
+            return None
+
+    @staticmethod
+    def shared(pic: GpuPicture) -> Gdk.Texture | None:
+        """Return a picture on the GPU as a texture that uses the same memory, or None if GTK can't.
+
+        Call it on the UI thread. It takes over the fd, which is closed with the texture.
+        """
+        b = Gdk.DmabufTextureBuilder()
+        b.set_display(Gdk.Display.get_default())
+        b.set_width(pic.width)
+        b.set_height(pic.height)
+        b.set_fourcc(pic.fourcc)
+        b.set_modifier(0)                      # linear
+        b.set_premultiplied(True)
+        b.set_n_planes(1)
+        b.set_fd(0, pic.fd)
+        b.set_stride(0, pic.stride)
+        b.set_offset(0, pic.offset)
+        tex = None
+        try:
+            tex = b.build(None, None)
+        except GLib.Error as e:
+            print("overview: a GPU picture:", e.message, file=sys.stderr, flush=True)
+        if tex is None:
+            os.close(pic.fd)
+        else:                                  # PyGObject passes no data to build()'s own callback
+            tex.weak_ref(os.close, pic.fd)
+        return tex
 
     @staticmethod
     def mapped(fd: int, _size: int) -> GLib.Bytes:
-        """The buffer Hyprland drew a window into, as the texture's memory: mapped, never copied
-        (a full-screen window is 16 MB, and reading it out and wrapping it copied it twice)."""
+        """Map the buffer as the texture's memory. A full-screen window has 16 MB, so don't copy."""
         return GLib.MappedFile.new_from_fd(fd, False).get_bytes()
 
-    def on_pic(self, gen: int, addr: str, tex, flip: bool) -> bool:
-        if gen != self.gen:
+    def on_pic(self, c: Card, tex, flip: bool, ground: str | None = None) -> bool:
+        if isinstance(tex, GpuPicture):
+            tex = self.shared(tex)
+            if tex is None:
+                c.plain, c.redo = True, max(c.redo, 1)
+        if c not in self.cards or c.gone:      # its address can be another window's by now
             return False
-        c = next((c for c in self.cards if c.addr == addr), None)
-        if c and tex is not None:
+        if tex is not None:
             if self.state == "waiting":
                 c.pic.set(1.0)
             elif c.tex is not None:
-                # taken again after a resize: it fades in over the one before
-                c.old = (c.tex, c.flip)
+                # Taken again after a resize or a mode switch: fade in over the last one.
+                c.old = (c.tex, c.flip, c.ground)
                 c.pic.set(0.0)
                 c.pic.to(1.0, FADE)
             else:
                 c.pic.to(1.0, FADE)
-            c.tex, c.flip = tex, flip
-        if c and c.redo:
+            c.tex, c.flip, c.ground = tex, flip, ground
+        if c.redo:
             if tex is not None and not c.off_shape():
                 c.redo = 0
             else:
-                self.regrab_later(RETRY)      # caught mid-animation (or it failed): once more
-        self.pending.discard(addr)
+                self.regrab_later(RETRY)      # taken mid-animation, or it failed: once more
+        self.pending.discard(c)
         if self.state == "waiting" and not self.pending:
             self.show()
         self.view.queue_draw()
         return False
 
     def regrab_later(self, wait: float) -> None:
-        """The cards a move or swap resized pictured again, in one batch, wait s from now (one
-        timer for them all: a request while one is set rides with it)."""
+        """Take the pictures of the cards with `redo` again in `wait` seconds, in one batch.
+
+        If the timer is already set, it serves this request too.
+        """
         if not self.regrab_src:
             self.regrab_src = GLib.timeout_add(int(wait * 1000), self.regrab)
 
@@ -1034,33 +471,43 @@ class Overview(Gtk.Application):
         for c in redo:
             c.redo -= 1
         if redo:
-            self.jobs.put((self.gen, [c.addr for c in redo]))
+            self.jobs.put(redo)
         return False
 
     # opening ----------------------------------------------------------------------
-    def read(self) -> tuple | None:
-        clients, mons = place.hj("clients"), place.hj("monitors")
-        if clients is None or not mons:
+    def read_io(self, gen: int) -> None:
+        """Ask Hyprland what the opening needs, for begin(). Runs on a worker."""
+        got = place.hj("clients"), place.hj("monitors"), place.hj("activewindow")
+        GLib.idle_add(self.begin, gen, *got)
+
+    def read(self, clients, mons, active) -> tuple | None:
+        if not isinstance(clients, list) or not mons or not isinstance(mons, list):
             return None
         mon = next((m for m in mons if m.get("focused")), mons[0])
+        self.turned = {m["id"] for m in mons if m.get("transform")}
         place.logical(mon)
         gm = mon["gm"] = gdk_monitor(mon["name"])
         if gm is not None:
-            # the exact logical size (xdg-output): Hyprland's JSON gives the scale to two decimals,
-            # and 2560 px at "1.33" is 1924.8 logical px of a screen 1920 wide (the grid off centre)
+            # GDK's logical size is exact. Hyprland's JSON rounds the scale to two decimals: 2560 px
+            # at 1.33 would be 1925 px wide instead of 1920, and the grid off centre.
             geo = gm.get_geometry()
             mon["lw"], mon["lh"] = geo.width, geo.height
+        # Device pixels for one logical pixel, exactly.
+        mon["px"] = mon["width"] / max(1, mon["lh"] if mon.get("transform", 0) % 2 else mon["lw"])
         aws = mon.get("activeWorkspace") or {}
         cur = aws.get("id")
         if isinstance(cur, int) and cur < 0:
             self.ws_names[cur] = aws.get("name", "")
         spec = (mon.get("specialWorkspace") or {}).get("id") or None
-        act = (place.hj("activewindow") or {}).get("address", "")
+        if spec:
+            self.ws_names[spec] = mon["specialWorkspace"].get("name", "")
+        act = (active if isinstance(active, dict) else {}).get("address", "")
         cards = []
+        self.nameless = set()
         for k in clients:
-            if not k.get("mapped", True) or k.get("hidden"):
-                continue
-            if k.get("class") in SKIP or not (k.get("class") or k.get("title")):
+            if not listed(k):
+                if k.get("mapped", True) and not (k.get("class") or k.get("title")):
+                    self.nameless.add(k.get("address"))       # it may get one soon: see on_title()
                 continue
             ws = (k.get("workspace") or {}).get("id")
             here = k.get("monitor") == mon["id"] and (ws in (cur, spec) or bool(k.get("pinned")))
@@ -1068,6 +515,7 @@ class Overview(Gtk.Application):
             if c.ws < 0:
                 self.ws_names[c.ws] = c.ws_name
             cards.append(c)
+        cover(cards, spec)
         H = mon["lh"]
 
         def spot(c: Card) -> tuple:
@@ -1077,91 +525,214 @@ class Overview(Gtk.Application):
         return on + off, mon, act, cur, spec
 
     def open(self) -> None:
-        if self.state in ("open", "waiting"):
+        if self.state in ("open", "waiting") or modal.refused():   # not over a password prompt
             return
         if self.state == "closing":
-            self.hide()
-        got = self.read()
-        if got is None:
+            if not self.turn_back():
+                self.reopen = True             # once this close is over: see hide()
             return
-        cards, mon, act, cur, spec = got
+        self.reopen = False
+        self.pics_old = False                  # new ones are taken now
         self.gen += 1
-        gen = self.gen
-        self.cards, self.mon, self.filter = cards, mon, ""
+        self.state = "waiting"                 # a toggle drops the answer: see leave()
+        self.reading = True                    # a change has it asked again: see on_workspace()
+        self.reread, self.unseen = False, 0
+        self.looking = {}
+        self.cards, self.mon = [], None        # screens_changed() must not go by the last screen
+        self.work(self.read_io, self.gen)
+
+    def begin(self, gen: int, clients, mons, active) -> bool:
+        """Make the cards and their grid from Hyprland's answers, and ask for the pictures."""
+        if gen != self.gen or self.state != "waiting":
+            return False
+        if self.reread:
+            # Something changed while Hyprland was asked, perhaps between its three answers. Ask
+            # again, so that the cards fly out of what is on the screen now.
+            self.reread = False
+            self.work(self.read_io, gen)
+            return False
+        got = self.read(clients, mons, active)
+        if got is not None and got[1]["gm"] is None:
+            # GDK doesn't have this screen: it was just plugged in or unplugged. Opened now, the
+            # overview would come up on another one. Ask again until both know the same screens.
+            self.unseen += 1
+            if self.unseen <= UNSEEN:
+                GLib.timeout_add(50, lambda: (self.work(self.read_io, gen) if gen == self.gen and self.state == "waiting"
+                                              else None, False)[1])
+                return False
+            print(f"overview: no screen {got[1].get('name')} to open on", file=sys.stderr, flush=True)
+            got = None
+        self.reading = False
+        if got is None:
+            self.state = "hidden"
+            return False
+        cards, mon, act, cur, spec = got
+        self.cards, self.mon, self.filter, self.typed = cards, mon, "", ""
+        self.filt.set(0.0)
+        self.hints, self.hints_was = HINTS_GRID, None
+        self.hintt.set(1.0)
+        self.hott.set(0.0)
         self.cur, self.spec, self.view_ws = cur, spec, cur
         self.act, self.newest, self.target, self.carry = act, None, None, None
         self.want_ws = None
-        self.desks, self.hdesk, self.dsel, self.ptr = [], None, None, None
+        self.desks, self.desks_out, self.hdesk, self.dsel, self.ptr = [], [], None, None, None
         self.stop_peek()
         self.refresh_desks()
         for c in cards:
             c.shown = self.in_grid(c)
         shown = [c for c in cards if c.shown]
-        arrange(shown, mon["lw"], mon["lh"], self.grid_bottom)
+        arrange(shown, mon["lw"], mon["lh"], self.grid_bottom, mon["px"])
+        self.empty(not shown, at_once=True)
         self.sel = next((c for c in shown if c.addr == act), min(shown, key=lambda c: c.fh) if shown else None)
         self.pointer = self.over_close = False
         self.press = None
         self.held.clear()
         self.view.warm(dict.fromkeys(c.cls for c in cards))
-        self.pending = {c.addr for c in shown}
+        self.pending = set(shown)
         if cards:
-            self.jobs.put((gen, [c.addr for c in cards]))     # this workspace's first: the order they're in
-        self.state = "waiting"
-        if mon.get("gm") is not None:
-            LayerShell.set_monitor(self.win, mon["gm"])
+            self.jobs.put(cards)              # the visible windows first: see read()
+        LayerShell.set_monitor(self.win, mon["gm"])
         if not self.pending:
             self.show()
         else:
             GLib.timeout_add(int(SHOW_WAIT * 1000), lambda: (self.show() if gen == self.gen else None, False)[1])
+        return False
+
+    def set_filter(self, txt: str) -> None:
+        """Set the search text. Its line eases in with the first letter and out with the last."""
+        self.filter = txt
+        if txt:
+            self.typed = txt
+        self.filt.to(1.0 if txt else 0.0, HOVER)
+        self.rehint()
+
+    def rehint(self) -> None:
+        """Show the hints for a drag, a search or the grid. New ones wait for the others to fade."""
+        if self.drag is not None:
+            want = HINTS_DRAG
+        elif self.filter:
+            # Esc clears the search first.
+            want = HINTS_GRID[:-1] + (("ESC", "CLEAR", 0),)
+        else:
+            want = HINTS_GRID
+        if [h[0] for h in want] == [h[0] for h in self.hints]:
+            self.hints = want                   # only the word for Esc changed: don't blink for that
+        elif want != self.hints:
+            self.hints_was, self.hints = self.hints, want
+            self.hintt.set(0.0)
+            self.hintt.to(1.0, HOVER)
+
+    def fresh_pictures(self) -> None:
+        """Take the pictures again after a mode switch that on_reload() couldn't answer.
+
+        It came just before the overview opened, while it waited for its pictures, or while it
+        closed. The pictures may show the apps before they restyled. Wait until REGRAB after the
+        switch.
+        """
+        if not self.pics_old and now() - self.pal_at >= REGRAB:
+            return
+        self.pics_old = False
+        for c in self.cards:
+            if not c.gone:
+                c.redo = max(c.redo, 1)
+        self.regrab_later(max(0.0, self.pal_at + REGRAB - now()))
+
+    def turn_back(self) -> bool:
+        """Turn a close under way back into an opening, in one motion. Return False if it can't.
+
+        It can't if the close goes to another workspace or follows a change of the screen, because
+        the windows it showed aren't there then.
+        """
+        tc = next((c for c in self.cards if c.addr == self.target), None)
+        if self.want_ws is not None or self.faded or (tc is not None and not tc.here):
+            return False
+        self.gen += 1                          # cancels settle()
+        if self.target:
+            self.act = self.target             # it was chosen and has focus: Esc comes back to it
+        self.target = self.carry = None
+        t = now()
+        self.state = "open"
+        self.fresh_pictures()
+        self.bgt.to(1.0, OPEN * .8, t)
+        self.labt.to(1.0, OPEN * .6, t)
+        for c in self.cards:
+            if c.shown and not c.gone:
+                c.pos.to(c.t, OPEN, t)
+                c.alpha.to(1.0, FADE, t)
+        self.relight()
+        self.mark()
+        if not self.mark_src:
+            self.mark_src = GLib.timeout_add(HEARTBEAT, self.heartbeat)
+        modal.keyboard(self.win, LayerShell.KeyboardMode.EXCLUSIVE)
+        self.set_input(True)
+        self.kick()
+        return True
 
     def refresh_desks(self) -> None:
-        """The strip: this monitor's workspaces with windows (and this one), the numbered ones, then
-        the named ones, then the +."""
+        """Update the strip: this screen's workspaces that have windows, the one on it, and the +.
+
+        Numbered ones come first, then named ones.
+        """
         mon = self.mon
         ids = {c.ws for c in self.cards
                if not c.gone and not c.away and in_strip(c.ws, c.ws_name) and c.mon_id == mon["id"]}
         if isinstance(self.cur, int) and in_strip(self.cur, self.ws_names.get(self.cur, "")):
             ids.add(self.cur)
-        old = {d.ws: d for d in self.desks}
+        old = {d.ws: d for d in self.desks_out}            # one that is shrinking away can come back
+        old.update((d.ws, d) for d in self.desks)
+        live = self.desks
         self.desks = [old.get(i) or Desk(i, self.ws_names.get(i, "")) for i in sorted(ids, key=lambda i: (i < 0, abs(i)))]
         self.desks.append(old.get(0) or Desk(0))
+        self.desks_out = [d for d in self.desks_out if d not in self.desks]
+        if self.state == "open":
+            for d in live:
+                if d not in self.desks and d.r[2] > 0:
+                    # Its workspace is empty now. It shrinks into its middle while the others close
+                    # up.
+                    x, y, w, h = d.r
+                    d.pos.to((x + w / 2, y, 0.0, h), REFLOW)
+                    d.lit.to(0.0, HOVER)
+                    self.desks_out.append(d)
         for d in self.desks:
             d.current = d.ws == self.cur
         if self.hdesk not in self.desks:
             self.hdesk = None
         if self.dsel not in self.desks:
             self.dsel = None
-        top = place_desks(self.desks, mon["lw"], mon["lh"], now() if self.state == "open" else None)
+        top = place_desks(self.desks, mon["lw"], mon["lh"], now() if self.state == "open" else None, mon["px"])
         self.grid_bottom = mon["lh"] - top + 30
 
     def ws_ref(self, ws) -> str:
-        """A workspace as Hyprland's dispatchers take it: its number, "empty", or name:NAME for a
-        named one (a negative number there reads as a step back from this one)."""
+        """Return a workspace as Hyprland's dispatchers take it: its number, "empty" or name:NAME.
+
+        They read a negative number as a step back from the current workspace.
+        """
         if isinstance(ws, int) and ws < 0 and self.ws_names.get(ws):
             return "name:" + self.ws_names[ws]
         return str(ws)
 
     def ws_title(self, ws) -> str:
-        """A workspace for a sentence: its number, or its name."""
+        """Return a workspace's number or name, for a sentence."""
         if isinstance(ws, int) and ws < 0:
             return self.ws_names.get(ws, "").split(":", 1)[-1] or str(ws)
         return str(ws)
 
     def in_grid(self, c: Card) -> bool:
-        """The grid shows the workspace being looked at, or, while searching, every match."""
+        """Return whether the grid shows a card: on the workspace in view, or found by a search."""
         if c.gone or c.away:
             return False
         if self.filter:
             want = self.filter.lower()
-            return want in c.title.lower() or want in c.cls.lower() or want == c.ws_label.lower()
+            return (want in c.title.lower() or want in c.cls.lower()
+                    or want in (c.ws_label.lower(), c.ws_name.split(":", 1)[-1].lower()))
         if self.view_ws == self.cur:
             return c.here
         return c.ws == self.view_ws
 
     def desk_cards(self, ws: int) -> list[Card]:
-        """A workspace's windows as they are stacked: tiled, then floating, the latest on top."""
+        """Return a workspace's cards in the order of its stack, the top one last."""
         return sorted((c for c in self.cards if c.ws == ws and not c.gone and not c.away),
-                      key=lambda c: (c.floating, -c.fh))
+                      key=stacking)
 
     @staticmethod
     def shrunk(t: tuple, k: float = .92) -> tuple:
@@ -1172,6 +743,8 @@ class Overview(Gtk.Application):
         if self.state != "waiting":
             return
         t = now()
+        # While Hyprland moves windows, they aren't drawn where it says, so no card can fly out.
+        still = time.monotonic() >= self.still_at
         for c in self.cards:
             c.lit.set(1.0 if c is self.sel else 0.0)
             if not c.shown:
@@ -1179,13 +752,13 @@ class Overview(Gtk.Application):
                 c.pic.set(1.0 if c.tex is not None else 0.0)
                 c.frame(t)
                 continue
-            if c.here and c.tex is not None:
-                # it stands in for the window: from exactly where the window is, out to the grid
+            if c.here and c.tex is not None and still and not c.covered:
+                # It stands in for its window: fly from exactly where that is.
                 c.pos.set(tuple(c.real))
                 c.alpha.set(1.0)
                 c.pos.to(c.t, OPEN, t)
             else:
-                # no picture in time, or another workspace: it grows in where it goes
+                # It can't stand in for its window (no picture yet, or not visible): grow in place.
                 c.pos.set(self.shrunk(c.t))
                 c.alpha.set(0.0)
                 c.pos.to(c.t, OPEN, t)
@@ -1201,12 +774,13 @@ class Overview(Gtk.Application):
         self.labt.to(1.0, OPEN, t + OPEN * .35)
         self.bg = self.lab = 0.0
         self.state = "open"
+        self.fresh_pictures()
         self.mark()
         if not self.mark_src:
             self.mark_src = GLib.timeout_add(HEARTBEAT, self.heartbeat)
         modal.keyboard(self.win, LayerShell.KeyboardMode.EXCLUSIVE)
         self.win.set_visible(True)
-        self.set_input(True)                 # leaving made it see-through (let_go)
+        self.set_input(True)                 # let_go() took the input region away
         self.kick()
         self.view.queue_draw()
 
@@ -1217,8 +791,10 @@ class Overview(Gtk.Application):
             pass
 
     def heartbeat(self) -> bool:
-        """RUN/overview kept fresh while it is open (the bar's hover panels hold off meanwhile): a
-        timer of its own, not the frame tick, which stops when nothing moves."""
+        """Touch MARK while open, so that the bar's panels don't open on hover.
+
+        This needs a timer of its own, because the frame tick stops when nothing moves.
+        """
         if self.state != "open":
             self.mark_src = 0
             return False
@@ -1226,18 +802,26 @@ class Overview(Gtk.Application):
         return True
 
     def kick(self) -> None:
-        """Something started to move (Tween.wake): the frame tick runs again until it is still."""
+        """Run the frame tick until everything is still. Tween.wake calls it on every change."""
         if self.state in ("open", "closing") and not self.tick_id:
-            self.tick_id = self.view.add_tick_callback(self.on_tick)
+            self.tick_id = self.view.add_tick_callback(keep(self.on_tick))
 
     # closing ----------------------------------------------------------------------
-    def leave(self, card: Card | None, switch=None, fade: bool = False) -> None:
-        """Close the overview: back where we were, to card's window, or to workspace switch (a
-        number, or "new" for an empty one). fade: everything just fades (the screen changed under
-        it). Cards bound for what will be on screen fly home; the rest fade."""
+    def leave(self, card: Card | None, switch=None, fade: bool = False, moved: bool = False) -> None:
+        """Close the overview: go back, to a window or to a workspace.
+
+        Cards of windows that will be visible fly home onto them. The others fade.
+
+        Args:
+            card: The window to go to.
+            switch: The workspace to go to: a number, or "new" for an empty one.
+            fade: The screen changed underneath, so every card only fades.
+            moved: It changed to another workspace, and focus should go there.
+        """
         if self.state == "waiting":
             self.gen += 1
             self.state = "hidden"
+            self.reading = False
             self.cards = []
             return
         if self.state != "open":
@@ -1245,55 +829,60 @@ class Overview(Gtk.Application):
         if self.drag is not None:
             self.cancel_drag()
         self.state = "closing"
+        self.faded = fade
         self.stop_peek()
         t = now()
-        self.close_t0 = t
-        self.bgt.to(0.0, CLOSE, t)
+        land = CLOSE
+        if not fade and (switch is not None or (card is not None and not card.here)):
+            # Hyprland slides to the other workspace, starting about 25 ms from now. Keep the
+            # backdrop over the slide, and land the cards when the windows under them come to rest.
+            land = max(CLOSE, .055 + self.moving.get("workspaces", MOVING))
+        self.close_by = t + land + .3
+        if land > CLOSE:
+            self.bgt.to(0.0, CLOSE * .6, t + land - .03)
+        else:
+            self.bgt.to(0.0, CLOSE, t)
         self.labt.to(0.0, CLOSE * .45, t)
-        self.let_go(leaving=True)
-        real = {}
+        self.let_go(leaving=True, moved=moved)
         self.target, self.carry = None, None
         self.want_ws = None
-        if not fade:
-            # where every window is now, read once and before anything changes: the cards fly home
-            # to there (a window may have been moved or resized by its app since the overview opened)
-            mon = self.mon
-            for k in place.hj("clients") or []:
-                try:
-                    real[k["address"]] = (k["at"][0] - mon["x"], k["at"][1] - mon["y"], k["size"][0], k["size"][1])
-                except (KeyError, IndexError, TypeError):
-                    continue
-                if card is not None and k["address"] == card.addr:
-                    card.floating = bool(k.get("floating"))
+        frac = None
         if card is not None:
             self.target, self.target_float = card.addr, card.floating
-            self.carry = self.carry_point(card, real.get(card.addr, card.real))
+            cx, cy, cw, ch = card.r
+            if self.pointer and self.ptr and cx <= self.ptr[0] <= cx + cw and cy <= self.ptr[1] <= cy + ch:
+                frac = (self.ptr[0] - cx) / max(cw, 1), (self.ptr[1] - cy) / max(ch, 1)
             dest_here, dest = card.here, card.ws
         elif switch is not None:
-            # not at once: see go_ws
+            # Not at once: see go_ws().
             self.want_ws = switch
             GLib.timeout_add(25, self.go_ws, self.gen)
             dest_here, dest = False, switch
         else:
             if not fade:
-                tgt = self.newest or self.act or None
-                # a window sent to another workspace meanwhile isn't where we're going back to
+                tgt = self.newest or self.act
+                # That one closed (None) or went to another workspace: take the last used one here.
                 k = next((c for c in self.cards if c.addr == tgt), None)
-                if k is not None and (k.gone or not k.here):
+                if tgt is None or (k is not None and not k.here):
                     here = [c for c in self.cards if c.here and not c.gone]
                     tgt = min(here, key=lambda c: c.fh).addr if here else None
-                self.target = tgt
+                self.target = tgt or None
                 self.target_float = False
             dest_here, dest = True, self.cur
-        if self.target:
-            GLib.timeout_add(25, self.settle, self.gen, 8)
+        self.dest_ws = dest
+        if not fade:
+            # Ask once where every window is now. homed() turns the cards of windows that moved or
+            # changed size since the opening, and focuses the window after that.
+            self.work(self.home_io, self.gen, card is not None, t, land, frac)
+        self.homing = []
         for c in self.cards:
             c.lit.to(0.0, CLOSE * .5, t)
             if c.gone or not c.shown:
                 continue
-            if not fade and c.tex is not None and (c is card or (c.here if dest_here else c.ws == dest)):
-                c.pos.to(tuple(real.get(c.addr, c.real)), CLOSE, t)
-                c.alpha.to(1.0, CLOSE, t)
+            if not fade and c.tex is not None and not c.covered and (c is card or (c.here if dest_here else c.ws == dest)):
+                c.pos.to(tuple(c.real), land, t)
+                c.alpha.to(1.0, land, t)
+                self.homing.append(c)
             else:
                 c.pos.to(self.shrunk(c.r, .96), CLOSE, t)
                 c.alpha.to(0.0, CLOSE * .7, t)
@@ -1301,16 +890,21 @@ class Overview(Gtk.Application):
             d.lit.to(0.0, CLOSE * .5, t)
         self.view.queue_draw()
 
-    def let_go(self, leaving: bool = False) -> None:
-        """The keyboard back to the windows (it goes out with the next frame). leaving: the pointer
-        goes through us too, in the same frame. When a layer gives up the keyboard Hyprland gives it
-        to what is under the pointer; if that is a surface that can't take it (ours, still fading
-        out) it falls back to the window focused before, which may be one just sent to another
-        workspace: Hyprland then went there, and leaving read as following the window away. With
-        no input left here, the window under the pointer on this workspace gets it, or nothing."""
+    def let_go(self, leaving: bool = False, moved: bool = False) -> None:
+        """Release the keyboard with the next frame.
+
+        When a layer does that, Hyprland gives focus to what is under the pointer. If that is a
+        surface that can't take it, such as this one while it fades, the window that had focus
+        before gets it, and Hyprland shows that window's workspace.
+
+        leaving: Take the input region away too, and release in the two steps of modal.let_go().
+        Why: docs/decisions/0004-modal-submap.md
+        """
         if leaving:
             self.set_input(False)
-        modal.keyboard(self.win, LayerShell.KeyboardMode.NONE)
+            modal.let_go(self.win, moved=moved)
+        else:
+            modal.keyboard(self.win, LayerShell.KeyboardMode.NONE)
         self.view.queue_draw()
 
     def set_input(self, on: bool) -> None:
@@ -1319,16 +913,51 @@ class Overview(Gtk.Application):
             rect = cairo.RectangleInt(0, 0, 1 << 15, 1 << 15) if on else cairo.RectangleInt(0, 0, 0, 0)
             surf.set_input_region(cairo.Region(rect))
 
-    def carry_point(self, card: Card, real: tuple) -> tuple | None:
-        """Where the pointer goes for card's window: the spot it is at on the card, or (chosen by
-        key) the window's middle; None when it is on the window already."""
+    def home_io(self, gen: int, chosen: bool, t0: float, land: float, frac) -> None:
+        clients = place.hj("clients")
+        pos = place.hj("cursorpos") if chosen and frac is None else None
+        GLib.idle_add(self.homed, gen, clients, pos, chosen, t0, land, frac)
+
+    def homed(self, gen: int, clients, cursor, chosen: bool, t0: float, land: float, frac) -> bool:
+        """Turn the cards whose windows moved since the opening, then focus the chosen window.
+
+        `clients` and `cursor` are Hyprland's answers to home_io().
+        """
+        if gen != self.gen or not self.mon:
+            return False
+        mon, real, floating = self.mon, {}, {}
+        for k in clients if isinstance(clients, list) else []:
+            try:
+                real[k["address"]] = (k["at"][0] - mon["x"], k["at"][1] - mon["y"], k["size"][0], k["size"][1])
+                floating[k["address"]] = bool(k.get("floating"))
+            except (KeyError, IndexError, TypeError):
+                continue
+        t = now()
+        if self.state == "closing":
+            for c in self.homing:
+                r = real.get(c.addr)
+                if r is not None and r != tuple(c.pos.b):
+                    c.pos.to(r, max(.05, t0 + land - t), t)
+        if chosen and self.target in real:
+            # It was picked: raise it if it floats, and put the pointer on it.
+            self.target_float = floating[self.target]
+            self.carry = self.carry_point(frac, real[self.target], cursor)
+        if self.target:
+            GLib.timeout_add(max(0, round((t0 + .025 - t) * 1000)), self.settle, gen, 8)
+        return False
+
+    def carry_point(self, frac, real: tuple, cursor) -> tuple | None:
+        """Return where the pointer goes on the chosen window, in layout px, or None if it is there.
+
+        `frac` is its place on the card, as shares of the width and the height. Without one, after a
+        choice by key, that is the middle of the window.
+        """
         mon = self.mon
         rx, ry, rw, rh = real
-        cx, cy, cw, ch = card.r
-        if self.pointer and self.ptr and cx <= self.ptr[0] <= cx + cw and cy <= self.ptr[1] <= cy + ch:
-            fx, fy = (self.ptr[0] - cx) / max(cw, 1), (self.ptr[1] - cy) / max(ch, 1)
+        if frac is not None:
+            fx, fy = frac
         else:
-            c = place.hj("cursorpos") or {}
+            c = cursor if isinstance(cursor, dict) else {}
             gx, gy = float(c.get("x", -1)) - mon["x"], float(c.get("y", -1)) - mon["y"]
             if rx <= gx < rx + rw and ry <= gy < ry + rh:
                 return None
@@ -1337,9 +966,11 @@ class Overview(Gtk.Application):
         return mon["x"] + rx + fx * rw, mon["y"] + ry + fy * rh
 
     def settle(self, gen: int, tries: int) -> bool:
-        """Once the keyboard is let go: the pointer onto the chosen window, the window focused (and
-        raised); checked, and tried again, until it is. The calls wait on Hyprland one after the
-        other, so they run on a worker: the cards fly home meanwhile, and no frame waits for them."""
+        """Put the pointer on the window and focus it, once the keyboard is released.
+
+        settle_io() checks, and tries up to `tries` times. It runs on a worker, so that the cards
+        fly home meanwhile.
+        """
         if gen != self.gen or not self.target:
             return False
         carry, self.carry = self.carry, None
@@ -1347,15 +978,16 @@ class Overview(Gtk.Application):
         return False
 
     def work(self, fn, *args) -> None:
-        """Calls that wait on Hyprland one after the other, off the UI thread."""
+        """Run fn(*args) on a background thread, so that a slow Hyprland can't block drawing."""
         threading.Thread(target=fn, args=args, daemon=True).start()
 
     def go_ws(self, gen: int) -> bool:
-        """Once the keyboard is let go: to the workspace chosen in the strip (or the one a swipe or
-        a script switched to under the overview), and staying there. When a layer gives up the keyboard
-        Hyprland focuses the window that had it before, and that window is on the workspace we
-        are leaving: a switch made before then was undone a frame later. So the switch waits for
-        the keyboard to be gone, and is checked, and made again, until the overview is away."""
+        """Go to the workspace chosen in the strip, once the keyboard is released.
+
+        On that release, Hyprland focuses the window that had focus before and goes back to its
+        workspace, which undoes an earlier switch. So go_ws_io() waits, checks, and switches again
+        until the overview is hidden.
+        """
         if gen == self.gen and self.want_ws is not None:
             self.work(self.go_ws_io, gen)
         return False
@@ -1363,17 +995,17 @@ class Overview(Gtk.Application):
     def go_ws_io(self, gen: int) -> None:
         try:
             sent = calm = 0
-            for _ in range(24):                    # 0.6 s: the close and the frames after it
+            for _ in range(24):                    # 0.6 s: the close, and the frames after it
                 want = self.want_ws
                 if gen != self.gen or want is None:
                     return
                 if want == "new":
                     place.hypr("dispatch workspace empty")
-                    # which one that was: from here on it is held like any other
+                    # Find out which one that was, and hold it like any other.
                     self.want_ws = (place.hj("activeworkspace") or {}).get("id")
                 elif (place.hj("activeworkspace") or {}).get("id") != want:
                     if sent >= 4:
-                        return                     # something else wants another one: let it be
+                        return                     # something else wants another one: leave it
                     place.hypr(f"dispatch workspace {self.ws_ref(want)}")
                     sent, calm = sent + 1, 0
                 else:
@@ -1388,42 +1020,50 @@ class Overview(Gtk.Application):
         try:
             if carry is not None:
                 x, y = carry
-                place.hypr(f"dispatch movecursor {round(x)} {round(y)}")   # over the overview: no focus change
+                place.hypr(f"dispatch movecursor {round(x)} {round(y)}")   # still over the overview: no focus change
             for i in range(tries):
-                if gen != self.gen or (place.hj("activewindow") or {}).get("address") == tgt:
+                if gen != self.gen or self.target != tgt or (place.hj("activewindow") or {}).get("address") == tgt:
                     return
                 place.focus(tgt)
                 if raise_it:
                     place.hypr(f"dispatch alterzorder top,address:{tgt}")
                 if i < tries - 1:
-                    time.sleep(.025)               # the keyboard isn't let go yet: a frame more
+                    time.sleep(.025)               # the keyboard isn't released yet
         except OSError as e:
             print("overview: focus:", repr(e), file=sys.stderr, flush=True)
 
-    def reassert(self, gen: int, addr: str) -> bool:
-        """The overview gone, Hyprland hands focus to the window under the pointer: the chosen one
-        keeps it."""
-        if gen == self.gen and self.state == "hidden" and (place.hj("activewindow") or {}).get("address") != addr:
-            if any(k["address"] == addr for k in place.hj("clients") or []):
-                place.focus(addr)
-        return False
+    def reassert(self, gen: int, addr: str) -> None:
+        """Focus the chosen window again if it lost focus as the overview was unmapped.
+
+        Hyprland then gives focus to the window under the pointer. Runs on a worker.
+        """
+        try:
+            if (gen == self.gen and self.state == "hidden" and self.target == addr
+                    and (place.hj("activewindow") or {}).get("address") != addr):
+                if any(k.get("address") == addr for k in place.hj("clients") or []):
+                    place.focus(addr)
+        except OSError as e:
+            print("overview: focus:", repr(e), file=sys.stderr, flush=True)
 
     def hide(self) -> None:
         self.state = "hidden"
         self.stop_peek()
         self.win.set_visible(False)
         modal.keyboard(self.win, LayerShell.KeyboardMode.NONE)
-        self.cards = []                       # the pictures go with them
+        self.cards = []                       # this frees the pictures
         self.sel = None
         self.drag = None
-        self.desks, self.hdesk, self.dsel = [], None, None
+        self.desks, self.desks_out, self.hdesk, self.dsel = [], [], None, None
         self.bg = self.lab = 0.0
         try:
             MARK.unlink()
         except OSError:
             pass
         if self.target:
-            GLib.timeout_add(30, self.reassert, self.gen, self.target)
+            GLib.timeout_add(30, lambda g=self.gen, a=self.target: (self.work(self.reassert, g, a), False)[1])
+        if self.reopen:
+            self.reopen = False
+            GLib.idle_add(lambda: (self.open(), False)[1])
 
     # animation ----------------------------------------------------------------------
     def on_tick(self, _w, clock) -> bool:
@@ -1431,14 +1071,16 @@ class Overview(Gtk.Application):
             self.tick_id = 0
             return False
         t = clock.get_frame_time() / 1e6
-        moved = self.bgt.busy(t) or self.labt.busy(t)
+        moved = any(tw.busy(t) for tw in (self.bgt, self.labt, self.hott, self.filt, self.hintt, self.empt))
         self.bg, self.lab = self.bgt.at(t), self.labt.at(t)
+        self.hot, self.fa, self.ha, self.ea = self.hott.at(t), self.filt.at(t), self.hintt.at(t), self.empt.at(t)
         for c in self.cards:
             if c.frame(t):
                 moved = True
-        for d in self.desks:
+        for d in self.desks + self.desks_out:
             if d.frame(t):
                 moved = True
+        self.desks_out = [d for d in self.desks_out if d.pos.busy(t)]
         if self.drag is not None and self.drag["f"].busy(t):
             moved = True
         if any(c.gone and not c.alpha.busy(t) for c in self.cards):
@@ -1446,17 +1088,17 @@ class Overview(Gtk.Application):
         wall = time.monotonic()
         for c in self.cards:
             if c.closing and not c.gone and wall - c.closing > CLOSE_WAIT:
-                c.closing = 0.0                # it didn't close (it asked something first): back to normal
+                c.closing = 0.0                # it stays open, perhaps with a question
+                c.dim.to(1.0, FADE)
                 moved = True
-        if self.state == "closing" and (not moved or t - self.close_t0 > CLOSE + .2):
+        if self.state == "closing" and (not moved or t > self.close_by):
             self.hide()
             self.tick_id = 0
             return False
         self.view.queue_draw()
         if moved or self.state == "closing":
             return True
-        # open and still: this frame shows where everything came to rest, and the tick stops until
-        # something moves again (kick)
+        # Open and still. This frame shows where everything came to rest: stop until kick().
         self.tick_id = 0
         return False
 
@@ -1465,8 +1107,13 @@ class Overview(Gtk.Application):
         return [c for c in self.cards if not c.gone and c.shown]
 
     def draw_order(self) -> list[Card]:
-        """Cards going out first (under), then the grid's as they are stacked."""
-        return sorted(self.cards, key=lambda c: (c.shown, c.floating, -c.fh))
+        """Return the cards in drawing order. They overlap only in flight.
+
+        Cards that leave come first, then the grid's by their stack, a visible special workspace
+        last.
+        """
+        spec = self.spec
+        return sorted(self.cards, key=lambda c: (c.shown, spec is not None and c.ws == spec, *stacking(c)))
 
     def relayout(self) -> None:
         if not self.mon:
@@ -1482,10 +1129,12 @@ class Overview(Gtk.Application):
             elif was:
                 c.alpha.to(0.0, FADE, t)
                 c.pos.to(self.shrunk(c.r, .96), FADE, t)
-        arrange(shown, self.mon["lw"], self.mon["lh"], self.grid_bottom)
+        arrange(shown, self.mon["lw"], self.mon["lh"], self.grid_bottom, self.mon["px"])
         for c in shown:
             if c.alpha.b < .5:
-                c.pos.set(self.shrunk(c.t))       # coming in: it grows in where it goes
+                if c.alpha.at(t) < .02:
+                    c.pos.set(self.shrunk(c.t))   # it grows in place
+                # One that is still fading out turns back from where it is.
                 c.pos.to(c.t, OPEN, t)
                 c.alpha.to(1.0, FADE, t)
             else:
@@ -1493,7 +1142,21 @@ class Overview(Gtk.Application):
         if self.sel not in shown:
             self.sel = (shown[0] if self.filter else min(shown, key=lambda c: c.fh)) if shown else None
             self.pointer = False
+        self.empty(not shown)
         self.relight()
+
+    def empty(self, now_empty: bool, at_once: bool = False) -> None:
+        """Show the sentence for an empty grid, or fade it out and keep its text meanwhile."""
+        if now_empty:
+            if self.filter:
+                self.empty_txt = "No window matches"
+            else:
+                self.empty_txt = ("Nothing on this workspace" if self.view_ws == self.cur
+                                  else f"Workspace {self.ws_title(self.view_ws)} is empty")
+        if at_once:
+            self.empt.set(1.0 if now_empty else 0.0)
+        else:
+            self.empt.to(1.0 if now_empty else 0.0, FADE)
 
     def relight(self) -> None:
         t = now()
@@ -1515,7 +1178,7 @@ class Overview(Gtk.Application):
         return None
 
     def set_view(self, ws: int) -> None:
-        """The grid to another workspace's windows (they grow in; the others fade)."""
+        """Show another workspace's windows in the grid."""
         if ws == self.view_ws or self.state != "open":
             return
         self.view_ws = ws
@@ -1547,12 +1210,12 @@ class Overview(Gtk.Application):
             self.relight()
 
     def step_view(self, n: int) -> None:
-        """The grid to the previous / next workspace in the strip (scrolling, PageUp / PageDown)."""
+        """Show the previous or the next workspace of the strip in the grid."""
         ids = [d.ws for d in self.desks if not d.new]
         if not ids or self.state != "open":
             return
         if self.filter:
-            self.filter = ""
+            self.set_filter("")
         i = ids.index(self.view_ws) if self.view_ws in ids else 0
         ws = ids[max(0, min(len(ids) - 1, i + n))]
         self.stop_peek()
@@ -1566,18 +1229,23 @@ class Overview(Gtk.Application):
 
     # rearranging ---------------------------------------------------------------------------------
     def lift(self, c: Card, sx: float, sy: float, x: float, y: float) -> None:
-        """The button went down on c and the pointer moved: c lifts off the grid and follows the
-        pointer, held where it was grabbed, shrinking so the workspaces stay in view."""
+        """Lift a card that was pressed at (sx, sy), because the pointer moved to (x, y).
+
+        It follows the pointer from where it was grabbed, and shrinks so that the strip stays
+        visible.
+        """
         cx, cy, cw, ch = c.r
         fx, fy = min(max((sx - cx) / max(cw, 1.0), 0.0), 1.0), min(max((sy - cy) / max(ch, 1.0), 0.0), 1.0)
         held = (fx, fy, min(1.0, DRAG_W / max(cw, 1.0), DRAG_H / max(ch, 1.0)))
-        # f: where on the card the pointer holds it (fractions) and its scale, gliding between
-        # "held where grabbed" and, over the strip, "tile-sized, just above the pointer"
+        # f: where the pointer holds the card, as shares of its size, and its scale. Near the strip
+        # it glides from `held` to the size of a tile, just above the pointer.
         self.drag = {"card": c, "held": held, "f": Tween((fx, fy, 1.0)),
                      "x": x, "y": y, "w": cw, "h": ch, "target": None}
         self.stop_peek()
         self.hdesk = self.dsel = None
         self.sel, self.pointer, self.over_close = c, True, False
+        self.hott.set(0.0)
+        self.rehint()
         self.drag_to(x, y)
 
     def drag_rect(self, t: float) -> tuple:
@@ -1587,9 +1255,10 @@ class Overview(Gtk.Application):
         return (d["x"] - fx * w, d["y"] - fy * h, w, h)
 
     def drop_target(self, x: float, y: float):
-        """What letting go here would do: a workspace to move it to (not its own), or a window of
-        its workspace, floating as it is or tiled as it is, to swap with (tiled ones only on the
-        workspace on screen); or None (back it goes)."""
+        """Return what a drop here would do: a Desk to move to, a Card to swap with, or None.
+
+        Two windows can swap if both are on the same workspace, and both are tiled or both float.
+        """
         c = self.drag["card"]
         d = self.desk_at(x, y)
         if d is not None:
@@ -1597,8 +1266,8 @@ class Overview(Gtk.Application):
         k = self.card_at(x, y, skip=c)
         if k is None or k.ws != c.ws or k.floating != c.floating or k.mon_id != c.mon_id:
             return None
-        # tiled windows trade places through the focus (see swap), and focusing a window of a
-        # workspace that isn't on screen goes to that workspace: no swap there
+        # Tiles swap through focus (see swap), and focusing a window on a workspace that isn't on
+        # the screen goes there. So tiles swap only on a visible workspace.
         if c.floating or c.ws in (self.cur, self.spec):
             return k
         return None
@@ -1607,8 +1276,7 @@ class Overview(Gtk.Application):
         d = self.drag
         d["x"], d["y"] = x, y
         if self.desks and y > min(k.r[1] for k in self.desks) - 70:
-            # near the workspaces: a tile-sized card just above the pointer, so the tile it is
-            # over and its label stay in sight
+            # Near the strip: the size of a tile, above the pointer, so that the tile stays visible.
             tw, th = self.desks[0].r[2], self.desks[0].r[3]
             k = min(1.0, tw * 1.1 / max(d["w"], 1.0), th * 1.1 / max(d["h"], 1.0))
             d["f"].to((.5, 1.0 + 14 / max(d["h"] * k, 1.0), k), REFLOW)
@@ -1621,7 +1289,7 @@ class Overview(Gtk.Application):
         self.view.queue_draw()
 
     def cancel_drag(self) -> None:
-        """The card in hand goes back to its place."""
+        """Send the card in hand back to its place."""
         d = self.drag
         if d is None:
             return
@@ -1631,6 +1299,7 @@ class Overview(Gtk.Application):
         self.press = None
         if c.t is not None:
             c.pos.to(c.t, REFLOW)
+        self.rehint()
         self.relight()
 
     def drop(self, x: float, y: float) -> None:
@@ -1641,6 +1310,7 @@ class Overview(Gtk.Application):
         c, tgt = d["card"], d["target"]
         c.pos.set(self.drag_rect(now()))      # it lands from where it was in hand
         self.drag = None
+        self.rehint()
         if isinstance(tgt, Desk):
             self.send(c, "empty" if tgt.new else tgt.ws, into=tgt)
         elif isinstance(tgt, Card):
@@ -1649,14 +1319,69 @@ class Overview(Gtk.Application):
             c.pos.to(c.t, REFLOW)
         self.relight()
 
+    def send_lit(self, where) -> None:
+        """Send the lit window to a workspace number, "special:scratch" or "special:dropdown".
+
+        Do nothing if no window is lit, or if a tile of the strip is.
+        """
+        if self.state != "open" or self.drag is not None:
+            return
+        c = self.sel
+        if c is not None and self.dsel is None and not c.gone and c.shown:
+            self.send(c, where)
+            self.view.queue_draw()
+
+    def on_send_event(self, where) -> bool:
+        """Send the lit window, for Super+Alt and a key.
+
+        The modal submap in binds.conf takes the keys, so they arrive as an event of Hyprland. Only
+        the overview listens to it: over other layers they do nothing.
+        """
+        self.send_lit(where)
+        return False
+
     def send(self, c: Card, where, into: Desk | None = None) -> None:
-        """c's window to workspace where (a number, or "empty" for a new one) without going there:
-        the card shrinks into that workspace's tile and the grid closes up behind it."""
-        if where == c.ws:
+        """Send a card's window to a workspace without going there.
+
+        The card shrinks into that workspace's tile, or in place for a special workspace. If the
+        grid still shows it, for example in a search, it stays and its label changes.
+
+        Args:
+            where: A number, "empty" for a new workspace, or "special:NAME".
+            into: The tile that the card was dropped on.
+        """
+        special = isinstance(where, str) and where.startswith("special:")
+        if (c.ws_name == where) if special else where == c.ws:
             if c.t is not None:
                 c.pos.to(c.t, REFLOW)
             return
-        tell(f"dispatch movetoworkspacesilent {self.ws_ref(where)},address:{c.addr}")
+        # This doesn't show a special workspace, so the overview stays. If the drop-down isn't
+        # running, Hyprland makes its workspace with this window in it. The terminal then starts
+        # once that workspace has emptied (on-created-empty in hyprland.conf).
+        self.ask(f"dispatch movetoworkspacesilent {self.ws_ref(where)},address:{c.addr}")
+        if where == "empty":
+            # Its workspace isn't known yet. Keep it out of the grid until resync() finds out.
+            c.away = True
+        elif special:
+            # Take the ID from the visible special workspace or from a window on this one, not from
+            # a remembered name: Hyprland uses IDs again. If neither has it, resync() finds out.
+            sid = self.spec if self.spec and self.ws_names.get(self.spec) == where else next(
+                (k.ws for k in self.cards if not k.gone and not k.away and k.ws_name == where), None)
+            c.ws_name = where
+            if sid is not None:
+                c.ws, c.here = sid, sid == self.spec
+            elif self.filter:
+                c.here = False                # the search still shows it, with its new label
+            else:
+                c.away = True
+        else:
+            c.ws = where                      # its tile shows it at once; resync() places it
+            c.ws_name = self.ws_names.get(where, str(where)) if where < 0 else str(where)
+            c.here = where in (self.cur, self.spec)
+        if self.in_grid(c):
+            self.relayout()                   # still in the grid: only its label changes
+            GLib.timeout_add(60, self.resync, self.gen)
+            return
         t = now()
         if into is None:
             into = next((d for d in self.desks if not d.new and d.ws == where), None)
@@ -1669,11 +1394,6 @@ class Overview(Gtk.Application):
             c.pos.to(self.shrunk(c.r, .6), REFLOW, t)
         c.alpha.to(0.0, REFLOW, t)
         c.shown = False
-        if where == "empty":
-            c.away = True                     # which workspace it got isn't known yet: resync says,
-        else:                                 # and until then it mustn't come back into its old slot
-            c.ws = where                      # its tile shows it at once; resync places it
-            c.here = where in (self.cur, self.spec)
         if c is self.sel:
             rest = [k for k in self.visible_cards() if k is not c and k.t is not None]
             self.sel = min(rest, key=lambda k: math.dist(k.t[:2], c.t[:2])) if rest and c.t else None
@@ -1682,11 +1402,13 @@ class Overview(Gtk.Application):
         GLib.timeout_add(60, self.resync, self.gen)
 
     def swap(self, a: Card, b: Card) -> None:
-        """a and b trade places. Floating windows trade their places and sizes; tiled ones trade
-        places in the layout, which Hyprland does only for the focused window, and it won't move
-        the focus while we hold the keyboard: let go for the swap, then take it back."""
+        """Swap two windows: floating ones trade places and sizes, tiles their places in the layout.
+
+        Hyprland swaps tiles only for the window with focus, and changes focus only while no layer
+        holds the keyboard. So release it for the swap, and take it back in swapped().
+        """
         i, j = self.cards.index(a), self.cards.index(b)
-        self.cards[i], self.cards[j] = b, a   # the grid: each card takes the other's place now
+        self.cards[i], self.cards[j] = b, a   # in the grid, each card takes the other's place now
         self.relayout()
         if a.floating:
             mx, my = self.mon["x"], self.mon["y"]
@@ -1694,7 +1416,7 @@ class Overview(Gtk.Application):
             for w, (x, y, ww, wh) in ((a, b.real), (b, a.real)):
                 cmds += [f"dispatch resizewindowpixel exact {round(ww)} {round(wh)},address:{w.addr}",
                          f"dispatch movewindowpixel exact {round(x + mx)} {round(y + my)},address:{w.addr}"]
-            tell(*cmds)
+            self.ask(*cmds)
             a.real, b.real = b.real, a.real
             GLib.timeout_add(60, self.resync, self.gen)
             return
@@ -1702,14 +1424,21 @@ class Overview(Gtk.Application):
         GLib.timeout_add(30, self.swap_tiled, self.gen, a.addr, b.addr)
 
     def swap_tiled(self, gen: int, a: str, b: str) -> bool:
-        """Once the keyboard is let go: the swap, on a worker (several calls that wait on Hyprland,
-        while the cards glide), then the keyboard back here."""
+        """Swap on a worker, once the keyboard is released."""
         if gen == self.gen:
             self.work(self.swap_tiled_io, gen, a, b, 6)
         return False
 
+    @staticmethod
+    def spot(addr: str) -> tuple | None:
+        """Return the place and the size of a window in Hyprland as (x, y, w, h), or None."""
+        k = next((k for k in place.hj("clients") or [] if isinstance(k, dict) and k.get("address") == addr), None)
+        return (*k["at"], *k["size"]) if k else None
+
     def swap_tiled_io(self, gen: int, a: str, b: str, tries: int) -> None:
+        done = False
         try:
+            before = self.spot(a)
             act = (place.hj("activewindow") or {}).get("address", "")
             nw = int(place.option("cursor:no_warps", 0))
             if act != a:
@@ -1720,35 +1449,43 @@ class Overview(Gtk.Application):
                                 f"keyword cursor:no_warps {nw}")
                     if (place.hj("activewindow") or {}).get("address") == a:
                         break
-                    time.sleep(.025)          # the keyboard isn't let go yet: a frame more
+                    time.sleep(.025)          # the keyboard isn't released yet
                 else:
-                    return                    # (out of tries: the cards go back to the truth)
-            back = act or a                   # the focus as it was before the swap
+                    return                    # out of tries: swapped() puts the cards back
+            back = act or a                   # the window that had focus before the swap
             place.batch("keyword cursor:no_warps 1", f"dispatch swapwindow address:{b}",
                         f"dispatch focuswindow address:{back}", f"keyword cursor:no_warps {nw}")
+            # Hyprland can answer ok and not swap, for a window in a group. Check one frame later,
+            # so that a window that only began to move counts as swapped.
+            time.sleep(.03)
+            done = before is None or self.spot(a) != before
         except OSError as e:
             print("overview: swap:", repr(e), file=sys.stderr, flush=True)
         finally:
-            GLib.idle_add(self.swapped, gen)  # whatever happened, the keyboard comes back
+            GLib.idle_add(self.swapped, gen, a, b, done)  # take the keyboard back in any case
 
-    def swapped(self, gen: int) -> bool:
+    def swapped(self, gen: int, a: str, b: str, done: bool) -> bool:
         if gen == self.gen:
+            if not done:
+                # The windows never moved, but the grid took the swap at the drop. Undo that.
+                i, j = (next((n for n, c in enumerate(self.cards) if c.addr == x), None) for x in (a, b))
+                if i is not None and j is not None:
+                    self.cards[i], self.cards[j] = self.cards[j], self.cards[i]
+                    self.relayout()
             self.take_keys()
             GLib.timeout_add(40, self.resync, gen)
         return False
 
     def take_keys(self) -> None:
-        """The keyboard back to the overview (after a swap let it go)."""
+        """Take the keyboard again after a swap."""
         if self.state == "open":
             modal.keyboard(self.win, LayerShell.KeyboardMode.EXCLUSIVE)
             self.view.queue_draw()
 
     def resync(self, gen: int) -> bool:
-        """After a move or a swap: every card's window as it now is (workspace, place, floating),
-        and the strip and the grid to match. Hyprland is asked on a worker (a send's glide is still
-        running), and the answer applied here."""
+        """Read every card's window again after a move or a swap, for the strip and the grid."""
         if gen == self.gen and self.state == "open" and self.mon:
-            self.work(self.resync_io, gen)
+            self.io.put((self.resync_io, (gen,)))     # after the dispatches in the queue
         return False
 
     def resync_io(self, gen: int) -> None:
@@ -1770,13 +1507,14 @@ class Overview(Gtk.Application):
             if c.ws < 0:
                 self.ws_names[c.ws] = c.ws_name
             c.floating, c.mon_id = bool(k.get("floating")), k.get("monitor")
+            c.fs, c.pinned = int(k.get("fullscreen") or 0), bool(k.get("pinned"))
             real = (k["at"][0] - mon["x"], k["at"][1] - mon["y"], k["size"][0], k["size"][1])
             resized, c.real = real[2:] != c.real[2:], real
             if resized or c.off_shape():
-                # a swap, or the layout of the workspace it went to, resized it: its picture is of
-                # the old shape, drawn cropped until a new one comes (regrab)
+                # Its picture has the wrong shape. It is drawn cropped until regrab() replaces it.
                 c.redo = TRIES
             c.here = c.mon_id == mon["id"] and (c.ws in (self.cur, self.spec) or bool(k.get("pinned")))
+        cover(self.cards, self.spec)
         self.refresh_desks()
         self.relayout()
         if any(c.redo for c in self.cards):
@@ -1793,16 +1531,24 @@ class Overview(Gtk.Application):
         return None
 
     def lifted(self, c: Card) -> tuple:
-        """Where c is drawn: the lit card a few pixels bigger all round."""
+        """Return where the card is drawn. The lit one is a few pixels bigger on each side."""
         x, y, w, h = c.r
-        g = LIFT * c.hov * self.lab
+        g = self.whole(LIFT) * c.hov * self.lab
         return (x - g, y - g, w + 2 * g, h + 2 * g)
 
+    def whole(self, v: float) -> float:
+        """Return v logical pixels, rounded to whole device pixels, at least one of them."""
+        s = (self.mon or {}).get("px") or 1.0
+        return max(1, round(v * s)) / s
+
     def close_box(self, c: Card) -> tuple:
-        """The close button's square (x, y, side), in the corner of the card as it is drawn: the
-        drawing and the hit test both ask here."""
+        """Return the close button's square (x, y, side) on the card as it is drawn.
+
+        Both the drawing and the hit test use this.
+        """
         x, y, w, _h = self.lifted(c)
-        return (x + w - CLOSE_IN - CLOSE_BOX, y + CLOSE_IN, CLOSE_BOX)
+        side, gap = self.whole(CLOSE_BOX), self.whole(CLOSE_IN)
+        return (x + w - gap - side, y + gap, side)
 
     def on_close_button(self, c: Card, x: float, y: float) -> bool:
         bx, by, bs = self.close_box(c)
@@ -1810,22 +1556,47 @@ class Overview(Gtk.Application):
 
     def ask_close(self, c: Card) -> None:
         c.closing = time.monotonic()
-        tell(f"dispatch closewindow address:{c.addr}")
+        c.dim.to(.45, HOVER)
+        # Use `digitalis close`, as Super+Q and the title bars do. It also quits a program that
+        # would stay in the tray, and hides a Steam window that lingers (lib/digitalis/closing.py).
+        # Hyprland starts it, so it gets the session's environment and not this widget's.
+        self.ask(f"dispatch exec {os.path.expanduser('~/.local/bin/digitalis')} close {c.addr}")
         self.view.queue_draw()
-        # a window that asks something first (unsaved work) stays: its card comes back to full
-        # strength then, on a tick this wakes (nothing else may be moving by then)
+        # A window that asks something first stays open. Wake the tick then, so that on_tick() gives
+        # its card its full strength back.
         GLib.timeout_add(int(CLOSE_WAIT * 1000) + 50, lambda: (self.kick(), False)[1])
 
     def on_closed(self, addr: str) -> bool:
+        self.looking.pop(addr, None)           # an answer on its way is about a window that has gone
+        if self.reading:
+            self.reread = True                 # it may be in the answer on its way: see begin()
+            return False
+        self.newest = None if self.newest == addr else self.newest
+        self.act = None if self.act == addr else self.act
+        if self.state == "waiting":
+            c = next((c for c in self.cards if c.addr == addr), None)
+            if c is not None:
+                # Not drawn yet: take it out, and close up the grid before the first frame.
+                self.cards.remove(c)
+                self.pending.discard(c)
+                self.refresh_desks()
+                shown = [k for k in self.cards if k.shown]
+                arrange(shown, self.mon["lw"], self.mon["lh"], self.grid_bottom, self.mon["px"])
+                self.empty(not shown, at_once=True)
+                if self.sel is c:
+                    self.sel = min(shown, key=lambda k: k.fh) if shown else None
+                if not self.pending:
+                    self.show()
+            return False
         for c in self.cards:
-            if c.addr == addr and not c.gone:
+            if c.addr == addr:
                 if self.drag is not None and self.drag["card"] is c:
                     self.drag = None
                     self.press = None
-                c.gone = True
-                c.alpha.to(0.0, FADE)
+                    self.rehint()
+                c.closed()
                 if self.state != "open":
-                    continue                   # on the way out: it fades; the others keep flying home
+                    continue                   # closing: it fades, the others keep flying home
                 c.pos.to(self.shrunk(c.r, .9), FADE)
                 if c is self.sel:
                     rest = [k for k in self.visible_cards() if k is not c]
@@ -1836,77 +1607,166 @@ class Overview(Gtk.Application):
         return False
 
     def on_opened(self, addr: str) -> bool:
-        """A window opened while the overview is up: it joins, in its place (asked about on a
-        worker, added here)."""
+        """Ask about a window that opened while the overview is up, so that it gets its card.
+
+        A timer calls this, and again while the overview waits to show: the list that the opening
+        works from may be older than the window.
+        """
+        if self.state == "waiting":
+            return True
         if self.state == "open" and self.mon:
-            self.work(self.opened_io, self.gen, addr)
+            self.look(addr)
         return False
 
-    def opened_io(self, gen: int, addr: str) -> None:
+    def look(self, addr: str) -> None:
+        """Ask Hyprland about a window that has opened or got a name. opened() adds its card."""
+        self.looking[addr] = asked = object()
+        self.work(self.opened_io, self.gen, addr, asked)
+
+    def opened_io(self, gen: int, addr: str, asked: object) -> None:
         k = next((k for k in place.hj("clients") or [] if isinstance(k, dict) and k.get("address") == addr), None)
         if k is not None:
-            GLib.idle_add(self.opened, gen, k)
+            GLib.idle_add(self.opened, gen, k, asked)
 
-    def opened(self, gen: int, k: dict) -> bool:
+    def opened(self, gen: int, k: dict, asked: object) -> bool:
         addr = k["address"]
+        if self.looking.get(addr) is not asked:
+            return False                       # closed since, or asked about again
+        del self.looking[addr]
         if gen != self.gen or self.state != "open" or not self.mon:
             return False
-        if k.get("class") in SKIP or any(c.addr == addr for c in self.cards):
+        if not listed(k) or any(c.addr == addr for c in self.cards):
+            if not (k.get("class") or k.get("title")):
+                self.nameless.add(addr)        # the app may name it after mapping it
             return False
+        self.nameless.discard(addr)
         ws = (k.get("workspace") or {}).get("id")
         here = k.get("monitor") == self.mon["id"] and (ws in (self.cur, self.spec) or bool(k.get("pinned")))
         c = Card(k, self.mon, here)
         if c.ws < 0:
             self.ws_names[c.ws] = c.ws_name
         if here:
-            self.newest = addr                # Esc then lands on it
+            self.newest = addr                # Esc then goes to it
         self.cards.append(c)
+        cover(self.cards, self.spec)
         self.refresh_desks()
         self.relayout()
-        self.jobs.put((self.gen, [addr]))
+        self.jobs.put([c])
+        return False
+
+    def on_title(self, addr: str, title: str) -> bool:
+        """Put a window's new title on its card, for a search too.
+
+        A window that had no name when it was listed gets its card now.
+        """
+        if self.state != "open":
+            return False
+        c = next((c for c in self.cards if c.addr == addr), None)
+        if c is None:
+            if addr in self.nameless:
+                self.look(addr)
+        elif one_line(title) and one_line(title) != c.title:
+            c.title = one_line(title)
+            if self.filter:
+                self.relayout()
+            self.view.queue_draw()
         return False
 
     def on_workspace(self, ws: int, name: str = "") -> bool:
-        """A workspace switch underneath (a swipe, or a script's dispatch): what the overview shows
-        is gone."""
+        """Close if the workspace was switched underneath, by a swipe or a script."""
         if ws < 0 and name:
             self.ws_names[ws] = name
+        if self.reading:
+            self.reread = True                 # opening: ask again, see begin()
+            return False
         if self.state in ("open", "waiting") and ws != self.cur:
-            held = self.state == "open"        # we have the keyboard: letting it go would undo the switch
-            self.leave(None, fade=True)
-            if held:
-                self.want_ws = ws              # stay where the key went (see go_ws)
-                GLib.timeout_add(25, self.go_ws, self.gen)
+            # moved: when the overview releases the keyboard, Hyprland would undo the switch, so
+            # focus goes on first. Don't leave that to go_ws(): it undid a quick switch back as
+            # well.
+            self.leave(None, fade=True, moved=True)
         elif self.state == "closing" and isinstance(self.want_ws, int) and ws not in (self.cur, self.want_ws):
-            self.want_ws = ws                  # switched again meanwhile: that is where to stay
+            self.want_ws = ws                  # switched again meanwhile: stay there
+        elif self.state in ("closing", "hidden") and self.target and ws not in (self.cur, self.dest_ws):
+            self.moved_on()
+        return False
+
+    def screens_changed(self, *_a) -> None:
+        """Close if the overview's screen was unplugged.
+
+        gtk4-layer-shell would move it to another screen, with its cards placed for the first.
+        """
+        if self.state in ("open", "waiting") and self.mon and gdk_monitor(self.mon.get("name")) is None:
+            self.leave(None, fade=True)
+
+    def moved_on(self) -> None:
+        """Forget the window to focus, because something newer changed the screen since the close.
+
+        That is a workspace switch or a special workspace put on the screen. Focusing the window
+        would go back to its workspace and hide a drop-down opened meanwhile. A new opening starts
+        afresh.
+        """
+        self.target = self.carry = None
+        self.faded = True
+
+    def on_special(self, ws: int | None, mon: str) -> bool:
+        """Close if a scratchpad or the drop-down was shown or hidden underneath.
+
+        Their keys work while the overview is open, and it covers them.
+        """
+        if self.reading:
+            self.reread = True                 # opening: ask again, see begin()
+            return False
+        if self.mon and mon == self.mon.get("name") and ws != self.spec and self.state in ("open", "waiting"):
+            self.leave(None, fade=True)
+        elif (self.mon and mon == self.mon.get("name") and ws is not None and ws != self.spec
+              and self.state in ("closing", "hidden") and self.target):
+            # Only if it was shown. Focusing the chosen window can hide a special workspace itself.
+            self.moved_on()
         return False
 
     def events(self) -> None:
-        sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
-        path = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "hypr" / sig / ".socket2.sock"
-        while True:
-            try:
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as so:
-                    so.connect(str(path))
-                    buf = b""
-                    while chunk := so.recv(8192):
-                        buf += chunk
-                        *lines, buf = buf.split(b"\n")
-                        for ln in lines:
-                            if ln.startswith(b"closewindow>>"):
-                                GLib.idle_add(self.on_closed, "0x" + ln[13:].decode(errors="replace"))
-                            elif ln.startswith(b"openwindow>>"):
-                                a = "0x" + ln[12:].split(b",", 1)[0].decode(errors="replace")
-                                GLib.timeout_add(120, self.on_opened, a)
-                            elif ln.startswith(b"workspacev2>>"):
-                                wid, _, name = ln[13:].decode(errors="replace").partition(",")
-                                try:
-                                    GLib.idle_add(self.on_workspace, int(wid), name)
-                                except ValueError:
-                                    pass
-            except OSError:
-                pass
-            time.sleep(2)
+        self.moving = moving_times(place.hj("animations"))
+        # follow() logs what heard() can't handle and reads on, so an odd line doesn't end this
+        # thread.
+        ipc.follow(self.heard, name="overview: events")
+
+    def heard(self, ln: bytes) -> None:
+        self.moved(ln)
+        if ln.startswith(b"closewindow>>"):
+            GLib.idle_add(self.on_closed, "0x" + ln[13:].decode(errors="replace"))
+        elif ln.startswith(b"openwindow>>"):
+            a = "0x" + ln[12:].split(b",", 1)[0].decode(errors="replace")
+            GLib.timeout_add(120, self.on_opened, a)
+        elif ln.startswith(b"windowtitlev2>>"):
+            a, _, title = ln[15:].decode(errors="replace").partition(",")
+            GLib.idle_add(self.on_title, "0x" + a, title)
+        elif ln.startswith(SEND_EVENT):
+            arg = ln[len(SEND_EVENT):].decode(errors="replace").strip()
+            where = int(arg) if arg.isdigit() else arg
+            if where in SEND_KEYS.values():
+                GLib.idle_add(self.on_send_event, where)
+        elif ln.startswith(b"activespecialv2>>"):
+            wid, _, rest = ln[17:].decode(errors="replace").partition(",")
+            mon = rest.partition(",")[2]
+            GLib.idle_add(self.on_special, int(wid) if wid.lstrip("-").isdigit() else None, mon)
+        elif ln.startswith(b"workspacev2>>"):
+            wid, _, name = ln[13:].decode(errors="replace").partition(",")
+            GLib.idle_add(self.on_workspace, int(wid), name)
+
+    def moved(self, ln: bytes) -> None:
+        """Note until when Hyprland moves windows, from the event that starts it: see show().
+
+        Runs on the events thread.
+        """
+        if ln.startswith(b"configreloaded>>"):
+            self.moving = moving_times(place.hj("animations"))
+            return
+        for ev, name in STILL_AFTER.items():
+            if ln.startswith(ev):
+                if ev == b"openwindow>>" and ln.split(b",", 3)[2:3] == [place.THAW_CLASS.encode()]:
+                    return                     # thaw's 1 x 1 window moves nothing
+                self.still_at = max(self.still_at, time.monotonic() + self.moving.get(name, MOVING))
+                return
 
     # input ----------------------------------------------------------------------
     def on_motion(self, _c, x: float, y: float) -> None:
@@ -1934,10 +1794,15 @@ class Overview(Gtk.Application):
         c = self.card_at(x, y) if x >= 0 and d is None else None
         oc = bool(c and self.on_close_button(c, x, y))
         if c is not None and (c is not self.sel or not self.pointer or oc != self.over_close):
+            if c is self.sel and self.pointer:
+                self.hott.to(1.0 if oc else 0.0, HOVER)    # the same button: ease
+            else:
+                self.hott.set(1.0 if oc else 0.0)         # another card's button: at once
             self.sel, self.pointer, self.over_close = c, True, oc
             self.relight()
         elif c is None and self.pointer:
             self.pointer = self.over_close = False
+            self.hott.set(0.0)
             self.view.queue_draw()
 
     def on_press(self, g: Gtk.GestureDrag, x: float, y: float) -> None:
@@ -1965,7 +1830,7 @@ class Overview(Gtk.Application):
             return
         c = self.card_at(x, y)
         if c is not c0:
-            return                             # pressed on one thing, let go on another: nothing
+            return                             # pressed on one thing, released on another
         if c is None:
             if btn == 1:
                 self.leave(None)
@@ -1976,7 +1841,7 @@ class Overview(Gtk.Application):
             self.leave(c)
 
     def on_scroll(self, ctl: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
-        """Scrolling looks through the workspaces: a wheel click or a touchpad stroke is one step."""
+        """Step through the workspaces, once for each wheel click or touchpad stroke."""
         if self.state != "open" or self.drag is not None:
             return False
         surface = ctl.get_unit() == Gdk.ScrollUnit.SURFACE
@@ -1988,7 +1853,7 @@ class Overview(Gtk.Application):
             self.scroll_acc = 0.0
             self.step_view(n)
         elif wall - self.scrolled <= SCROLL_GAP:
-            self.scroll_acc = 0.0             # a flick's tail doesn't make a second step
+            self.scroll_acc = 0.0             # the end of a flick isn't a second step
         return True
 
     def on_key(self, _c, keyval: int, code: int, mods: Gdk.ModifierType) -> bool:
@@ -1997,24 +1862,26 @@ class Overview(Gtk.Application):
         name = Gdk.keyval_name(keyval) or ""
         ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
-        repeat = code in self.held             # still down from an earlier press: the key repeating
+        alt = bool(mods & Gdk.ModifierType.ALT_MASK)
+        repeat = code in self.held             # still down from an earlier press
         self.held.add(code)
         if self.drag is not None:
             if name == "Escape":
                 self.cancel_drag()
             return True
-        if shift and not ctrl and 10 <= code <= 19 and not self.filter:
-            # Shift + the number row (by key, whatever the layout prints): send the lit window
-            # there. Not while a search is typed: there they are ! @ # and the rest
-            if self.sel is not None and self.dsel is None:
-                self.send(self.sel, code - 9)
+        if alt and not ctrl and not shift and code in SEND_KEYS:
+            # By keycode, whatever the layout prints, and during a search too, because Alt types
+            # nothing. With Super it comes as an event: on_send_event(). Once for each press: a held
+            # key would go on to the card that is lit next.
+            if not repeat:
+                self.send_lit(SEND_KEYS[code])
             return True
         if name in ("Page_Up", "Prior", "Page_Down", "Next"):
             self.step_view(-1 if name in ("Page_Up", "Prior") else 1)
             return True
         if name == "Escape":
             if self.filter:
-                self.filter = ""
+                self.set_filter("")
                 self.relayout()
             else:
                 self.leave(None)
@@ -2026,7 +1893,7 @@ class Overview(Gtk.Application):
             elif not self.visible_cards():
                 self.leave(None)
         elif name in ("Delete", "KP_Delete") or (ctrl and name in ("w", "W", "q", "Q")):
-            # one window a press: a held key would go on to close the next, and the next
+            # One window for each press: a held key would go on to close the next.
             if self.sel is not None and self.dsel is None and not repeat and not self.sel.closing:
                 self.ask_close(self.sel)
         elif name in ("Left", "Right", "Up", "Down", "KP_Left", "KP_Right", "KP_Up", "KP_Down"):
@@ -2042,12 +1909,12 @@ class Overview(Gtk.Application):
                 self.relight()
         elif name == "BackSpace":
             if self.filter:
-                self.filter = self.filter[:-1] if not ctrl else ""
+                self.set_filter(self.filter[:-1] if not ctrl else "")
                 self.relayout()
         else:
             ch = chr(Gdk.keyval_to_unicode(keyval)) if Gdk.keyval_to_unicode(keyval) else ""
             if ch and ch.isprintable() and not ctrl and not (mods & Gdk.ModifierType.SUPER_MASK):
-                self.filter += ch
+                self.set_filter(self.filter + ch)
                 self.dsel = None
                 self.relayout()
         self.view.queue_draw()
@@ -2055,7 +1922,7 @@ class Overview(Gtk.Application):
 
     def move(self, way: str) -> None:
         if self.dsel is not None:
-            # along the workspaces: each shows in the grid at once; Up goes back to the grid
+            # Along the strip, the grid shows each workspace at once. Up goes back to the grid.
             if way == "Up":
                 self.dsel = None
             elif way in ("Left", "Right"):
@@ -2092,10 +1959,10 @@ class Overview(Gtk.Application):
             if score is None or sc < score:
                 best, score = c, sc
         if best is None and way == "Down":
-            self.to_strip()                    # past the last row: the workspaces
+            self.to_strip()                    # past the last row: the strip
             return
         if best is None and dy == 0:
-            # the end of a row: wrap to the next / previous card in order
+            # At the end of a row, go to the next or the previous card in order.
             i = vis.index(self.sel) + dx
             if 0 <= i < len(vis):
                 best = vis[i]

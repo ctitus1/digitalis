@@ -1,7 +1,7 @@
 -- DIGITALIS generated. Edit templates/nvim-plugin.lua in the repo.
--- Use the Digitalis colours (colors/digitalis.lua, rendered beside this for every mode) unless your
--- own config has already chosen a colorscheme: plugin files load after init.lua, so a choice made
--- there stands. Remove this file, or set vim.g.digitalis_colorscheme = false, to opt out.
+-- Use the Digitalis colours (colors/digitalis.lua) unless your own config has chosen a colorscheme.
+-- Plugin files load after init.lua, so a choice made there stays. To opt out, remove this file or set
+-- vim.g.digitalis_colorscheme = false.
 if vim.g.colors_name == nil and vim.g.digitalis_colorscheme ~= false then
   pcall(vim.cmd.colorscheme, "digitalis")
 end

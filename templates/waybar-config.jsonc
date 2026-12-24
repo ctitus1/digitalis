@@ -1,38 +1,42 @@
-// DIGITALIS generated, mode {{mode}}. Edit templates/waybar-config.jsonc
+// DIGITALIS generated. Edit templates/waybar-config.jsonc
 {
-  // the bottom layer (waybar's default): Hyprland's title-bar plugin drops a button release over any
-  // top or overlay layer, so a window flicked into a top-layer bar stayed on the pointer. Tiled windows
-  // never reach the bar (its exclusive zone); a floating one left over it is moved back out (zones).
-  // It still shows in front of an open scratchpad or drop-down: those dim what is behind them by
-  // window rules, not by dim_special, which darkened the bottom layer too (hyprland.conf)
+  // The bottom layer, waybar's default. On the top or overlay layer, Hyprland's title-bar plugin
+  // loses the button's release over the bar, and a window dragged there sticks to the pointer.
+  // Tiled windows never reach the bar, and widgets/zones moves a floating one out from under it.
+  //
+  // The bar stays bright in front of an open scratchpad or drop-down: window rules dim what is
+  // behind them, and not dim_special, which darkens this layer too (hyprland.conf).
   "layer": "bottom",
-  // Super+Z (digitalis peek) brings this same bar over a fullscreen window: SIGUSR1 toggles waybar
-  // between its "default" mode (the settings here) and "invisible", redefined as the overlay layer,
-  // the one layer Hyprland draws above a fullscreen window. It keeps its exclusive zone, so nothing
-  // under it moves. Waybar asks for the new layer on the bar it has (layer-shell set_layer): nothing
-  // is rebuilt. Nothing else sends waybar SIGUSR1: peek keeps track of which way it is
+  // Super+Z (digitalis peek) shows this bar over a fullscreen window. SIGUSR1 switches waybar
+  // between its "default" mode and "invisible", which is redefined here as the overlay layer, the
+  // only one that Hyprland draws above a fullscreen window. It keeps its exclusive zone, so nothing
+  // under it moves. Waybar changes the layer of the bar it has (layer-shell set_layer).
+  //
+  // Only peek may send waybar SIGUSR1, because it keeps track of the mode.
   "modes": { "invisible": { "layer": "overlay", "exclusive": true, "passthrough": false, "visible": true } },
   "position": "top",
   "height": 30,
   "margin": "0",
   "spacing": 0,
   "reload_style_on_change": true,
-  // hover a module and its panel opens in place of a tooltip (widgets/quick), so no tooltips here
+  // a module's panel opens on hover (widgets/quick), so there are no tooltips here
 
-  // left: where you are, what's playing and your own readout beside it. right: every readout as LABEL value,
-  // in groups split by a hairline (AI · system · links · devices · apps' tray icons · date and time), then the mode tab
-  // and power. The window title lives on each window's own title bar.
+  // Left: the workspace, what is playing and your own readout. Right: every readout as LABEL value,
+  // in groups with a hairline between them (AI, system, links, devices, tray icons, date and time),
+  // then the mode tab and power. On a narrow bar the least useful ones go first (STEPS in
+  // widgets/common/tabs.py). Each window's title is on its own title bar.
   "modules-left":   ["custom/logo", "custom/ws-dropdown", "custom/ws-scratch",
                      "custom/ws1", "custom/ws2", "custom/ws3", "custom/ws4", "custom/ws5",
                      "custom/ws6", "custom/ws7", "custom/ws8", "custom/ws9", "custom/ws10", "custom/ws-more",
                      "custom/media-prev", "custom/media-play", "custom/media-next", "custom/media",
                      "custom/local"],
   "modules-center": [],
+  "fixed-center": false,           // empty, it still sat in the middle, and cut a title that reached past half the bar
   "modules-right":  ["custom/rec", "custom/perf",
                      "custom/claude", "custom/ollama",
                      "custom/system",
-                     "custom/net", "bluetooth",
-                     "wireplumber", "backlight", "battery", "custom/kbd",
+                     "bluetooth", "custom/net",
+                     "pulseaudio", "custom/brt", "custom/kbd", "battery",
                      "tray", "group/more", "clock",
                      "custom/mode", "custom/power"],
 
@@ -43,101 +47,131 @@
     "on-click-right": "~/.local/bin/digitalis hud"
   },
 
-  // (each tab follows its line with GNU tail where there is one, `gnutail` on Ubuntu 26.04: it waits on
-  // inotify, where the default uutils tail wakes once a second, thirteen times over)
-  // the workspace tabs: the number, then an icon per window, or per app with a count, or just a
-  // count, as room allows (widgets/common/tabs.py decides and explains). Waybar's own workspaces
-  // module has no limit: enough windows pushed the clock, the mode tab and power off the screen.
-  // Each tab follows one small file, written by the bar's supervisor (`digitalis bar`) when Hyprland
-  // says something changed; an empty line hides the tab. These keep their tooltip (the windows
-  // there): no panel opens over a tab. A click on the tab you are on does nothing (asked for the
-  // workspace it is on, Hyprland goes back to the one before: workspace_back_and_forth).
+  // The workspace tabs: the number, then an icon for each window, or for each app with a count, or
+  // only a count, as room allows (widgets/common/tabs.py). Waybar's own module has no limit, so
+  // many windows would push the clock, the mode tab and power off the screen.
+  //
+  // The bar's supervisor (`digitalis bar`) writes one small file for each tab when Hyprland reports
+  // a change. An empty line hides the tab. widgets/bar/follow.sh reads this screen's own copy,
+  // because each screen's bar has its own room. The tabs, the media buttons and the brightness all
+  // use it.
+  //
+  // A click goes to the workspace, and scrolling steps through the visible tabs, one for a wheel
+  // notch or a touchpad swipe (widgets/bar/ws.sh). smooth-scrolling-threshold, here and on other
+  // modules, is how far a touchpad moves before it counts. A wheel's notch is 1.5. Without it, the
+  // smallest move runs a command.
   "custom/ws-dropdown": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/dropdown\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh dropdown",
     "return-type": "json", "restart-interval": 5,
     "on-click": "hyprctl dispatch togglespecialworkspace dropdown",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws-scratch": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/scratch\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh scratch",
     "return-type": "json", "restart-interval": 5,
     "on-click": "hyprctl dispatch togglespecialworkspace scratch",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws1": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/1\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 1",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 1,' || hyprctl dispatch workspace 1",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 1",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws2": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/2\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 2",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 2,' || hyprctl dispatch workspace 2",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 2",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws3": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/3\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 3",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 3,' || hyprctl dispatch workspace 3",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 3",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws4": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/4\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 4",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 4,' || hyprctl dispatch workspace 4",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 4",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws5": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/5\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 5",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 5,' || hyprctl dispatch workspace 5",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 5",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws6": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/6\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 6",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 6,' || hyprctl dispatch workspace 6",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 6",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws7": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/7\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 7",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 7,' || hyprctl dispatch workspace 7",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 7",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws8": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/8\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 8",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 8,' || hyprctl dispatch workspace 8",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 8",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws9": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/9\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 9",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 9,' || hyprctl dispatch workspace 9",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 9",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
   "custom/ws10": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/10\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh 10",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl -j activeworkspace | grep -q '\"id\": 10,' || hyprctl dispatch workspace 10",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-click": "{{repo}}/widgets/bar/ws.sh go 10",
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
-  // any workspace past the ten the keys reach
+  // any workspace beyond the ten that have keys
   "custom/ws-more": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/ws/more\" 2>/dev/null",
+    "tooltip": false,
+    "exec": "{{repo}}/widgets/bar/follow.sh more",
     "return-type": "json", "restart-interval": 5,
     "on-click": "~/.config/hypr/scripts/dg.sh overview",
-    "on-scroll-up": "hyprctl dispatch workspace e-1", "on-scroll-down": "hyprctl dispatch workspace e+1"
+    "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
+    "smooth-scrolling-threshold": 1.4
   },
 
   "clock": {
-    // once a minute, on the minute: a 1 s clock re-rendered its calendar tooltip every second
+    // once a minute, on the minute; every second would render the calendar tooltip again each time
     "interval": 60,
-    // the date is the label, the time the value: the same shape as every readout. Every label's
-    // font_desc has a comma after the family: without it Pango reads "Barlow Semi Condensed SemiBold"
-    // as the family "Barlow Semi" at condensed width, which isn't installed, and draws a fallback bold
+    // The date is the label and the time the value, like every readout. In font_desc, the family
+    // needs a comma after it. Without it, Pango reads "Barlow Semi Condensed SemiBold" as the
+    // family "Barlow Semi" at condensed width, which isn't installed, and draws another bold font.
     "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%' text_transform='uppercase'>{0:%a %d %b}</span> {0:%H:%M}",
     "format-alt": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%' text_transform='uppercase'>{0:%A %d %B · W%V}</span> {0:%H:%M}",
     "format-alt-click": "click-right",
@@ -145,9 +179,11 @@
     "tooltip": false
   },
 
-  // transport: one playerctl each, hidden with nothing to control; the same player as the title
+  // The media buttons, hidden if there is nothing to control. They have the same player as the
+  // title, whose stream (digitalis waybar media) writes their line just before its own. So both
+  // appear and go in one frame, and both wait out a short silence between two tracks.
   "custom/media-prev": {
-    "exec": "~/.local/bin/digitalis waybar transport",
+    "exec": "{{repo}}/widgets/bar/follow.sh transport",
     "return-type": "json",
     "restart-interval": 5,
     "format": "{icon}",
@@ -157,7 +193,7 @@
   },
 
   "custom/media-play": {
-    "exec": "~/.local/bin/digitalis waybar transport",
+    "exec": "{{repo}}/widgets/bar/follow.sh transport",
     "return-type": "json",
     "restart-interval": 5,
     "format": "{icon}",
@@ -167,7 +203,7 @@
   },
 
   "custom/media-next": {
-    "exec": "~/.local/bin/digitalis waybar transport",
+    "exec": "{{repo}}/widgets/bar/follow.sh transport",
     "return-type": "json",
     "restart-interval": 5,
     "format": "{icon}",
@@ -176,49 +212,53 @@
     "on-click": "playerctl next"
   },
 
-  // what's playing: the title scrolls back and forth while it plays (it is too long to fit)
+  // what is playing: a title that is too long scrolls back and forth while it plays
   "custom/media": {
     "exec": "~/.local/bin/digitalis waybar media",
     "return-type": "json",
     "align": 0,
-    // max-length makes the label ellipsize, so its minimum width is tiny: when the bar runs out
-    // of room (many windows, tray icons, long readouts) the title gives way first and the right
-    // end (mode tab, power) always stays on screen
+    // max-length makes the label shorten itself with an ellipsis, so its minimum width is tiny. If
+    // the bar runs out of room, the title gives way first, and the mode tab and power stay on the
+    // screen.
     "max-length": 90,
     "restart-interval": 5,
     "escape": false,
     "tooltip": false,
-    // a click here goes to the player, so (like the mode tab below) it hushes the panel that resting
-    // on the title would otherwise drop over the window it just raised
+    // A click goes to the player and hushes the panel, which would otherwise open over the window
+    // that the click raised. With nothing playing, the slot is hidden. If quick.local.py names a
+    // music player (MediaLocal), it shows NOT PLAYING, and a click starts that player.
     "on-click": "~/.config/hypr/scripts/dg.sh quick hush media & ~/.local/bin/digitalis media focus",
     "on-click-right": "playerctl next",
     "on-click-middle": "playerctl previous",
     "on-scroll-up": "playerctl position 5+",
-    "on-scroll-down": "playerctl position 5-"
+    "on-scroll-down": "playerctl position 5-",
+    "smooth-scrolling-threshold": 1.4
   },
 
   "custom/mode": {
-    "exec": "~/.local/bin/digitalis waybar mode",
+    // A switch writes the tab's words before it tells the bar (bar_mode in
+    // lib/digitalis/palette.py). Reading them takes a millisecond, so the name changes in the same
+    // frame as the colours.
+    "exec": "cat {{current}}/bar-mode.json 2>/dev/null || ~/.local/bin/digitalis waybar mode",
     "return-type": "json",
-    // no interval: run once, then whenever the mode or the screen FX changes (they send signal 9)
+    // no interval: it runs once, then on signal 9, when the mode or the screen effect changes
     "signal": 9,
     "tooltip": false,
-    // a click does its own thing here (the next mode; a right click the one before), so it hushes the
-    // display panel that resting on the tab brings down: a click never drops it (one already down
-    // stays) and starts the rest over, so the panel comes down once the pointer has rested there for
-    // the usual time after the last click (clicking through the modes keeps it shut)
+    // A click changes the mode (a right click to the one before) and hushes the display panel,
+    // which opens when the pointer rests here. An open panel stays. Each click starts the wait
+    // again, so the panel stays shut while you click through the modes.
     "on-click": "~/.config/hypr/scripts/dg.sh quick hush mode & ~/.local/bin/digitalis theme toggle",
     "on-click-right": "~/.config/hypr/scripts/dg.sh quick hush mode & ~/.local/bin/digitalis theme prev",
-    // the middle click opens the Digitalis menu: the panel stays shut under it until the pointer leaves
+    // a middle click opens the Digitalis menu, and the panel stays shut until the pointer leaves
     "on-click-middle": "~/.config/hypr/scripts/dg.sh quick close & ~/.config/hypr/scripts/menu.sh menu"
   },
 
-  // shown only while the capture overlay records (widgets/snap): a red dot and the time; click stops
-  // it, as Print does. Not polled: snap sends signal 10 when it starts, once a second, and at the end
+  // Only while the capture overlay records (widgets/snap): a red dot and the time. A click stops
+  // the recording, as Print does. snap sends signal 10 at the start, once a second and at the end.
   "custom/rec": {
     "exec": "~/.config/hypr/scripts/rec.sh",
     "return-type": "json",
-    "format": "<span foreground='{{error}}'>●</span>  {}",
+    // rec.sh reads the dot's colour, the record red, from the bar's colours
     "hide-empty-text": true,                // no recording: no text, and no lone dot either
     "signal": 10,
     "tooltip": false,
@@ -226,9 +266,9 @@
   },
 
   "custom/perf": {
-    // shown while perf mode is on: `digitalis perf` (Super+Shift+G, or gamemode's start and end
-    // hooks, config/gamemode/gamemode.ini) sends signal 8, so it flips at once; the slow poll only
-    // catches a state file changed by hand. The cheap question first, in the shell
+    // Only while performance mode is on. `digitalis perf` sends signal 8: from Super+Shift+G or
+    // from gamemode's hooks (config/gamemode/gamemode.ini). The slow poll is only for a state file
+    // changed by hand. exec-if asks first, because the shell is cheaper than Python.
     "exec-if": "grep -Eqs '\"perf\": *true' ~/.config/digitalis/state.json",
     "exec": "~/.local/bin/digitalis waybar perf",
     "return-type": "json",
@@ -238,19 +278,20 @@
     "on-click": "~/.config/hypr/scripts/dg.sh quick hush PERF & ~/.local/bin/digitalis perf off"
   },
 
-  // the plan's weekly limit, from Claude Code's own login (click: Claude Code in a terminal)
+  // The plan's weekly limit. A click opens Claude Code in a terminal. It runs once, then on signal
+  // 1, which comes with every new reading and when the last one is old (lib/digitalis/claude.py).
   "custom/claude": {
     "exec": "~/.local/bin/digitalis waybar claude",
     "return-type": "json",
-    "interval": 60,
-    "signal": 1,                    // `digitalis claude-usage on|off`
+    "interval": "once",
+    "signal": 1,
     "tooltip": false,
     "on-click": "~/.config/hypr/scripts/dg.sh quick hush ai & ~/.local/bin/digitalis agent claude"
   },
 
-  // the local model (click: opencode in a terminal)
+  // the local model; a click opens opencode in a terminal
   "custom/ollama": {
-    // a stream: it asks Ollama every 10 s and speaks when the answer changes
+    // a stream: it asks Ollama every 10 s and writes a line when the answer changes
     "exec": "~/.local/bin/digitalis waybar ollama",
     "return-type": "json",
     "restart-interval": 5,
@@ -258,20 +299,20 @@
     "on-click": "~/.config/hypr/scripts/dg.sh quick hush ai & ~/.local/bin/digitalis agent opencode"
   },
 
-  // CPU, MEM, TEMP and GPU in one module: one hover target, one panel, one click (btop, focused if
-  // it's open). Each value is coloured by its own state.
+  // CPU, MEM, TEMP and GPU in one module, for one panel and one click (btop, focused if it is
+  // open). Each value has the colour of its own state.
   "custom/system": {
     "exec": "~/.local/bin/digitalis waybar system",
     "return-type": "json",
     "align": 0,
     "restart-interval": 5,
     "tooltip": false,
-    // hushed by panel, not by word: the module shows four (CPU, MEM, TEMP, GPU)
+    // hush by the panel's name, because the module shows four readouts
     "on-click": "~/.config/hypr/scripts/dg.sh quick hush system & ~/.local/bin/digitalis btop"
   },
 
-  // download and upload on the default route, each behind a small dim arrow: ↓340K ↑12K, or off
-  // (Wi-Fi network, signal and list: its panel)
+  // Download and upload on the default route, each with a small dim arrow (↓340K ↑12K), or off. The
+  // panel has the Wi-Fi network, its signal and the list.
   "custom/net": {
     "exec": "~/.local/bin/digitalis waybar net",
     "return-type": "json",
@@ -282,7 +323,7 @@
   },
 
   "bluetooth": {
-    // on / off (dim), or how many devices are connected
+    // on or off (dim), or how many devices are connected
     "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BT</span> on",
     "format-off": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BT</span> off",
     "format-disabled": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BT</span> off",
@@ -292,41 +333,60 @@
     "on-click": "~/.config/hypr/scripts/dg.sh quick bluetooth"
   },
 
-  "wireplumber": {
+  // Waybar's wireplumber module keeps the last volume for good once PipeWire has been away. This
+  // one, over pipewire-pulse, finds it again. Each state is an upper limit.
+  "pulseaudio": {
     "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>VOL</span> {volume}%",
     "format-muted": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>VOL</span> muted",
+    "states": { "normal": 100, "over": 255 },      // louder than 100 % (an app may set it): it distorts, so it says so
     "tooltip": false,
     "on-click": "~/.config/hypr/scripts/dg.sh quick audio",
     "on-click-right": "~/.config/hypr/scripts/hwkeys.sh mute",
-    "scroll-step": 5
+    "scroll-step": 5,
+    "smooth-scrolling-threshold": 1.4
   },
 
-  "backlight": {
-    // no "device": waybar takes the backlight that is there (the quick panel does the same)
-    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BRT</span> {percent}%",
+  // The brightness comes from a file that the bar's supervisor writes when the kernel reports a
+  // change (follow_backlight in widgets/common/tabs.py). Waybar's own backlight module can't be
+  // left out on one screen only. Without a backlight there is no readout.
+  "custom/brt": {
+    "exec": "{{repo}}/widgets/bar/follow.sh brt",
+    "return-type": "json", "restart-interval": 5,
     "on-click": "~/.config/hypr/scripts/dg.sh quick display",
     "on-scroll-up": "~/.local/bin/digitalis brightness up",
     "on-scroll-down": "~/.local/bin/digitalis brightness down",
+    "smooth-scrolling-threshold": 1.4,
     "tooltip": false
   },
 
   "battery": {
-    // no "bat" / "adapter": waybar finds them (BAT0 or BAT1, AC or ADP1), as the quick panel globs BAT*
+    // no "bat" or "adapter": waybar finds them (BAT0 or BAT1, AC or ADP1)
     "interval": 20,
     "states": { "warning": 25, "critical": 12 },
-    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%",
-    // on AC the value takes the accent (the only accent among the readouts)
+    // Charging and plugged in each have a mark beside the value (assets/marks, drawn by the style).
+    // For a screen reader it is also a word, too small to see. Waybar says "full" for a full
+    // battery on the charger, and "plugged" for one held at a limit.
+    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> on battery</span>",
+    "format-charging": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> charging</span>",
+    "format-plugged": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> plugged in</span>",
+    "format-full": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> plugged in, full</span>",
     "tooltip": false,
     "on-click": "~/.config/hypr/scripts/dg.sh quick power"
   },
 
-  // a readout of your own, in the group of what's playing (no hairline between the two): a program of
-  // yours writes one line of JSON to $XDG_RUNTIME_DIR/digitalis/local.json whenever its reading
-  // changes ({"alt": "LABEL", "text": "value", "class": "idle"}; idle and off are dim, warn and crit
-  // coloured) and it is drawn like every readout here. Its panel is yours too (widgets/quick loads ~/.config/digitalis/quick.local.py).
-  // Followed like the workspace tabs: nothing written, nothing shown, and nothing runs but the tail.
+  // Your own readout, beside what is playing. Your program writes one line of JSON to
+  // $XDG_RUNTIME_DIR/digitalis/local.json when its reading changes: {"alt": "LABEL", "text":
+  // "value", "class": "idle"}. The classes idle and off are dim, warn and crit are coloured.
+  // ~/.config/digitalis/quick.local.py can add a panel for it.
+  //
+  // If the file is removed, the readout goes, because tail reports that on stderr. Any other line
+  // that isn't JSON is dropped, so that a stray write can't upset the bar.
+  //
+  // setpriv ties the tail to its shell, or each bar that ends would leave one behind. The inner sh
+  // first compares its parent, because nothing reports a shell that ended before setpriv. The file
+  // is made first and empty: if tail finds none, it looks only every 5 s from then on (follow.sh).
   "custom/local": {
-    "exec": "exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/local.json\" 2>/dev/null",
+    "exec": "mkdir -p \"$XDG_RUNTIME_DIR/digitalis\"; [ -e \"$XDG_RUNTIME_DIR/digitalis/local.json\" ] || : >> \"$XDG_RUNTIME_DIR/digitalis/local.json\"; $(command -v setpriv >/dev/null && echo setpriv --pdeathsig TERM) sh -c '[ $PPID = $0 ] && exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/local.json\"' $$ 2>&1 | sed -u -e '/^{/b' -e '/inaccessible/c {\"text\":\"\"}' -e d",
     "return-type": "json", "restart-interval": 5,
     "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>{alt}</span> {}",
     "hide-empty-text": true,
@@ -334,15 +394,14 @@
     "on-click": "~/.config/hypr/scripts/dg.sh quick local"
   },
 
-  // apps' tray icons (Steam): a group of their own, and never more than three wide. Waybar's tray
-  // has no limit, so there are two of them: this one draws the first three icons, and the second,
-  // in a drawer, the rest (the style hides the others in each: see #tray there). The drawer's
-  // handle is the count of what it holds (+2); rest on it and they slide out beside the first three.
-  // No icons: no group, no hairline. Passive icons show too, so both trays count alike.
+  // The apps' tray icons, never more than three wide. Waybar's tray has no limit, so there are two
+  // trays: this one draws the first three icons, and the second, in a drawer, the rest. The style
+  // hides the others in each (#tray). The drawer's handle is the count of what it holds (+2).
+  // Passive icons show too, so that both trays count alike.
   "tray": { "icon-size": 14, "spacing": 0, "show-passive-items": true },
   "tray#more": { "icon-size": 14, "spacing": 0, "show-passive-items": true },
   "custom/more": {
-    // a stream: it speaks when an icon comes or goes (the watcher's D-Bus signals), never on a timer
+    // a stream: it writes a line when an icon appears or goes (the watcher's D-Bus signals)
     "exec": "~/.local/bin/digitalis waybar tray",
     "return-type": "json",
     "restart-interval": 5,
@@ -354,7 +413,7 @@
     "modules": ["custom/more", "tray#more"]
   },
 
-  // keyboard lighting: its own panel (effect, brightness, speed)
+  // the keyboard lighting, with its own panel (effect, brightness, speed)
   "custom/kbd": {
     "exec": "~/.local/bin/digitalis waybar kbd",
     "return-type": "json",

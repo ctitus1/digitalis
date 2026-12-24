@@ -1,81 +1,38 @@
 #!/usr/bin/python3 -I
 """DIGITALIS · Claude Code's status line command, installed by `digitalis claude-usage on`.
 
-Claude Code hands its status line command a JSON description of the session on stdin, and with it the
-plan's rate limits (`rate_limits.seven_day` and, while it applies, `rate_limits.five_hour`, each with
-`used_percentage` and `resets_at`; see code.claude.com/docs/en/statusline). This keeps them in
-$XDG_RUNTIME_DIR/digitalis/claude-usage.json for the bar's CLAUDE readout and the AI panel, tells the
-bar when the numbers change, then runs the status line command you had before (if any) on the same
-input and prints what it prints. It reads no credentials and asks nothing of anyone.
+Claude Code describes the session as JSON on stdin. Once the session has had an answer, the plan's
+limits are in it as `rate_limits` (code.claude.com/docs/en/statusline). This keeps them for the
+bar's CLAUDE readout and the AI panel (widgets/common/claudeuse.py). Then it runs the user's earlier
+status line command, if any, with the same input and prints its output.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
 import sys
-import time
-from datetime import datetime, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "widgets"))
+from common import claudeuse  # noqa: E402
+
 CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "digitalis"
-CHAIN = CONF / "claude-statusline.json"           # the status line you had: {"statusLine": {...}}
-LIMITS = (("seven_day", "WEEK"), ("five_hour", "5 HOURS"))
-BAR_SIGNAL = 1                                     # the CLAUDE module's (templates/waybar-config.jsonc)
-
-
-def run_dir() -> Path:
-    """$XDG_RUNTIME_DIR/digitalis, else the private fallback widgets/common/env.py uses."""
-    base = os.environ.get("XDG_RUNTIME_DIR")
-    if base and os.path.isdir(base):
-        return Path(base) / "digitalis"
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis" / "run"
-
-
-def iso(epoch) -> str | None:
-    try:
-        return datetime.fromtimestamp(float(epoch), timezone.utc).isoformat()
-    except (TypeError, ValueError, OverflowError, OSError):
-        return None
+CHAIN = CONF / "claude-statusline.json"           # the user's earlier one: {"statusLine": {...}}
+BAR_SIGNAL = 1                                     # BAR_CLAUDE in widgets/common/protocol.py
 
 
 def keep(session: dict) -> None:
-    """Write the limits this session reported, if it reported any."""
-    rl = session.get("rate_limits")
-    if not isinstance(rl, dict):
-        return
-    limits = []
-    for key, name in LIMITS:
-        b = rl.get(key)
-        if isinstance(b, dict) and isinstance(b.get("used_percentage"), (int, float)):
-            limits.append({"name": name, "pct": float(b["used_percentage"]), "reset": iso(b.get("resets_at")),
-                           "active": False})
-    if not limits:
-        return
-    max(limits, key=lambda x: x["pct"])["active"] = True       # the one that will stop you first
-    week = next((x for x in limits if x["name"] == "WEEK"), None)
-    out = {"at": time.time(), "ok": True, "source": "statusline", "limits": limits,
-           "week": week["pct"] if week else None, "week_reset": week["reset"] if week else None}
-    path = run_dir() / "claude-usage.json"
-    try:
-        old = json.loads(path.read_text()).get("limits")
-    except (OSError, ValueError, AttributeError):
-        old = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        tmp = path.with_name(f".{path.name}.{os.getpid()}")
-        tmp.write_text(json.dumps(out))
-        os.chmod(tmp, 0o600)
-        tmp.replace(path)
-    except OSError:
-        return
-    if old != limits:                              # a new number: the bar shows it now, not in a minute
-        subprocess.run(["pkill", f"-RTMIN+{BAR_SIGNAL}", "-u", str(os.getuid()), "-x", "waybar"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    fresh = claudeuse.from_status_line(session)
+    if fresh and claudeuse.store(fresh, "statusline"):
+        with contextlib.suppress(OSError):
+            subprocess.run(["pkill", f"-RTMIN+{BAR_SIGNAL}", "-u", str(os.getuid()), "-x", "waybar"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 def chain(raw: bytes) -> None:
-    """The status line you had before, on the same input; its output is the status line."""
+    """Run the user's earlier status line command with the same input, and print its output."""
     try:
         prev = json.loads(CHAIN.read_text()).get("statusLine") or {}
     except (OSError, ValueError, AttributeError):

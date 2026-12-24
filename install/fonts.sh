@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
-# DIGITALIS · user fonts (no sudo) -> ~/.local/share/fonts/digitalis
+# DIGITALIS · user fonts (no sudo) -> ~/.local/share/fonts/digitalis. --dry-run: only says which are missing
 #   JetBrainsMono Nerd Font   terminals, code, icons
 #   Symbols Nerd Font         icons that take their own width (the bar)
 #   Barlow Semi Condensed     display: clocks, labels, small caps (a DIN-like grotesk)
-# Inter (UI text) comes from apt: fonts-inter.
+# Inter, for the interface's text, comes from apt: fonts-inter.
 #
-# Every download is pinned and checked: a Nerd Fonts release tag and a google/fonts commit, each file
-# against the SHA-256 below (the Nerd Fonts ones are the release's own SHA-256.txt). The bar's icon
-# sizes (widgets/bar/tabs.py) were measured against these exact files, and a later release with
-# other metrics would misalign them. A font that is already installed (by this or anything else) is
-# left alone. A failed download is reported and the rest carries on: the desktop falls back to other
-# fonts until this is run again.
+# Every download is pinned (a Nerd Fonts release, a google/fonts commit) and checked against the
+# SHA-256 below. The bar's icon sizes (widgets/common/tabs.py) were measured on these exact files, and
+# another release could misalign them. Installed fonts are left alone, wherever they came from. If a
+# download fails, the script reports it and goes on, and the desktop uses other fonts until the next
+# run.
 set -euo pipefail
 NF_TAG=v3.5.1
 NF_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/$NF_TAG"
@@ -25,30 +24,36 @@ declare -A SHA=(
   [BarlowSemiCondensed-SemiBold.ttf]=bd299f4bc5b44d30be8d42e9bad3a5df7d66af1cd55d0ed72a8b8916360a1424
   [BarlowSemiCondensed-Bold.ttf]=5bd6757e459a110da81b44532f0f43058e2dab2401688abca84f2fdbde193cbb
 )
+if [[ "${1:-}" == --dry-run ]]; then
+  missing=()
+  for f in "JetBrainsMono Nerd Font" "Symbols Nerd Font" "Barlow Semi Condensed"; do fc-list -q "$f" 2>/dev/null || missing+=("$f"); done
+  if ((${#missing[@]})); then printf '  Would download %s to ~/.local/share/fonts/digitalis\n' "${missing[@]}"; else echo "  All three are installed"; fi
+  exit 0
+fi
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/digitalis"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$dest"
 failed=()
 
-# fc-list's own query: 0 when a font of that family is installed. (`fc-list | grep -q` is always
-# false under pipefail: grep stops at the first match and fc-list dies of SIGPIPE.)
+# Whether a font of that family is installed. `fc-list | grep -q` would always fail with pipefail:
+# grep stops at the first match, and SIGPIPE ends fc-list.
 have() { fc-list -q "$1"; }
 
 fetch() {  # fetch URL FILE: download into $work and check it against SHA; 0 = good
   local name; name="$(basename "$2")"
   if ! curl -fsSL --retry 2 -o "$2" "$1"; then
-    echo "  couldn't download $name (offline?)" >&2
+    echo "fonts.sh: $name didn't download." >&2
     return 1
   fi
   if ! printf '%s  %s\n' "${SHA[$name]}" "$2" | sha256sum -c --quiet - >/dev/null 2>&1; then
-    echo "  $name doesn't match its checksum: not installed" >&2
+    echo "fonts.sh: $name isn't the file it should be (its checksum differs), so it isn't used." >&2
     return 1
   fi
 }
 
 if ! have "JetBrainsMono Nerd Font"; then
-  echo "» JetBrainsMono Nerd Font ($NF_TAG)"
+  echo "  Downloading JetBrainsMono Nerd Font $NF_TAG…"
   mkdir -p "$work/jbm"
   if fetch "$NF_URL/JetBrainsMono.tar.xz" "$work/jbm/JetBrainsMono.tar.xz" &&
      tar -xJf "$work/jbm/JetBrainsMono.tar.xz" -C "$work/jbm" &&
@@ -59,10 +64,10 @@ if ! have "JetBrainsMono Nerd Font"; then
   fi
 fi
 
-# icons that take their own width (the bar's workspace tabs): JetBrainsMono Nerd Font's are drawn
-# up to 6 px wider than the space they take, so they spill into whatever follows
+# JetBrainsMono Nerd Font draws its icons up to 6 px wider than the space they take, so they run
+# into what follows. The bar's workspace tabs use this font instead.
 if ! have "Symbols Nerd Font"; then
-  echo "» Symbols Nerd Font ($NF_TAG)"
+  echo "  Downloading Symbols Nerd Font $NF_TAG…"
   mkdir -p "$work/sym"
   if fetch "$NF_URL/NerdFontsSymbolsOnly.tar.xz" "$work/sym/NerdFontsSymbolsOnly.tar.xz" &&
      tar -xJf "$work/sym/NerdFontsSymbolsOnly.tar.xz" -C "$work/sym" &&
@@ -74,20 +79,21 @@ if ! have "Symbols Nerd Font"; then
 fi
 
 if ! have "Barlow Semi Condensed"; then
-  echo "» Barlow Semi Condensed"
+  echo "  Downloading Barlow Semi Condensed…"
   mkdir -p "$work/barlow"
   ok=1
   for w in Light Regular Medium SemiBold Bold; do
     fetch "$GF_URL/BarlowSemiCondensed-$w.ttf" "$work/barlow/BarlowSemiCondensed-$w.ttf" || { ok=0; break; }
   done
-  # all five weights or none: the boot art and the bar ask for each of them by name
+  # All five weights or none: the boot art and the bar ask for each by name.
   if ((ok)); then cp "$work"/barlow/*.ttf "$dest/"; else failed+=("Barlow Semi Condensed"); fi
 fi
 
 fc-cache -f "$dest" >/dev/null
-fc-list : family | tr "," "\n" | grep -xE "JetBrainsMono Nerd Font|Symbols Nerd Font|Barlow Semi Condensed" | sort -u || true
 if ((${#failed[@]})); then
   list="$(printf '%s, ' "${failed[@]}")"
-  echo "fonts: not installed: ${list%, }. Run install/fonts.sh again when online." >&2
+  echo "fonts.sh: Not installed: ${list%, }.
+  Other fonts stand in until install/fonts.sh has run again." >&2
   exit 1
 fi
+echo "  JetBrainsMono Nerd Font, Symbols Nerd Font and Barlow Semi Condensed are installed"

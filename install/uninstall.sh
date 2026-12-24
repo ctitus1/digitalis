@@ -9,8 +9,9 @@
 #  What it does, each only for what is there and is ours:
 #    configs     links into this repo (install/link.sh) out, the newest <name>.pre-digitalis[.<time>]
 #                copy of what was there put back; files rendered from templates/ (they say DIGITALIS
-#                in their first lines) out, a .pre-digitalis copy of yours back; btop's theme lines
-#    generated   ~/.config/digitalis/current, the GTK, icon and cursor themes, ~/.config/hypr/cards,
+#                in their first lines) out, a .pre-digitalis copy of yours back; btop's theme lines;
+#                Claude Code's status line (`digitalis claude-usage on`) as you had it
+#    generated   ~/.config/digitalis/current, ~/.cache/digitalis, the GTK, icon and cursor themes, ~/.config/hypr/cards,
 #                launcher entries, default apps and Files bookmarks (install/desktop.sh), the fonts
 #                (install/fonts.sh)
 #    settings    GNOME's interface settings as they were before the first install (install/install.sh
@@ -19,60 +20,83 @@
 #                PAM service, the keyboard rule (install/keyboard.sh), and, if you say so, the boot
 #                and login screens (install/boot.sh --undo)
 #  What it leaves: the packages (it names them), ~/.config/hypr/local.conf and anything else of
-#  yours, the saved modes in ~/.config/digitalis, and this repo.
+#  yours, the saved modes in ~/.config/digitalis, this repo, and a copy of prime-run while Steam's
+#  launch options name it.
 # ═══════════════════════════════════════════════════════════════════════════
 set -euo pipefail
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
+REPO="$(cd "$(dirname "$0")/.." && pwd -P)"     # (-P: as `readlink -f` gives it, also when started through a link)
 C="${XDG_CONFIG_HOME:-$HOME/.config}"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/digitalis"
 STATE="$STATE_DIR/install.state"          # what install/install.sh and install/desktop.sh recorded
 UNITS=(hypridle.service waybar.service mako.service hyprpolkitagent.service app-com.mitchellh.ghostty.service)
-PAM_LOCK=/etc/pam.d/digitalis-lock
-KBD_RULE=/etc/udev/rules.d/70-digitalis-mysticlight.rules
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/digitalis"
+ROOT="${DIGITALIS_ROOT:-}"                # another system than / (install/boot.sh: the tests')
+PAM_LOCK=$ROOT/etc/pam.d/digitalis-lock
+KBD_RULE=$ROOT/etc/udev/rules.d/70-digitalis-mysticlight.rules
 
-usage() { echo "usage: install/uninstall.sh [--dry-run] [--yes]"; }
+usage() { echo "usage: install/uninstall.sh [--dry-run] [--yes]
+  Takes Digitalis out and puts back what it moved aside. The packages stay.
+  --dry-run  List everything it would do, and do none of it.
+  --yes      Don't ask, not even inside Hyprland. The boot and login screens go
+             back to the system's too. sudo may still want your password."; }
 DRY=0 YES=0
 while (($#)); do
   case "$1" in
     --dry-run|-n) DRY=1 ;;
     -y|--yes) YES=1 ;;
     -h|--help) usage; exit 0 ;;
-    *) echo "uninstall.sh: unknown argument '$1'" >&2; usage >&2; exit 2 ;;
+    *) echo "uninstall.sh: There's no option '$1'." >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
-[[ $EUID -eq 0 ]] && { echo "run as your user, not root"; exit 1; }
+[[ $EUID -eq 0 ]] && { echo "uninstall.sh: Run it as yourself, without sudo. It asks for your password when it needs it." >&2; exit 1; }
 
-g() { printf '\033[38;2;255;130;0m%s\033[0m\n' "$*"; }
-warn() { printf '\033[38;2;255;200;0m%s\033[0m\n' "$*" >&2; }
+g() { if [[ -t 1 ]]; then printf '\033[38;2;255;130;0m%s\033[0m\n' "$*"; else printf '%s\n' "$*"; fi; }
+warn() { if [[ -t 2 ]]; then printf '\033[38;2;255;200;0m%s\033[0m\n' "$*"; else printf '%s\n' "$*"; fi >&2; }
 ask() {  # ask QUESTION: 0 = yes (--yes says yes; without a terminal, no)
   ((YES)) && return 0
-  [[ -t 0 ]] || return 1
+  [[ -t 0 ]] || { warn "$1
+  There's no terminal to answer in, so that's a no. Run it in one, or with --yes."; return 1; }
   local a; read -r -p "$1 [y/N] " a; [[ "$a" == [yY]* ]]
 }
 short() { printf '%s' "${1/#$HOME/\~}"; }
-# act: run a command, or in a dry run say it would
-act() { if ((DRY)); then echo "  would run: $*"; else "$@"; fi; }
-# gone PATH...: remove what is there (a file, a link, or a whole folder of ours)
+# gone PATH...: remove what exists: a file, a link or a whole folder.
 gone() {
   local p
   for p in "$@"; do
     [[ -n "$p" && ( -e "$p" || -L "$p" ) ]] || continue
-    if ((DRY)); then echo "  would remove $(short "$p")"; else rm -rf -- "$p"; echo "  removed $(short "$p")"; fi
+    if ((DRY)); then echo "  Would remove $(short "$p")"; else rm -rf -- "$p"; echo "  Removed $(short "$p")"; fi
   done
 }
+# gone_all WHAT PATH...: remove many of a kind and report them in one line.
+gone_all() {
+  local what="$1" p n=0; shift
+  for p in "$@"; do
+    [[ -e "$p" || -L "$p" ]] || continue
+    n=$((n + 1))
+    ((DRY)) || rm -rf -- "$p"
+  done
+  ((n)) || return 0
+  if ((DRY)); then echo "  Would remove $what, $n in all"; else echo "  Removed $what, $n in all"; fi
+}
+# The folder that the link of the `digitalis` command names. It differs from REPO if the repo was
+# moved (as in install/link.sh).
+WAS="$(readlink "$HOME/.local/bin/digitalis" || true)"
+if [[ "$WAS" == /*/bin/dg ]]; then WAS="${WAS%/bin/dg}"; else WAS="$REPO"; fi
+OURS_DIR="$(readlink -m "$C/digitalis")"
 # ours PATH: a link into this repo or into ~/.config/digitalis, or a file that says DIGITALIS up top
 ours() {
   local t
   if [[ -L "$1" ]]; then
     t="$(readlink -f "$1" 2>/dev/null || true)"
-    [[ "$t" == "$REPO"/* || "$t" == "$C/digitalis"/* ]]
+    [[ "$t" == "$REPO"/* || "$t" == "$OURS_DIR"/* || "$(readlink "$1")" == "$WAS"/* ]]
   else
-    [[ -f "$1" ]] && head -c 400 "$1" 2>/dev/null | grep -q DIGITALIS
+    [[ -f "$1" ]] && grep -q DIGITALIS < <(head -c 400 "$1" 2>/dev/null)
   fi
 }
-# the newest copy of PATH set aside: <name>.pre-digitalis.<time> (install/link.sh) or <name>.pre-digitalis
+# The newest copy set aside of PATH: <name>.pre-digitalis.<time> (install/link.sh) or
+# <name>.pre-digitalis.
 newest_backup() {
   local b best="" bt=-1 n
   for b in "$1.pre-digitalis" "$1".pre-digitalis.*; do
@@ -86,9 +110,9 @@ newest_backup() {
 restore() {  # restore PATH: put the newest copy back where PATH was (now gone)
   local b; b="$(newest_backup "$1")"
   [[ -n "$b" ]] || return 0
-  if ((DRY)); then echo "  would put back $(short "$1") from $(short "$b")"; return 0; fi
+  if ((DRY)); then echo "  Would put your $(short "$1") back, from $(basename "$b")"; return 0; fi
   mv -- "$b" "$1"
-  echo "  put back $(short "$1") (from $(basename "$b"))"
+  echo "  Put your $(short "$1") back, from $(basename "$b")"
 }
 take_back() {  # take_back PATH...: ours out, the copy of yours back
   local p
@@ -100,15 +124,19 @@ take_back() {  # take_back PATH...: ours out, the copy of yours back
 
 # ─────────────────────────────────────────────────────────────── what is installed
 boot_installed() {
-  [[ -e /usr/share/plymouth/themes/digitalis || -e /boot/grub/themes/digitalis || -e /etc/default/grub.d/99-digitalis.cfg ||
-     -e /etc/default/grub.pre-digitalis || -e /usr/share/gnome-shell/extensions/digitalis-rain@digitalis ||
-     -e /usr/share/gdm/dconf/95-digitalis || -e /usr/share/gnome-shell/theme/digitalis ]]
+  local f
+  for f in /usr/share/plymouth/themes/digitalis /boot/grub/themes/digitalis /etc/default/grub.d/99-digitalis.cfg \
+           /etc/default/grub.pre-digitalis /usr/share/gnome-shell/extensions/digitalis-rain@digitalis \
+           /usr/share/gdm/dconf/95-digitalis /usr/share/gnome-shell/theme/digitalis; do
+    [[ -e "$ROOT$f" ]] && return 0
+  done
+  return 1
 }
 recorded() { [[ -f "$STATE" ]] || return 0; sed -n "s/^$1 //p" "$STATE"; }
 units_to_enable() {
   local u
   if [[ -f "$STATE" ]]; then recorded unit-disabled; return; fi
-  # installed before installs kept a record: they switched all five off, wherever they were on
+  # Installs from before the record disabled all five units, wherever they were enabled.
   for u in "${UNITS[@]}"; do
     [[ "$(systemctl --global is-enabled "$u" 2>/dev/null)" == disabled ]] && echo "$u"
   done
@@ -121,28 +149,61 @@ system_work=0
 [[ -e "$KBD_RULE" ]] && system_work=1
 boot_installed && system_work=1
 
-g "DIGITALIS · uninstalling$( ((DRY)) && echo ' (dry run: nothing changes)')"
+if ((DRY)); then
+  g "Digitalis uninstaller · dry run"
+  echo "  This is everything it would do. None of it happens now."
+else g "Digitalis uninstaller"; fi
 if [[ "${XDG_CURRENT_DESKTOP:-}" == Hyprland* ]] && ((!DRY)); then
-  warn "You are in the Hyprland session: its configs go away under it. Log in to GNOME (or a text console) to do this."
-  ask "Go on anyway?" || exit 1
+  warn "You're in Hyprland, and this takes out files it's using. Save your work first.
+It's safer from GNOME: log out, pick Ubuntu from the gear menu and run it there."
+  ask "Go on here anyway?" || { echo "Nothing changed."; exit 1; }
 elif ((!DRY)); then
-  ask "Take Digitalis out of this account and the system?" || { echo "nothing changed"; exit 1; }
+  ask "Take Digitalis out of your account and the system?" || { echo "Nothing changed."; exit 1; }
 fi
 if ((system_work && !DRY)); then
   sudo -v
 fi
 
+undone=0                                             # something couldn't be put back: the ending says so
+# Report a step that fails or is cancelled, and go on with the rest.
+left() { undone=1; warn "  $*"; }
+
 # ─────────────────────────────────────────────────────────────── configs
-g "» configs"
-# install/link.sh's links: every link into this repo where it puts them
+g "» Settings files"
+# `digitalis claude-usage on` makes Claude Code's status line run a script of this repo. The script
+# counts as Digitalis's if `dg` is beside it, or if it is missing because the folder was moved
+# (claude_ours in lib/digitalis/claude.py).
+hook="$(grep -oPsm1 '"\K/[^"]*(?=/claude-statusline")' "$HOME/.claude/settings.json" || true)"
+if [[ -n "$hook" && ( -e "$hook/dg" || ! -e "$hook/claude-statusline" ) ]]; then
+  if ((DRY)); then echo "  Would put the Claude Code status line in ~/.claude/settings.json back as it was"
+  elif DIGITALIS_REPO="$REPO" "$REPO/bin/digitalis" claude-usage off >/dev/null; then echo "  The Claude Code status line is back as it was"
+  else left "The Claude Code status line is still Digitalis's.
+  Take statusLine out of ~/.claude/settings.json yourself."; fi
+fi
+# Steam's launch options name prime-run by its full path (widgets/common/steamgpu.py), and a game
+# whose program is missing doesn't start. So while they do, leave a copy in place of the link.
+runner="$HOME/.local/bin/prime-run" in_steam=0
+grep -qsF -- "$runner" "$HOME"/.steam/{root,steam}/userdata/*/config/localconfig.vdf \
+  "$HOME"/{,.var/app/com.valvesoftware.Steam/,snap/steam/common/}.local/share/Steam/userdata/*/config/localconfig.vdf && in_steam=1
+if ((in_steam && DRY)); then                         # (not where one of yours is, or comes back)
+  [[ -z "$(newest_backup "$runner")" ]] && { ours "$runner" || cmp -s "$REPO/bin/prime-run" "$runner"; } || in_steam=0
+fi
+# Also look in folders of ~/.config that are links, to dotfiles for example. `find` doesn't enter
+# them.
+places=("$C/" "$HOME/.local/bin/")
+for d in "$C"/* "$C/systemd/user"; do
+  if [[ -L "$d" && -d "$d" ]] && ! ours "$d"; then places+=("$d/"); fi
+done
+# Every link into this repo where install/link.sh puts them. "$HOME/" has a slash, because it can be
+# a link.
 while IFS= read -r -d '' l; do
   ours "$l" || continue
   gone "$l"
   restore "$l"
-done < <(find "$HOME" -maxdepth 1 -type l -print0
-         find "$C" "$HOME/.local/bin" -maxdepth 3 -path "$REPO" -prune -o -type l -print0 2>/dev/null)
-# the files rendered from templates/ outside ~/.config/digitalis (templates/manifest.toml), and
-# hypridle's, written by `digitalis idle`
+done < <(find "$HOME/" -maxdepth 1 -type l -print0
+         find "${places[@]}" -maxdepth 3 -path "$REPO" -prune -o -type l -print0 2>/dev/null)
+# The files rendered from templates/ outside ~/.config/digitalis, and hypridle's, which `digitalis
+# idle` writes.
 mapfile -t rendered < <(python3 - "$REPO/templates/manifest.toml" <<'PY'
 import os, sys, tomllib
 for t in tomllib.load(open(sys.argv[1], "rb"))["t"]:
@@ -151,66 +212,111 @@ for t in tomllib.load(open(sys.argv[1], "rb"))["t"]:
 PY
 )
 take_back "${rendered[@]}" "$C/hypr/hypridle.conf"
-[[ -f "$C/hypr/plugins.conf" ]] && grep -q 'written by install/plugins.sh' "$C/hypr/plugins.conf" && gone "$C/hypr/plugins.conf"
-# btop's own config: only its two theme lines were ours (bin/digitalis apply_btop), back to btop's defaults
+# Rhythmbox compiles the plugin into a folder beside it. Without the plugin, only that folder is
+# left.
+rbp="$DATA/rhythmbox/plugins/digitalis"
+if [[ -d "$rbp" ]] && [[ -z "$(find "$rbp" -mindepth 1 -not -path "$rbp/__pycache__" -not -path "$rbp/__pycache__/*" -print -quit)" ]]; then
+  gone "$rbp"
+fi
+if ((in_steam && !DRY)); then
+  if [[ ! -e "$runner" && ! -L "$runner" ]]; then
+    install -m 755 "$REPO/bin/prime-run" "$runner" || left "prime-run couldn't be copied to $(short "$runner").
+  The Steam games that name it in their launch options won't start without it."
+  fi
+  cmp -s "$REPO/bin/prime-run" "$runner" || in_steam=0          # (one of yours is back)
+fi
+# A link there is the user's, whatever file it points to.
+plugins="$C/hypr/plugins.conf"
+[[ -f "$plugins" && ! -L "$plugins" ]] && grep -q 'written by install/plugins.sh' "$plugins" && gone "$plugins"
+# In btop's config, only the two theme lines are Digitalis's (apply_btop in lib/digitalis/looks.py).
+# Set them to btop's defaults.
 btop="$C/btop/btop.conf"
 if [[ -f "$btop" ]] && grep -qE '^color_theme = "digitalis"' "$btop"; then
-  if ((DRY)); then echo "  would set btop's theme back to its default in $(short "$btop")"
+  if ((DRY)); then echo "  Would give btop its own theme back, in $(short "$btop")"
   else
-    sed -i -e 's/^color_theme = "digitalis"$/color_theme = "Default"/' -e 's/^theme_background = False$/theme_background = True/' "$btop"
-    echo "  btop: its default theme again"
+    sed -i --follow-symlinks -e 's/^color_theme = "digitalis"$/color_theme = "Default"/' -e 's/^theme_background = False$/theme_background = True/' "$btop"
+    echo "  btop has its own theme back"
   fi
 fi
-# anything else set aside whose place is now empty (a file of yours a mode switch replaced once)
+# Restore any other copy whose place is now empty, such as a file that a mode switch replaced once.
 while IFS= read -r -d '' b; do
   p="${b%.pre-digitalis*}"
   [[ -e "$p" || -L "$p" ]] && continue
   restore "$p"
-done < <(find "$HOME" -maxdepth 1 \( -name '*.pre-digitalis' -o -name '*.pre-digitalis.[0-9]*' \) -print0;
-         find "$C" "$HOME/.local/bin" "$HOME/.icons" "$HOME/.claude" -maxdepth 4 \
+done < <(find "$HOME/" -maxdepth 1 \( -name '*.pre-digitalis' -o -name '*.pre-digitalis.[0-9]*' \) -print0;
+         find "${places[@]}" "$HOME/.icons" "$HOME/.claude" -maxdepth 4 \
            \( -name '*.pre-digitalis' -o -name '*.pre-digitalis.[0-9]*' \) -print0 2>/dev/null)
-# copies kept beside a file that is yours now: left for you to look at
+# Copies beside a file that is the user's now stay.
 while IFS= read -r -d '' b; do
   p="${b%.pre-digitalis*}"
-  if [[ -e "$p" || -L "$p" ]] && ! ours "$p"; then echo "  kept: $(short "$b") (an older copy; yours is in place)"; fi
-done < <(find "$HOME" -maxdepth 1 \( -name '*.pre-digitalis' -o -name '*.pre-digitalis.[0-9]*' \) -print0;
-         find "$C" "$HOME/.local/bin" "$HOME/.icons" "$HOME/.claude" -maxdepth 4 \
+  [[ "$b" == "$C/digitalis/current/"* ]] && continue     # (that folder goes, below)
+  if [[ -e "$p" || -L "$p" ]] && ! ours "$p"; then echo "  $(short "$b") stays: the file beside it is yours too"; fi
+done < <(find "$HOME/" -maxdepth 1 \( -name '*.pre-digitalis' -o -name '*.pre-digitalis.[0-9]*' \) -print0;
+         find "${places[@]}" "$HOME/.icons" "$HOME/.claude" -maxdepth 4 \
            \( -name '*.pre-digitalis' -o -name '*.pre-digitalis.[0-9]*' \) -print0 2>/dev/null)
 
 # ─────────────────────────────────────────────────────────────── generated
-g "» generated themes, launcher entries, fonts"
-gone "$C/digitalis/current" "$C/hypr/cards"
+g "» What Digitalis made: themes, launcher entries, bookmarks, fonts"
+# Look before they are removed: did install/desktop.sh ever run here?
+desktop_ran=0; grep -qs '^# DIGITALIS generated' "$DATA"/applications/digitalis-*.desktop && desktop_ran=1
+gone "$C/digitalis/current" "$C/hypr/cards" "$CACHE"
 shopt -s nullglob
-gone "$DATA"/themes/Digitalis-* "$DATA"/icons/Digitalis-* "$HOME"/.icons/Digitalis-Cursor* "$HOME"/.icons/.Digitalis-Cursor*
-# install/desktop.sh: its launcher entries (tagged), the Ptyxis copy, GNOME's default apps link
-for f in "$DATA"/applications/digitalis-*.desktop "$DATA/applications/org.gnome.Ptyxis.desktop"; do
+gone_all "the GTK themes $(short "$DATA")/themes/Digitalis-*" "$DATA"/themes/Digitalis-*
+gone_all "the icon themes $(short "$DATA")/icons/Digitalis-*" "$DATA"/icons/Digitalis-*
+gone_all "the pointers ~/.icons/Digitalis-Cursor*" "$HOME"/.icons/Digitalis-Cursor* "$HOME"/.icons/.Digitalis-Cursor*
+# install/desktop.sh's launcher entries (tagged), its copies for Ptyxis and the game launchers, and
+# the link to GNOME's default apps.
+for f in "$DATA"/applications/*.desktop; do
   grep -qs '^# DIGITALIS generated' "$f" && gone "$f"
 done
 hl="$DATA/applications/hyprland-mimeapps.list"
 [[ -L "$hl" && "$(readlink "$hl")" == /usr/share/applications/gnome-mimeapps.list ]] && gone "$hl"
-[[ -d "$DATA/applications" ]] && command -v update-desktop-database >/dev/null && act update-desktop-database "$DATA/applications"
-# the Files bookmarks it added: the ones it recorded (none recorded, by an install from before the
-# record: the two exact lines it writes)
+# a cache that can't be rebuilt is no reason to stop
+((!DRY)) && [[ -d "$DATA/applications" ]] && command -v update-desktop-database >/dev/null && { update-desktop-database "$DATA/applications" || true; }
+# Remove the bookmarks in Files that were recorded as added. If install/desktop.sh ran and nothing
+# of either kind is recorded, the install is older than the record, and the two exact lines that it
+# writes are its own. If it didn't run, as on a second run of this script, they are the user's.
+without() {  # without LINE FILE: the file less that line, whole or as it was (through a link: the file it leads to)
+  local f t s=0
+  f="$(readlink -f "$2")" && t="$(mktemp "$f.XXXXXX")" || return 1
+  grep -vxF -- "$1" "$f" >"$t" || s=$?                 # (1: it was the only line)
+  if ((s <= 1)) && chmod --reference="$f" "$t" && mv -- "$t" "$f"; then return 0; fi
+  rm -f -- "$t"; return 1
+}
 bm="$C/gtk-3.0/bookmarks"
 if [[ -f "$bm" ]]; then
   mapfile -t marks < <(recorded bookmark)
-  ((${#marks[@]})) || marks=("file://$HOME/Pictures/Screenshots" "file://$HOME/Videos/Screencasts")
+  yours="$(recorded bookmark-yours)"
+  if ((desktop_ran && !${#marks[@]})) && [[ -z "$yours" ]]; then
+    marks=("file://$HOME/Pictures/Screenshots" "file://$HOME/Videos/Screencasts")
+  fi
   for m in "${marks[@]}"; do
+    ! grep -qxF -- "$m" <<<"$yours" || continue
     line="$m $(basename "$m")"
     grep -qxF -- "$line" "$bm" || continue
-    if ((DRY)); then echo "  would take the bookmark $(basename "$m") out of $(short "$bm")"
-    else grep -vxF -- "$line" "$bm" >"$bm.tmp" || true; mv "$bm.tmp" "$bm"; echo "  bookmark $(basename "$m"): removed"; fi
+    if ((DRY)); then echo "  Would remove the bookmark $(basename "$m") from Files"
+    elif without "$line" "$bm"; then echo "  Removed the bookmark $(basename "$m") from Files"
+    else left "The bookmark $(basename "$m") is still in Files. Right-click it there to remove it."; fi
   done
 fi
 if [[ -d "$DATA/fonts/digitalis" ]]; then
   gone "$DATA/fonts/digitalis"
-  act fc-cache -f "$DATA/fonts"
+  ((DRY)) || fc-cache -f "$DATA/fonts" || true
 fi
 shopt -u nullglob
 
 # ─────────────────────────────────────────────────────────────── settings
-g "» GNOME settings"
-# ours KEY VALUE: whether a value is one Digitalis sets (link.sh, bin/digitalis apply)
+g "» Settings shared with GNOME"
+# The accent of the present mode. Any of GNOME's names can be a mode's, so only this one is reset.
+accent="$(python3 - "$REPO" <<'PY' 2>/dev/null || true
+import sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+from digitalis import looks
+mode = looks.load_state()["mode"]
+print(looks.gtk_tool().adw_slot(mode, looks.load_palette()["mode"][mode], looks.palette_builder()))
+PY
+)"
+# ours_value KEY VALUE: whether Digitalis sets this value (install/link.sh, `digitalis apply`).
 ours_value() {
   local v="${2//\'/}"
   case "$1" in
@@ -222,6 +328,8 @@ ours_value() {
     *" font-rendering") [[ "$v" == manual ]] ;;
     *" button-layout") [[ "$v" == appmenu: ]] ;;
     *" color-scheme") [[ "$v" == prefer-dark ]] ;;
+    *" style-scheme"|*" scheme") [[ "$v" == digitalis ]] ;;
+    *" accent-color") [[ -n "$accent" && "$v" == "$accent" ]] ;;
     *) return 1 ;;
   esac
 }
@@ -230,60 +338,75 @@ if command -v gsettings >/dev/null; then
            "org.gnome.desktop.interface icon-theme" "org.gnome.desktop.interface cursor-theme" \
            "org.gnome.desktop.interface font-name" "org.gnome.desktop.interface document-font-name" \
            "org.gnome.desktop.interface monospace-font-name" "org.gnome.desktop.interface font-rendering" \
+           "org.gnome.desktop.interface accent-color" \
+           "org.gnome.TextEditor style-scheme" "org.gnome.gedit.preferences.editor scheme" \
            "org.gnome.desktop.wm.preferences button-layout"; do
     read -r schema key <<<"$k"
     now="$(gsettings get "$schema" "$key" 2>/dev/null)" || continue
     ours_value "$k" "$now" || continue                  # changed since: yours, left alone
     was="$(recorded "gsetting $k" | head -n1)"
+    [[ "$k" == *" accent-color" && "$was" == "$now" ]] && continue      # the same one as yours
     if [[ -n "$was" && "$was" != "$now" ]] && ! ours_value "$k" "$was"; then
-      verb=(set "$schema" "$key" "$was") what="$was again"
+      verb=(set "$schema" "$key" "$was") what="$was"
     else
-      # dark mode stays unless it was recorded as something else: it is GNOME's own setting too
+      # Dark mode stays unless another value was recorded, because it is GNOME's own setting too.
       [[ "$k" == *" color-scheme" ]] && continue
-      verb=(reset "$schema" "$key") what="GNOME's default again"
+      verb=(reset "$schema" "$key") what="GNOME's default"
     fi
-    if ((DRY)); then echo "  would run: gsettings ${verb[*]}"
-    elif gsettings "${verb[@]}"; then echo "  $key: $what"
-    else warn "  $key: couldn't be changed (no session bus here?): gsettings ${verb[*]}"; fi
+    if ((DRY)); then echo "  Would set $key back to $what"
+    elif gsettings "${verb[@]}"; then echo "  Set $key back to $what"
+    else left "$key is still Digitalis's. Run this from your desktop:
+    gsettings ${verb[*]}"; fi
   done
 fi
 
 # ─────────────────────────────────────────────────────────────── system
-g "» system"
+g "» The system, for every account"
 if ((${#units[@]})); then
-  echo "  user units for every graphical session, on again: ${units[*]}"
-  act sudo systemctl --global enable "${units[@]}" || warn "  couldn't enable them all (a package gone since?)"
+  if ((DRY)); then printf '  Would let %s start by itself again\n' "${units[@]}"
+  elif sudo systemctl --global enable "${units[@]}" 2>/dev/null; then printf '  %s starts by itself again\n' "${units[@]}"
+  else left "Not every service starts by itself again. This is the command for it:
+    sudo systemctl --global enable ${units[*]}"; fi
 fi
 if [[ -e "$PAM_LOCK" ]] && grep -q '^# DIGITALIS' "$PAM_LOCK"; then
-  act sudo rm -f "$PAM_LOCK"
-  ((DRY)) || echo "  $PAM_LOCK: removed"
+  if ((DRY)); then echo "  Would remove $PAM_LOCK"
+  elif sudo rm -f "$PAM_LOCK"; then echo "  Removed $PAM_LOCK"
+  else left "$PAM_LOCK is still there. sudo rm $PAM_LOCK takes it out."; fi
 fi
 if [[ -e "$KBD_RULE" ]]; then
-  act "$REPO/install/keyboard.sh" --undo
+  if ((DRY)); then echo "  Would remove $KBD_RULE, the keyboard's rule"
+  else "$REPO/install/keyboard.sh" --undo || left "The keyboard's rule may still be there. install/keyboard.sh --undo removes it."; fi
 fi
 if boot_installed; then
   if ((DRY)); then
-    echo "  the boot and login screens (asked; install/boot.sh --undo):"
-    "$REPO/install/boot.sh" --undo --dry-run | sed 's/^/  /'
-  elif ask "Put the system's own boot and login screens back too (install/boot.sh --undo)?"; then
-    "$REPO/install/boot.sh" --undo
+    g "» Boot and login screens, for every account. It asks before this part."
+    DIGITALIS_STEP=1 "$REPO/install/boot.sh" --undo --dry-run
+  elif ask "Give the boot and login screens back to the system too, for every account?"; then
+    DIGITALIS_STEP=1 "$REPO/install/boot.sh" --undo || left "The boot and login screens aren't all back to the system's. install/boot.sh --undo does the rest."
   else
-    echo "  boot and login screens kept: install/boot.sh --undo takes them out later"
+    echo "  The boot and login screens stay Digitalis's. install/boot.sh --undo gives them back later."
   fi
 fi
-# the packages install.sh added (it recorded only those that weren't here before it)
+# The packages that install.sh recorded because they weren't here before.
 mapfile -t pk < <(recorded package)
-((!DRY)) && [[ -f "$STATE" ]] && rm -f -- "$STATE"
+# Keep the record while something isn't undone, because the next run needs it.
+((!DRY && !undone)) && [[ -f "$STATE" ]] && rm -f -- "$STATE"
 
 # ─────────────────────────────────────────────────────────────── what stays
-g "» left in place"
-echo "  ~/.config/hypr/local.conf and your saved modes in ~/.config/digitalis (delete them to forget them)"
-echo "  Brave / Chrome: 'Use system title bar and borders' may still be on (Settings > Appearance)"
+g "» What stays"
+echo "  ~/.config/hypr/local.conf, your own settings
+  ~/.config/digitalis, your saved modes"
+((in_steam)) && echo "  $(short "$runner"), as a copy in place of the link: Steam games start through it.
+    Take it out of their launch options before you delete it."
+echo "  'Use system title bar and borders' in Brave and Chrome, under Settings > Appearance, if it's on"
 if ((${#pk[@]})); then
-  echo "  the packages install.sh added (apt says what else would go with them before it asks):"
+  echo "  The packages the installer added, since other programs may need them by now. This removes them.
+    Read apt's list before you agree:"
   echo "    sudo apt remove ${pk[*]}" | fold -s -w 100 | sed '2,$s/^/      /'
 else
-  echo "  the packages: install/packages.txt lists them; this install kept no record of which were new,"
-  echo "  and some (gcc, curl, git, fonts, Python's modules) are used by much else: remove only what you know"
+  echo "  The packages. There's no record of any the installer added; install/packages.txt lists what it needs."
 fi
-if ((DRY)); then g "» dry run: nothing was changed"; else g "» done. Log out and back in (to GNOME) for everything to take."; fi
+if ((DRY)); then g "That's everything. Nothing changed."
+elif ((undone)); then warn "Some of Digitalis is still here. The warnings above say what, and how to take it out;
+or run install/uninstall.sh again."; exit 1
+else g "Digitalis is uninstalled. Log out and pick Ubuntu from the gear menu."; fi

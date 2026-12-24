@@ -4,7 +4,7 @@
   "overrides": {
     "DIGITALIS": "generated for mode {{mode}}: edit templates/claude-theme.json in the repo",
     "claude": "{{primary_text}}",
-    "claudeShimmer": "{{primary_text}}",
+    "claudeShimmer": "{{primary_hi}}",
     "permission": "{{primary_text}}",
     "permissionShimmer": "{{primary_hi}}",
     "suggestion": "{{primary_text}}"

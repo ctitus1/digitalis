@@ -1,23 +1,25 @@
 // DIGITALIS generated, mode {{mode}}: cursor smear
-// When the cursor jumps (3+ cells, or 2+ lines), a slanted smear stretches from where it was to where
-// it is now and retracts into the cursor in 160 ms. It never fires while typing, on Enter, while the
-// cursor is hidden (full-screen apps redrawing), or in unfocused terminals.
-// Colours come from Ghostty's uniforms (cursor + background), so a mode switch recolours it live.
+// When the cursor jumps 3 or more cells, or 2 or more lines, a slanted smear stretches from its old
+// place to the new one, and retracts in 160 ms. There is none while typing, on Enter, while the
+// cursor is hidden (full-screen apps that redraw), or in a terminal without the focus.
+// Its colour is the accent's line tone (primary, written in below), because the cursor's fill looks
+// too light in a smear. Ghostty reads this file again on every config reload, so it follows the mode.
 const float DURATION = 0.16;   // seconds
 const float TAPER    = 0.30;   // tail thickness relative to the cursor: the slant
 const float OPACITY  = 0.72;
+const vec3  SMEAR    = {{primary|vec3}};
 
 float easeOut(float x) { return 1.0 - pow(1.0 - x, 3.0); }
 
-// Constrain s with A*s <= B, narrowing [lo, hi].
+// Constrain s with A*s <= B, and narrow [lo, hi].
 void clip(float A, float B, inout float lo, inout float hi) {
     if (abs(A) < 1e-5) { if (B < 0.0) { lo = 1.0; hi = 0.0; } }
     else if (A > 0.0) hi = min(hi, B / A);
     else              lo = max(lo, B / A);
 }
 
-// Is p inside the shape swept by a box moving from a (tail) to b (head), whose half-size grows
-// from hs*TAPER at the tail to hs at the head? Exact: each axis gives two linear bounds on s.
+// Return whether p is inside the shape swept by a box that moves from a (tail) to b (head), while
+// its half-size grows from hs*TAPER to hs. This is exact: each axis gives two linear bounds on s.
 bool swept(vec2 p, vec2 a, vec2 b, vec2 hs) {
     vec2 d = b - a, u = p - a;
     float lo = 0.0, hi = 1.0;
@@ -37,10 +39,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     if (t >= 1.0 || iCursorVisible == 0 || iFocus == 0) return;
     if (iPreviousCursor.z <= 0.0 || iCurrentCursor.z <= 0.0) return;
 
-    // rects are (left, top, width, height) with y up: centre = xy + (w, -h) / 2
+    // rects are (left, top, width, height) with y up, so the centre is xy + (w, -h) / 2
     vec2 cur  = iCurrentCursor.xy  + vec2(iCurrentCursor.z,  -iCurrentCursor.w)  * 0.5;
     vec2 prev = iPreviousCursor.xy + vec2(iPreviousCursor.z, -iPreviousCursor.w) * 0.5;
-    // the cell height (a bar cursor is thin, an underline is short: take the larger side of either)
+    // The cell's height. A bar cursor is thin and an underline is short, so take the longest side.
     float cell = max(max(iCurrentCursor.z, iCurrentCursor.w), max(iPreviousCursor.z, iPreviousCursor.w));
     if (distance(cur, prev) < 1.6 * cell) return;              // typing, backspace: no smear
     if (cur.y < prev.y - 0.5 * cell && iCurrentCursor.x < 4.0 * cell) return;   // Enter / new prompt
@@ -56,8 +58,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     }
     if (cov == 0.0) return;
 
-    // stay under the text: pixels that differ from the background (glyphs, the cursor) are kept
+    // Stay under the text: keep pixels that differ from the background (glyphs, the cursor).
     float glyph = smoothstep(0.05, 0.20, distance(base.rgb, iBackgroundColor));
     float m = cov * OPACITY * (1.0 - t * t) * (1.0 - glyph);
-    fragColor = vec4(mix(base.rgb, iCurrentCursorColor.rgb, m), mix(base.a, 1.0, m));
+    fragColor = vec4(mix(base.rgb, SMEAR, m), mix(base.a, 1.0, m));
 }

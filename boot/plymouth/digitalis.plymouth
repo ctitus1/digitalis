@@ -2,7 +2,8 @@
 Name=Digitalis
 Description=Code rain with a slow pulse, a graphite boot card, slanted progress segments
 ModuleName=script
-# the boot log's face (boot/generate.py LOG_FONT): the initramfs builder packs the file fc-match finds for it
+# The initramfs builder packs the font file that fc-match finds for this name (LOG_FONT in
+# boot/generate.py).
 MonospaceFont=@LOG_FONT@
 
 [script]

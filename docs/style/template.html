@@ -4,21 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Digitalis style sheet</title>
-<meta name="claude:search" content="Style sheet for Digitalis, a Hyprland desktop theme with five modes (SODIUM orange, RADIUM green, ARGON violet, NEON blue, LITHIUM pink), IRIDIUM, whose accent walks the spectrum, and a custom hue. Shows the OKLCH colour scales, semantic tokens with copyable hex values, measured APCA and WCAG contrast, the sequential data colormap, terminal colours, typefaces, the slanted accent shape language, mock desktop components, motion curves and the LiDAR point-cloud wallpaper. Clean graphite design-system reference with a live mode switch.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;400;500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<meta name="claude:search" content="The colours, type and shapes of Digitalis in each mode, with the contrast of every pair of text and background.">
 <style>
 /* VOICE everyday reference: a design-system page you keep open while editing the theme
    IDEA the page is built from the system it documents: graphite panels, one accent, slanted tabs
    PICTURE the live LiDAR wallpaper, full bleed, crossfading between the modes
    COLOUR graphite neutral scale + the active mode's accent scale; nothing else carries hue except data and status
+   FONTS the ones Digitalis installs, or the reader's own: the page asks no other site for anything
    TYPE Barlow Semi Condensed (tracked caps labels, numerals) + Inter (text) + JetBrains Mono (values)
    LAYOUT app bar, hero band with caption plate lower-left, then full-width bands; grids wrap, two-column components stack under 820px */
 :root{color-scheme:dark;--bg:#151614;--bg2:#1a1b19;--sf:#222321;--ov:#292a28;--act:#2f302e;--bd:#373836;--bd2:#474846;
   --fg:#ebeeea;--fg2:#bbbdb9;--mu:#828481;--fa:#5d5e5c;--p:#74b600;--pf:#8acd34;--ph:#8acd34;--pt:#a9db77;--ps:#1f2b12;--pb:#406607;--on:#151614;
   --sel:#294402;--err:#ff9a80;--warn:#e9ad40;
-  --disp:"Barlow Semi Condensed","Inter",system-ui,sans-serif;--ui:"Inter",system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,monospace}
+  --disp:"Barlow Semi Condensed","Inter",system-ui,sans-serif;--ui:"Inter",system-ui,sans-serif;--mono:"JetBrainsMono Nerd Font","JetBrains Mono",ui-monospace,monospace}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:56px}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 var(--ui);font-feature-settings:"tnum","cv11";overflow-x:clip;transition:background-color .4s,color .4s}
@@ -46,6 +44,7 @@ p{margin:0 0 12px;max-width:70ch;text-wrap:pretty}
 .seg{display:flex;flex:none;border-left:1px solid var(--bd)}
 .seg button{font:500 13px/1 var(--disp);letter-spacing:.14em;text-transform:uppercase;min-height:44px;padding:0 16px;background:transparent;color:var(--mu);border:0;cursor:pointer;display:flex;align-items:center;gap:8px}
 .seg button i{width:12px;height:8px;clip-path:polygon(4px 0,100% 0,calc(100% - 4px) 100%,0 100%);background:var(--sw)}
+.seg button:not([aria-pressed=true],:hover) i{background:var(--fa)}
 .seg button[aria-pressed=true]{color:var(--fg);background:var(--ps);box-shadow:inset 0 -2px 0 var(--p)}
 .seg button:focus-visible{outline:2px solid var(--pt);outline-offset:-2px}
 @media(max-width:820px){.seg button{padding:0 11px}.seg button span{display:none}}
@@ -130,8 +129,6 @@ td.num{font-family:var(--mono);text-align:right;white-space:nowrap}
 .wb .ws span.on{color:var(--fg);background:var(--ps);border-bottom-color:var(--p)}
 .wb .win{color:var(--fg2);border-left:1px solid var(--bd);padding-left:14px}
 .wb .sp{flex:1}
-.wb .clk{font:600 14px/1 var(--disp);letter-spacing:.05em}
-.wb .clk small{font:500 11px/1 var(--disp);letter-spacing:.14em;color:var(--mu);margin-left:8px;text-transform:uppercase}
 .wb .kv small{font:500 10.5px/1 var(--disp);letter-spacing:.14em;color:var(--mu);margin-right:6px}
 .wb .first{border-left:1px solid var(--bd);padding-left:14px}
 .wb .mode{font:600 11.5px/1 var(--disp);letter-spacing:.16em;color:var(--pt);border-left:1px solid var(--bd);padding:0 12px 0 18px}
@@ -214,211 +211,237 @@ footer code{color:var(--fg2)}
   <div class="seg" role="group" aria-label="Mode" id="seg"></div>
 </header>
 
-<section class="hero" aria-label="The live wallpaper">
+<section class="hero" aria-label="LiDAR · City">
   <!-- pictures exist for some modes (wall-<mode>.jpg); the others show the nearest one hue-rotated (build.py, art) -->
-  <img id="h-green" src="wall-green.jpg" alt="A grey LiDAR point cloud of a city street seen from behind a car, with lane paint and crossings lit in the accent">
+  <img id="h-green" src="wall-green.jpg" alt="LiDAR · City: scan rings in the accent round a car, between grey buildings">
   <img id="h-purple" class="off" src="wall-purple.jpg" alt="" aria-hidden="true">
   <img id="h-orange" class="off" src="wall-orange.jpg" alt="" aria-hidden="true">
   <div class="plate">
-    <h1><span class="mark" aria-hidden="true"></span>One accent. Graphite everywhere else.</h1>
-    <p id="plate-modes">Digitalis is a Hyprland desktop in five modes, named for elements known by their light: SODIUM orange, RADIUM green, ARGON violet, NEON blue and LITHIUM pink. IRIDIUM walks the accent round the spectrum, and a custom mode takes any hue. Each mode is one accent hue on a graphite neutral scale, generated in OKLCH and checked for contrast.</p>
-    <p class="caps" style="margin:0">Super+T switches mode on the desktop</p>
+    <a id="one-accent-graphite-everywhere-else"></a>
+    <h1><span class="mark" aria-hidden="true"></span>Digitalis style sheet</h1>
+    <p id="plate-modes">The colours, type and shapes the desktop is made of. Pick a mode above and the whole page changes to it.</p>
+
+    <p class="caps" style="margin:0"><a href="../README.md">All pages</a></p>
   </div>
 </section>
 
 <section class="band" id="principles"><div class="wrap">
-  <h2>Four rules hold the system together</h2>
-  <p class="lede">Read these before adding a colour or a component.</p>
+  <a id="four-rules-hold-the-system-together"></a>
+  <h2>Four rules</h2>
+  <p class="lede">They hold in all six modes. Five have a fixed colour and a button at the top of this page.
+  In the sixth, IRIDIUM, the accent goes once round the spectrum every 2 minutes, so nothing may depend on which colour it is.</p>
   <div class="cards">
-    <div class="card"><span class="caps">One accent per mode</span><p>Two accents never share a screen. Focus, selection and the active state use the accent. Everything else is neutral.</p></div>
-    <div class="card"><span class="caps">Graphite carries the UI</span><p>Grounds, panels, borders and text all come from one 12-step neutral scale tinted a few thousandths toward the accent.</p></div>
-    <div class="card"><span class="caps">The slant is the signature</span><p>Accent tabs end in a 20° cut, and progress is drawn as slanted segments. Corners are 2 to 4 px, edges 1 px, and nothing glows.</p></div>
-    <div class="card"><span class="caps">Contrast is measured</span><p>Every text pair is scored with APCA (and WCAG 2) when the palette is built. A pair that misses its target fails the build.</p></div>
+    <div class="card"><span class="caps">One accent per mode</span><p>There are never two accents on the screen.
+    The accent means focus, selection or something that's on.
+    Warnings and errors have colours of their own.</p></div>
+    <div class="card"><span class="caps">Graphite for the rest</span><p>Backgrounds, borders and text come from the grey scale:
+    <code>fg</code> for text you read, <code>fg_dim</code> for what goes with it.</p></div>
+    <div class="card"><span class="caps">The slant</span><p>A solid accent tab ends in a 20° cut, and progress is drawn in slanted segments.
+    Corners have 2–4 px, edges 1 px, and nothing glows.</p></div>
+    <div class="card"><span class="caps">Measured contrast</span><p>Every text colour <a href="#contrast">is checked against its background</a>.
+    A new pair goes into <code>[contrast]</code> in <a href="../../palette/spec.toml"><code>palette/spec.toml</code></a> before you <a href="#rebuild">build again</a>.</p></div>
   </div>
 </div></section>
 
 <section class="band" id="scales"><div class="wrap">
-  <h2 id="scale-title">Two 12-step scales make every colour</h2>
+  <a id="two-12-step-scales-make-every-colour"></a>
+  <h2 id="scale-title">Grey and accent scales</h2>
   <p class="lede" id="scale-lede"></p>
-  <p class="caps" style="margin-bottom:8px">Neutral</p>
+  <p class="caps" style="margin-bottom:8px">Grey</p>
   <div class="scale" id="sc-n"></div>
   <p class="caps" style="margin:14px 0 8px">Accent</p>
   <div class="scale" id="sc-a"></div>
-  <div class="roles" aria-hidden="true"><span>1–2 grounds</span><span>3–5 component fills</span><span>6–8 borders &amp; focus</span><span>9–10 solid accent</span><span>11–12 text</span></div>
-  <h3>Semantic tokens</h3>
-  <p class="lede" style="margin-bottom:14px">Configs only name tokens. Click a token to copy its hex.</p>
+  <div class="roles" aria-hidden="true"><span>1–2 backgrounds</span><span>3–5 fills</span><span>6–8 borders and focus</span><span>9–10 solid accent</span><span>11–12 text</span></div>
+  <h3 id="semantic-tokens">Semantic tokens</h3>
+  <p class="lede" style="margin-bottom:14px">A token names a colour by what it's for, and a <a href="../guides/theme-an-app.md">template</a> that uses the name follows the mode.
+  Click a token, or a step of a scale, to copy its hex value.</p>
   <div class="sw" id="sw-tokens"></div>
 </div></section>
 
 <section class="band" id="contrast"><div class="wrap">
-  <h2>Every text pair clears its contrast target</h2>
-  <p class="lede">APCA Lc is the perceptual contrast model in the WCAG 3 draft. Targets: 90 for body text, 75 for body text on panels, 60 for UI labels, 30 for placeholders. The WCAG 2 ratio is shown for reference.</p>
-  <div class="scroll"><table class="stack"><thead><tr><th>Pair</th><th>Sample</th><th>APCA Lc</th><th>WCAG 2</th><th>Against target</th><th></th></tr></thead><tbody id="ct-rows"></tbody></table></div>
+  <a id="every-text-pair-clears-its-contrast-target"></a>
+  <h2>Text contrast</h2>
+  <p class="lede">The bar is the APCA score of a pair, and the mark on it is what the pair needs: Lc 90 for body text, 75 on panels, 60 for labels, 30 for what is disabled.
+  The <a href="../../palette/report.md">full report</a> also has the terminal colours and the lightness differences that edges need.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Pair</th><th>Sample</th><th>APCA Lc</th><th>WCAG 2</th><th>Against target</th><th>Result · Target</th></tr></thead><tbody id="ct-rows"></tbody></table></div>
 </div></section>
 
 <section class="band" id="data"><div class="wrap">
-  <h2>Data gets a sequential ramp; categories get muted hues</h2>
+  <a id="data-gets-a-sequential-ramp-categories-get-muted-hues"></a>
+  <h2>Data and terminal colours</h2>
   <div class="cols2">
     <div>
-      <p>The <b>colormap</b> rises steadily in lightness and only picks up chroma near the top. Low values stay grey and only peaks wear the accent. It colours LiDAR intensity, per-core CPU heat and meters.</p>
-      <div class="cmap" id="cmap" role="img" aria-label="Sequential colormap from grey to the accent"></div>
-      <p class="caps" style="display:flex;justify-content:space-between;margin-top:6px"><span>0 · low</span><span>high · 1</span></p>
+      <p>Readings such as the load of each CPU core, or how strongly a LiDAR point reflects, use the 16 colours of <code>cmap</code>.
+      Low is grey, high is the accent, and each step is lighter than the one before.</p>
+      <div class="cmap" id="cmap" role="img" aria-label="Colour scale from grey to the accent"></div>
+      <p class="caps" style="display:flex;justify-content:space-between;margin-top:6px;max-width:none"><span>0 · low</span><span>high · 1</span></p>
     </div>
     <div>
-      <p>The <b>terminal colours</b> rotate each hue slightly toward the accent and match lightness across hues. Hues opposite the accent lose chroma so they never compete with it. Neovim syntax uses them too.</p>
+      <p>Terminals have their 16 numbered colours, moved a little towards the accent. The ones furthest from it are softer.
+      Neovim uses <code>primary_text</code> for keywords and <code>primary_hi</code> for values.</p>
       <div class="ansi" id="ansi"></div>
     </div>
   </div>
 </div></section>
 
 <section class="band" id="type"><div class="wrap">
-  <h2>Condensed caps for labels, Inter for reading, mono for values</h2>
+  <a id="condensed-caps-for-labels-inter-for-reading-mono-for-values"></a>
+  <h2>Type</h2>
   <div class="cols2">
     <div class="spec">
       <div class="clock">14:07</div>
-      <div class="tracked" style="margin-top:6px">Tuesday 08 December</div>
-      <div class="meta">Barlow Semi Condensed: a DIN-like grotesk in the spirit of NVIDIA's type. Use Light for big numerals. Use Medium or SemiBold in tracked capitals (+0.14 to +0.2 em) for labels, tabs and readouts.</div>
+      <div class="tracked" style="margin-top:6px">Tue 22 Dec</div>
+      <div class="meta">Barlow Semi Condensed is for large numbers and short labels.
+      On tabs it's SemiBold, in spaced capitals.</div>
     </div>
     <div class="spec">
-      <div style="font-size:20px;font-weight:500;margin-bottom:6px">Build finished in 2 min 31 s</div>
-      <div style="color:var(--fg2)">14 packages compiled. The RTX 5090 stayed asleep the whole time, so the battery drew 11 W.</div>
-      <pre class="mono" style="margin:12px 0 0;color:var(--fg2)">rendered 29 files for mode <span style="color:var(--pt)">green</span></pre>
-      <div class="meta">Inter, Foxglove's interface face: windows, menus, notifications, body text, with tabular figures on. JetBrains Mono (Nerd Font build) for terminals, code and values.</div>
+      <div style="font-size:20px;font-weight:500;margin-bottom:6px">Ask before closing</div>
+      <div style="color:var(--fg2)">Save first: not every app reminds you.</div>
+      <pre class="mono" style="margin:12px 0 0;color:var(--fg2)">digitalis theme <span style="color:var(--pt)">argon</span></pre>
+      <div class="meta">Inter is for everything you read: menu rows, notifications, text.
+      Its figures are tabular, so a reading that changes doesn't move what's beside it.
+      JetBrainsMono Nerd Font is for the terminal and for code.</div>
     </div>
   </div>
 </div></section>
 
 <section class="band" id="shape"><div class="wrap">
-  <h2>The 20° cut, slanted segments and a single lit edge</h2>
+  <a id="the-20-cut-slanted-segments-and-a-single-lit-edge"></a>
+  <h2>Tabs, progress and selection</h2>
   <div class="shapes">
-    <div class="shape"><div class="demo"><div class="tab" style="height:34px">Digitalis</div></div><div><span class="caps">Accent tab</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">Solid accent fill with a 20° cut on the trailing edge. Only the logo, a prompt or a console title gets one.</p></div></div>
-    <div class="shape"><div class="demo"><div class="segbar" id="segbar"></div></div><div><span class="caps">Segmented progress</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">Parallelogram segments. Boot, the start-up sequence and long jobs use them. A darker accent sweeps the unfilled part.</p></div></div>
-    <div class="shape"><div class="demo" style="display:block"><div class="palette" style="max-width:none"><ul style="padding:0"><li class="sel">Selected row</li><li>Resting row</li></ul></div></div><div><span class="caps">Selection</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">A 2 px accent edge plus accent-3 fill. Workspaces, list rows and GRUB all use it. Window focus is the 2 px accent border.</p></div></div>
+    <div class="shape"><div class="demo"><div class="tab" style="height:34px">Digitalis</div></div><div><span class="caps">Accent tab</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">The right edge of a title tab is cut at 20° from the vertical.</p></div></div>
+    <div class="shape"><div class="demo"><div class="segbar" id="segbar"></div></div><div><span class="caps">Segmented progress</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">The same slant, as on the boot splash.</p></div></div>
+    <div class="shape"><div class="demo" style="display:block"><div class="palette" style="max-width:none"><ul style="padding:0"><li class="sel">Selected row</li><li>Unselected row</li></ul></div></div><div><span class="caps">Selection</span><p style="margin:4px 0 0;color:var(--fg2);font-size:14px">The softer accent behind the row, and a 2 px line at its left edge.</p></div></div>
   </div>
 </div></section>
 
 <section class="band" id="components"><div class="wrap">
-  <h2>The desktop, piece by piece</h2>
-  <p class="lede">These are mock-ups of the real configs, built from the same tokens.</p>
-  <div class="comp" style="margin-bottom:16px"><span class="caps">Waybar</span>
-    <div class="wb" aria-label="Waybar mock-up">
+  <a id="the-desktop-piece-by-piece"></a>
+  <h2>Desktop components</h2>
+  <p class="lede">Drawn in HTML, to see the parts side by side in one mode.
+  A menu card has a 1 px border and 3 px corners, the focused window a 2 px border in the accent.</p>
+  <div class="comp" style="margin-bottom:16px"><span class="caps"><a href="../reference/panels.md">Digitalis bar</a></span>
+    <div class="wb" aria-label="Digitalis bar">
       <div class="tab">Digitalis</div>
       <div class="ws"><span class="on">01</span><span class="u">02</span><span class="u">03</span><span>04</span><span>05</span></div>
-      <div class="win">colcon build --symlink-install</div>
+      <div class="win">PLAYING Night drive</div>
       <div class="sp"></div>
-      <div class="clk">14:07<small>Tue 08 Dec</small></div>
-      <div class="sp"></div>
-      <div class="kv"><small>LLM</small>coder</div>
-      <div class="kv"><small>GPU</small>sleep</div>
-      <div class="kv first"><small>CPU</small>6%</div>
-      <div class="kv"><small>MEM</small>41%</div>
-      <div class="kv"><small>TEMP</small>48°</div>
-      <div class="kv"><small>NET</small>82%</div>
+      <div class="kv"><small>CPU</small>36%&emsp;<small>MEM</small>41%&emsp;<small>TEMP</small>48°</div>
       <div class="kv"><small>VOL</small>40%</div>
+      <div class="kv"><small>BRT</small>65%</div>
       <div class="kv"><small>BAT</small>98%</div>
-      <div class="mode" id="wb-mode">◢ GREEN</div>
+      <div class="kv"><small>TUE 22 DEC</small>14:07</div>
+      <div class="mode" id="wb-mode">◢ RADIUM</div>
       <div class="pw">⏻</div>
     </div>
   </div>
   <div class="cols2">
-    <div class="comp"><span class="caps">Menus (widgets/menu)</span>
+    <div class="comp"><span class="caps"><a href="../reference/menus.md">Launcher</a></span>
       <div class="palette">
-        <div class="in"><div class="tab">Apps</div><span>ste<em>|</em></span></div>
-        <ul><li class="sel"><b>Ste</b>am</li><li>Sy<b>ste</b>m Monitor</li><li>Re<b>ste</b>art Network</li></ul>
+        <div class="in"><div class="tab">APPS</div><span>s<em>|</em></span></div>
+        <ul><li class="sel"><b>S</b>ettings</li><li><b>S</b>creenshots</li><li>Document<b>s</b></li></ul>
         <div class="modes"><span class="on">APPS</span><span>RUN</span><span>WINDOWS</span></div>
       </div>
     </div>
-    <div class="comp"><span class="caps">Notifications (mako)</span>
-      <div class="note"><span class="caps">Terminal</span><b>Build finished</b><span>colcon: 14 packages in 2 min 31 s</span></div>
-      <div class="note dg"><span class="caps">Digitalis</span><b id="note-mode">Purple mode</b><span>Foxglove violet accent</span></div>
-      <div class="note crit"><span class="caps">Power · critical</span><b>Battery 8%</b><span>Plug in now.</span></div>
+    <div class="comp"><span class="caps"><a href="../reference/panels.md#notifications">Notifications</a></span>
+      <div class="note"><span class="caps">Ghostty</span><b>Build finished</b><span>14 packages compiled</span></div>
+      <div class="note dg"><span class="caps">Screen effect</span><b id="note-mode">Bloom is waiting</b><span>It comes on when performance mode ends.</span></div>
+      <div class="note crit"><span class="caps">Battery</span><b>Battery at 10%</b><span>Time to find the charger.</span></div>
     </div>
-    <div class="comp"><span class="caps">Lock screen (widgets/lock)</span>
+    <div class="comp"><span class="caps"><a href="../reference/lock.md">Lock screen</a> · The password field at rest, typed in, refused</span>
       <div class="lock">
-        <div class="tracked">Tuesday 08 December</div>
+        <div class="tracked">Tue 22 Dec</div>
         <div class="clock">14:07</div>
-        <div style="color:var(--fg2);font-size:14px"><span style="color:var(--p)">◢</span>&nbsp; ct</div>
+        <div style="color:var(--fg2);font-size:14px"><span style="color:var(--p)">◢</span>&nbsp; Alex</div>
         <div class="field">Password</div>
         <div class="field on">••••••</div>
-        <div class="field bad">Incorrect · 1</div>
+        <div class="field bad">Sorry, that didn’t work.
+        Please try again.</div>
       </div>
     </div>
-    <div class="comp"><span class="caps">System console (Super+D)</span>
+    <div class="comp"><span class="caps"><a href="../reference/menus.md#system-console">System console</a> · <code>Super+D</code></span>
       <div class="console">
-        <div class="head"><div class="tab">Digitalis · System</div><span>workstation · up 3h12m</span></div>
+        <div class="head"><div class="tab">SYSTEM CONSOLE</div><span>pc · up 3 h 12 min · 14:07:24</span></div>
         <div class="grid">
-          <div class="panel"><span class="caps">CPU · Core Ultra 9 275HX</span><div class="big">23%</div><div class="heat" id="heat"></div></div>
-          <div class="panel"><span class="caps">Memory</span><div class="big">12.4 GiB</div><div class="lvl"><i style="width:41%"></i></div></div>
-          <div class="panel"><span class="caps">Graphics</span><div class="big" style="color:var(--mu)">asleep</div><div style="font:11.5px var(--mono);color:var(--fg2)">RTX 5090 · D3cold</div></div>
-          <div class="panel"><span class="caps">Ollama</span><div class="big">coder</div><div style="font:11.5px var(--mono);color:var(--fg2)">21.4 GiB vram</div></div>
+          <div class="panel"><span class="caps">CPU</span><div class="big">36%</div><div class="heat" id="heat"></div></div>
+          <div class="panel"><span class="caps">MEMORY</span><div class="big">41%</div><div class="lvl"><i style="width:41%"></i></div></div>
+          <div class="panel"><span class="caps">GPU · DISCRETE</span><div class="big" style="color:var(--mu)">ASLEEP</div></div>
+          <div class="panel"><span class="caps">OLLAMA</span><div class="big">IDLE</div><div style="font:11.5px var(--mono);color:var(--fg2)">Nothing in memory</div></div>
         </div>
         <div class="btns" id="btns"></div>
       </div>
     </div>
   </div>
-  <div class="comp" style="margin-top:16px"><span class="caps">Terminal (Ghostty + Starship)</span>
-    <div class="term"><span class="ps"><span class="s1">ct</span><span class="s2">~/digitalis</span><span class="s3"> main </span></span><br><span style="color:var(--pt)">›</span> digitalis theme toggle<br><span style="color:var(--fg2)">purple</span></div>
+  <div class="comp" style="margin-top:16px"><span class="caps"><a href="../guides/terminal.md">Ghostty with Starship</a></span>
+    <div class="term"><span class="ps"><span class="s1">alex</span><span class="s2">~/digitalis</span><span class="s3"> main </span></span><br><span style="color:var(--pt)">›</span> digitalis theme list<br><span style="color:var(--fg2)"><span id="term-mode"></span></span></div>
   </div>
 </div></section>
 
 <section class="band" id="motion"><div class="wrap">
-  <h2>Fast out, quick in, nothing bounces</h2>
-  <p class="lede">Three curves cover every Hyprland animation. Durations are 150 to 300 ms. Perf mode turns all of them off.</p>
+  <a id="fast-out-quick-in-nothing-bounces"></a>
+  <h2>How windows move</h2>
+  <p class="lede">Three curves, from 120 ms for a pop-up that fades to 400 ms for zoom. A window that closes is gone at once.
+  In <a href="../guides/games.md#give-the-game-everything">performance mode</a> nothing is animated.</p>
   <div class="curves" id="curves"></div>
 </div></section>
 
 <section class="band" id="wallpaper"><div class="wrap">
-  <h2>A LiDAR drive through a city that does not exist</h2>
+  <a id="a-lidar-drive-through-a-city-that-does-not-exist"></a>
+  <h2>The wallpaper</h2>
   <div class="walls">
     <div>
-      <p>The default wallpaper simulates a 64-beam spinning LiDAR on a car. Each frame, the GPU casts 115,200 rays against a procedural city: road, kerbs, parked and oncoming cars, lamp posts, trees and buildings. Every return becomes a point, coloured by intensity on the colormap. It is drawn like a robotics 3D panel, with a ground grid, range rings and the ego car.</p>
+      <p>Every scene keeps to the same two colours as the desktop. <b>LiDAR · City</b> is drawn with about 350,000 points a frame,
+      and what reflects more strongly is further up the <a href="#data">data scale</a>.</p>
       <dl>
-        <dt>Bright</dt><dd>lane paint, crossings and stop lines (retroreflective)</dd>
-        <dt>Mid grey</dt><dd>facades, cars, posts and foliage</dd>
-        <dt>Dropped</dt><dd>window glass and gaps in tree crowns</dd>
-        <dt>Reacts to</dt><dd>CPU load and audio (drive speed), battery (15 fps), fullscreen windows (near idle)</dd>
-        <dt>Keys</dt><dd><code>Super+W</code> on/off · <code>Super+Shift+W</code> next scene</dd>
+        <dt>Bright</dt><dd>The scan rings, lane markings, zebra crossings, lit windows, street lamps</dd>
+        <dt>Mid grey</dt><dd>Walls, cars, lamp posts, leaves</dd>
+        <dt>Nothing</dt><dd>Dark windows, and the sky</dd>
+        <dt>Pace</dt><dd>Music, and the load on the CPU</dd>
+        <dt><a href="../reference/wallpapers.md#frame-rate-and-power">Frame rate</a></dt><dd>60 fps in view, 30 on battery or with 75% of the screen covered, 2 behind a game or a film.
+        In performance mode a dimmed still, and nothing while the screen is locked or off</dd>
       </dl>
+      <p style="margin-top:16px">Its name says the kind first, then which one, then what lies over it:</p>
+      <dl>
+        <dt>Scenes</dt><dd>Rain · Spectrum, which a new installation starts with, Rain · Equaliser, LiDAR · City, LiDAR · Highway, LiDAR · Descent, Circuit · Signal, Field · Solar Wind</dd>
+        <dt>Video</dt><dd>Video · Night drive · Glyph</dd>
+        <dt>Model</dt><dd>Model · Teapot · Ink</dd>
+        <dt>Playlist</dt><dd>Playlist · Night shift</dd>
+        <dt>Layers</dt><dd>Rain · Spectrum + Equaliser + HUD frame</dd>
+      </dl>
+      <p style="margin-top:16px"><a href="../reference/wallpapers.md">All about wallpapers</a> · <a href="../reference/effects.md">All effects and layers</a></p>
     </div>
-    <figure><img id="rain-img" src="rain-green.jpg" alt="The quieter code-rain scene: grey glyph columns with accent-coloured heads"><figcaption>The second scene, a quiet code rain: grey glyph columns with accent heads.</figcaption></figure>
+    <figure><img id="rain-img" src="rain-green.jpg" alt="Rain · Spectrum: columns of falling characters in the accent, with bright tips"><figcaption>In the rain, a trail has the accent and its head is close to white.</figcaption></figure>
   </div>
 </div></section>
 
 <section class="band" id="map"><div class="wrap">
-  <h2>Where each token ends up</h2>
+  <a id="where-each-token-ends-up"></a>
+  <h2>Where the desktop uses each token</h2>
   <div class="scroll"><table><thead><tr><th>Token</th><th>Hex</th><th>Used by</th></tr></thead><tbody id="map-rows"></tbody></table></div>
 </div></section>
 
-<footer>
-  Source of truth: <code>palette/spec.toml</code> → <code>python3 palette/build.py</code> → <code>palette/digitalis.toml</code>. Apply to the desktop with <code>digitalis theme reload</code> and rebuild this page with <code>python3 docs/style/build.py</code>.
-  Barlow Semi Condensed, Inter and JetBrains Mono are under the SIL Open Font License.
+<footer id="rebuild">
+  <p>This page is built from the palette. Change <code>palette/spec.toml</code>, run <code>python3 palette/build.py</code> in the repository, and it checks the fixed modes
+  and all 360 custom hues before it writes <code>palette/digitalis.toml</code> and this page. If a pair misses what it needs, nothing is written.
+  <code>digitalis theme reload</code> then puts the new colours on the desktop.</p>
+  <p>After a change to <code>docs/style/template.html</code> alone, <code>python3 docs/style/build.py</code> is enough.</p>
+  <p>The fonts are Barlow Semi Condensed, Inter and JetBrains Mono, <a href="../../THIRD_PARTY.md#fonts-installed-never-shipped">under these licences</a>.
+  If you don't have them, your browser shows its own.</p>
 </footer>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 {
 const P = /*@PALETTE@*/null;
-const TOKENS = [
-  ["bg","n1","Desktop, bar, terminal ground"],["bg_alt","n2","Menus, notifications, lock field"],["surface","n3","Panels, cards, headerbars"],
-  ["overlay","n4","Buttons, tracks, hover"],["border","n6","Dividers, inactive window edge"],["border_strong","n7","Panel and menu edges"],
-  ["fg","n12","Body text"],["fg_dim","n11","Secondary text"],["muted","n9","Labels, placeholders"],["faint","n8","Empty workspaces, line numbers"],
-  ["primary","a9","Focus border, active marks, progress"],["primary_fill","a10","Accent tabs that carry text"],["primary_text","a11","Accent text on dark grounds"],
-  ["primary_soft","a3","Selected row and workspace fill"],["primary_border","a7","Edge of selected controls, progress sweep"],["on_primary","n1","Text on accent tabs"],
-  ["selection","a5","Text selection"],["error","","Failures, critical"],["warn","","Heat, low battery, caps lock"]
-];
-const USES = {
-  bg:"Hyprland background, Waybar, Ghostty, kitty, Neovim", bg_alt:"menu card, mako cards, lock screen field, HUD frame", surface:"HUD panels, GTK cards and headerbars",
-  overlay:"HUD buttons, level-bar troughs, OSD track", border:"inactive window border, Waybar divider, menu rules", border_strong:"menu and mako edges, btop boxes",
-  fg:"all body text", fg_dim:"window title, notification body", muted:"Waybar labels, dates, placeholders", faint:"empty workspaces, Neovim line numbers",
-  primary:"active window border, workspace underline, progress, cursor", primary_fill:"logo tab, menu tab, HUD title, Starship user segment, GTK accent",
-  primary_text:"a menu's current choice, Neovim keywords, charging battery", primary_soft:"active workspace, selected menu row, GRUB selection",
-  primary_border:"selected HUD button, Plymouth scanner", on_primary:"labels on accent tabs", selection:"terminal and editor selection",
-  error:"incorrect password, critical notifications, power hover", warn:"perf badge, hot GPU, caps lock"
-};
+// each token and the step of its mode's scale it is; what it's for comes from palette/spec.toml
+const TOKENS = [["bg","n1"],["bg_alt","n2"],["surface","n3"],["overlay","n4"],["border","n6"],["border_strong","n7"],["fg","n12"],["fg_dim","n11"],
+  ["muted","n9"],["faint","n8"],["primary","a9"],["primary_fill","a10"],["primary_text","a11"],["primary_soft","a3"],["primary_border","a7"],
+  ["on_primary","n1"],["selection","a5"],["error",""],["warn",""]].map(([k, step]) => [k, step, P.roles[k][0]]);
+const USES = Object.fromEntries(Object.entries(P.roles).map(([k, r]) => [k, r[1]]));
 const CURVES = [
-  {n:"out", b:[0.16,1,0.3,1], u:"Windows and menus appear (pop-in from 94%), focus moves, borders change. 240 to 300 ms."},
-  {n:"glide", b:[0.22,1,0.36,1], u:"Workspace slides: the screen answers the key at once and settles. 300 ms."},
-  {n:"exit", b:[0.7,0,0.84,0], u:"Windows and layers leave: quick acceleration, then gone. 160 to 200 ms."}
+  {n:"out", b:[0.16,1,0.3,1], u:"Windows open from 94% size in 300 ms and move in 320 ms."},
+  {n:"glide", b:[0.22,1,0.36,1], u:"Switching workspaces slides the desktop across in 300 ms."},
+  {n:"exit", b:[0.7,0,0.84,0], u:"Hyprland fades out layer surfaces in 160 ms."}
 ];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const lum = h => { const n = parseInt(h.slice(1),16); return ((n>>16)*299 + ((n>>8)&255)*587 + (n&255)*114)/1000; };
@@ -449,18 +472,20 @@ function apply(mode){
     const on = img.id === "h-" + art.src;
     img.classList.toggle("off", !on);
     img.toggleAttribute("aria-hidden", !on);
-    img.alt = on ? `A grey LiDAR point cloud of a city street seen from behind a car, with lane paint and crossings lit in ${m.blurb.replace(/ accent$/, "")}` : "";
+    img.alt = on ? `LiDAR · City in ${m.label}: scan rings in the accent round a car, between grey buildings` : "";
     if (on) img.style.filter = filter;
   }
   const o = P.oklch[mode];
-  $("scale-lede").textContent = `${title(m.label)} mode: the accent scale is anchored on ${m.anchor} (${m.blurb.replace(/ accent$/, "")}). Every mode shares one lightness curve, so their contrast is identical. Values are OKLCH lightness, chroma and hue.`;
-  const step = (p, i) => { const h = m[p+i], L = o[p+i]; return `<button type="button" class="step chip-step" data-hex="${h}" style="background:${h};color:${lum(h) > 120 ? m.n1 : m.n12}" aria-label="Copy ${p === "n" ? "neutral" : "accent"} step ${i}, ${h}"><b>${i}</b><span>${h}<br>${L[0].toFixed(2)} ${L[1].toFixed(3)} ${Math.round(L[2])}</span></button>`; };
+  $("scale-lede").textContent = `${m.label} is built from ${m.anchor}.
+Each scale has 12 steps. Under the hex value are lightness, chroma and hue in OKLCH.
+All modes have the same lightness at the same step, though contrast still differs a little with the hue.`;
+  const step = (p, i) => { const h = m[p+i], L = o[p+i]; return `<button type="button" class="step chip-step" data-hex="${h}" style="background:${h};color:${lum(h) > 120 ? m.n1 : m.n12}" aria-label="Copy ${p === "n" ? "grey" : "accent"} step ${i}, ${h}"><b>${i}</b><span>${h}<br>${L[0].toFixed(2)} ${L[1].toFixed(3)} ${Math.round(L[2])}°</span></button>`; };
   $("sc-n").innerHTML = Array.from({length:12}, (_,i) => step("n", i+1)).join("");
   $("sc-a").innerHTML = Array.from({length:12}, (_,i) => step("a", i+1)).join("");
   $("sw-tokens").innerHTML = TOKENS.map(([k,s,r]) => `<button type="button" class="chip" data-hex="${m[k]}" aria-label="Copy ${k} ${m[k]}"><i style="background:${m[k]}"></i><span><b>${k}</b><small><span>${m[k]}</span>${s ? " · " + s : ""}<br>${esc(r)}</small></span></button>`).join("");
   $("ct-rows").innerHTML = P.contrast[mode].map(r => {
     const ok = r.lc >= r.need, w = Math.min(100, r.lc / 106 * 100), t = r.need / 106 * 100;
-    return `<tr><td>${esc(r.label)}<br><small class="mono" style="color:var(--mu)">${r.fg} on ${r.bg}</small></td>
+    return `<tr><td>${esc(r.label.charAt(0).toUpperCase() + r.label.slice(1))}<br><small class="mono" style="color:var(--mu)">${r.fg} on ${r.bg}</small></td>
       <td><span class="pair" style="background:${m[r.bg]};color:${m[r.fg]}">Aa 14:07</span></td>
       <td class="num">Lc ${r.lc.toFixed(1)}</td><td class="num">${r.wcag.toFixed(2)}:1</td>
       <td><div class="meter" role="img" aria-label="Lc ${r.lc} against target ${r.need}"><i style="width:${w}%"></i><b style="left:${t}%"></b></div></td>
@@ -470,23 +495,20 @@ function apply(mode){
   $("ansi").innerHTML = Array.from({length:16}, (_,i) => { const h = m["c"+i]; return `<div style="background:${h};color:${lum(h) > 120 ? m.n1 : m.n12}" title="${names[i%8]} ${h}">${i}<br>${h}</div>`; }).join("");
   $("heat").innerHTML = [0.1,0.05,0.8,0.2,0.95,0.1,0.3,0.6,0.05,0.15,0.4,0.9,0.1,0.2,0.05,0.7].map(v => `<i style="background:${m.cmap[Math.round(v*15)]}"></i>`).join("");
   $("segbar").innerHTML = Array.from({length:12}, (_,i) => `<i class="${i < 7 ? "on" : (i === 9 ? "hi" : "")}"></i>`).join("");
+  $("term-mode").textContent = `* ${mode} \u00a0 ◢ ${m.label} \u00a0 ${m.anchor} \u00a0 hue ${Math.round(o.a9[2])}`;
   $("wb-mode").textContent = `◢ ${m.label}`;
-  const names_ = Object.keys(P.modes), other = names_[(names_.indexOf(mode) + 1) % names_.length];
-  $("note-mode").textContent = `${title(P.modes[other].label)} mode`;
-  $("note-mode").nextElementSibling.textContent = P.modes[other].blurb;
   $("rain-img").src = `rain-${art.src}.jpg`;
   $("rain-img").style.filter = filter;
-  $("btns").innerHTML = Object.entries(P.modes).map(([k, v]) => `<span${k === mode ? ' class="on"' : ""}>${esc(v.label.toLowerCase())}</span>`).join("")
-    + `<span class="on">lidar</span><span>rain</span><span>off</span><span>perf</span>`;
+  $("btns").innerHTML = Object.entries(P.modes).map(([k, v]) => `<span${k === mode ? ' class="on"' : ""}>◢ ${esc(v.label)}</span>`).join("")
+    + `<span>◢ IRIDIUM</span><span>◢ CUSTOM</span><span class="on">SCENE</span><span>VIDEO</span><span>MODEL</span><span>PLAYLIST</span><span>OFF</span>`;
   $("map-rows").innerHTML = TOKENS.map(([k]) => `<tr><td><span class="pair" style="min-width:0;width:14px;height:14px;padding:0;background:${m[k]};margin-right:10px;vertical-align:-2px"></span><code>${k}</code></td><td class="mono">${m[k]}</td><td>${esc(USES[k] || "")}</td></tr>`).join("");
   try { localStorage.setItem("digitalis-mode", mode); } catch (e) {}
 }
 
-const title = s => s.charAt(0) + s.slice(1).toLowerCase();
 $("curves").innerHTML = CURVES.map(curve).join("");
 // one button per mode, in the palette's order (the desktop's Super+T order)
 $("seg").innerHTML = Object.entries(P.modes).map(([k, v]) =>
-  `<button type="button" id="b-${esc(k)}" aria-pressed="false" aria-label="${esc(title(v.label))}"><i style="--sw:${v.anchor}"></i><span>${esc(title(v.label))}</span></button>`).join("");
+  `<button type="button" id="b-${esc(k)}" aria-pressed="false" aria-label="${esc(v.label)}"><i style="--sw:${v.anchor}"></i><span>${esc(v.label)}</span></button>`).join("");
 for (const k of Object.keys(P.modes)) $("b-"+k).addEventListener("click", () => apply(k));
 document.addEventListener("click", e => {
   const c = e.target.closest("[data-hex]"); if (!c) return;
@@ -494,7 +516,8 @@ document.addEventListener("click", e => {
   if (navigator.clipboard) navigator.clipboard.writeText(hex).then(() => say(`Copied ${hex}`), () => say(hex)); else say(hex);
 });
 let start = P.default;
-try { start = localStorage.getItem("digitalis-mode") || start; } catch (e) {}
+// the mode chosen here, or the one the other pages of the site are in
+try { start = localStorage.getItem("digitalis-mode") || JSON.parse(localStorage.getItem("digitalis") || "{}").mode || start; } catch (e) {}
 apply(P.modes[start] ? start : P.default);
 }
 </script>

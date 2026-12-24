@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
-# battery · dGPU state · host, for the lock screen footer (plain text, small caps via the font)
-# Parts are joined by five spaces, however many there are: no battery, two batteries, no dGPU.
+# battery · dGPU state · host, for hyprlock's top bar: a label in quiet capitals, then the value, such
+# as "BAT 92%". CHARGING follows, or PLUGGED IN once it is full or held at a limit. " · " joins the
+# parts, however many there are.
+label() { printf '<span alpha="78%%" letter_spacing="800">%s</span>' "$1"; }
 parts=()
 for b in /sys/class/power_supply/BAT*; do
-  [ -r "$b/capacity" ] && parts+=("BAT $(cat "$b/capacity")% $(tr '[:lower:]' '[:upper:]' < "$b/status")")
+  [ -r "$b/capacity" ] || continue
+  case $(<"$b/status") in Charging) s=CHARGING ;; Full | "Not charging") s='PLUGGED IN' ;; *) s= ;; esac
+  parts+=("$(label BAT) $(<"$b/capacity")%${s:+ $s}")
 done
-# a discrete GPU (a display controller the firmware didn't boot on), read without waking it; on a
-# machine without one the part is left out
+# A discrete GPU is a display controller that the firmware didn't boot on. This doesn't wake it.
 for d in /sys/bus/pci/devices/*; do
   [[ $(<"$d/class") == 0x03* && -e $d/boot_vga && $(<"$d/boot_vga") == 0 ]] 2>/dev/null || continue
   s=$(<"$d/power/runtime_status") 2>/dev/null
-  name=GPU; [[ $(<"$d/vendor") == 0x10de ]] && name=NVIDIA
-  if [[ $s == suspended ]]; then parts+=("$name ASLEEP"); elif [[ -n $s ]]; then parts+=("$name ${s^^}"); fi
+  case $s in suspended) parts+=("$(label GPU) ASLEEP") ;; active) parts+=("$(label GPU) AWAKE") ;; esac
   break
 done
-parts+=("$(hostname | tr '[:lower:]' '[:upper:]')")
+parts+=("$(hostname)")
 out="${parts[0]}"
-for p in "${parts[@]:1}"; do out+="     $p"; done
+for p in "${parts[@]:1}"; do out+=" · $p"; done
 printf '%s' "$out"

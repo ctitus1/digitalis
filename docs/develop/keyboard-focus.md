@@ -1,0 +1,67 @@
+# Keyboard focus and submaps
+
+Hyprland runs a shortcut before a menu sees the key, so `Super+Q` with a menu open would close the window behind it.
+`widgets/common/modal.py` changes Hyprland's set of shortcuts (the submap) while a layer has the keyboard, and gives the keyboard back afterwards.
+[Decision 0004](../decisions/0004-modal-submap.md) has the reasons, and what was tried before.
+
+## Take the keyboard in a widget
+
+1. Call `modal.keyboard(win, mode, close=…)` instead of GTK's `set_keyboard_mode`.
+   `close` closes the window when a newer holder comes or the workspace changes. Without it, the window never gives way.
+   With `front=False` you handle a change of workspace yourself.
+2. Ask `modal.refused()` before you open. It's true while a system prompt has the keyboard.
+3. To close, make the layer invisible, call `modal.let_go(win, done)` and unmap it in `done`.
+   Draw one frame at `resident.UNSEEN` first and set the opacity to 0 after it.
+   GTK sends no frame at 0, so the last picture would stay on the screen until the layer unmaps.
+
+`digitalis modal status` names the holders, and `Super+Ctrl+Esc` (`digitalis modal release`) makes all of them let go.
+
+## The four submaps
+
+| Submap | When it applies | What works |
+|---|---|---|
+| `modal` | A Digitalis layer holds the keyboard | Shortcuts with the flag `u` in `binds.conf`, and what the layer takes itself |
+| `void` | There is no holder, and focus is on a window that is out of sight | The same, changes of workspace, and shortcuts that open an app |
+| `locking` | From `Super+L` until the lock screen has the keyboard | Shortcuts with the flag `u` |
+| `default` | Otherwise | Normal shortcuts |
+
+At the end of `binds.conf`, `modal` has a catch-all that swallows every other combination with `Super`, which GTK would type as a letter.
+The events `digitalis:send:N` for the overview have to stand before it.
+The submap also keeps the mouse from dragging windows and scrolling through workspaces.
+
+An empty scratchpad can leave focus behind when the pointer rests on the bar.
+With `input:special_fallthrough` off, focus is stale if the active, unpinned window lies outside its screen's frontmost workspace.
+In `void`, the catch-all absorbs remaining keys and posts `digitalis:modal-sync` to recheck focus.
+
+## Locking and unlocking
+
+The `Super+L` shortcuts enter `locking` themselves, so no key reaches the window behind while the lock starts.
+`modal.sync()` leaves that submap alone.
+`digitalis lock` ends it when its lock screen is ready or none could start.
+`scripts/lockkeys.sh`, which Hyprland starts with the same key press, ends it after 2 seconds if the supervisor died or hangs.
+
+After an unlock, Hyprland gives the keyboard only to what is under the pointer, which may be another window, the bar or the wallpaper.
+`digitalis lock` therefore returns it: a mapped holder takes it back on the `modal.d/.opened` notice.
+Otherwise the window that had it at the lock is focused, or the front window used last if that one is no longer in front.
+
+## How holders are followed
+
+A process holds the keyboard while one of its layers is mapped in `EXCLUSIVE` mode. `modal.keyboard()` then writes a record for it,
+`modal.d/PID.START_TIME`, with when it took the keyboard, what kind of holder it is and whether it covers the screens. From these records, `sync()` works
+out the submap and two window tags, one process at a time under `modal.d/.lock`:
+
+- `digitalis-under` dims the windows behind an open scratchpad or drop-down, except pinned ones. Leave `dim_special` at 0: it would dim the bar as well,
+  which lies below the windows so that it doesn't swallow the end of a drag.
+- `digitalis-behind` gives the window in front the border of one without focus, since the keys don't go there. A layer that hides every screen behind
+  still pictures passes `covers=True` and is left out of this, or the border would be seen fading back afterwards.
+
+When a layer goes, Hyprland gives the keyboard to the window under the pointer if the pointer has just moved. So `let_go()` first stops taking the
+pointer and gives the focus back in two steps, `ON_DEMAND` and `NONE`. It calls `done` once the layer can go without that happening.
+
+A holder that dies leaves its record behind. The `modal` watcher clears it away, and puts the focus right after a special workspace or a screen has gone.
+For that, the wallpaper must take no input at all, or Hyprland wouldn't let go of the focus over the bare desktop.
+
+`digitalis modal release` touches `modal.d/.release`, which every holder watches, password prompts included. Those that stay are stopped, but only if the
+record is still the same one: a menu that you opened a moment ago isn't meant.
+
+[All pages](../README.md)

@@ -1,0 +1,386 @@
+/* DIGITALIS generated. Edit templates/rhythmbox.css in the repo.
+   Rhythmbox in the Digitalis look: flat graphite panels, 1 px rules, 2 px corners on controls and
+   3 px on cards, the slanted tab, the selected row's accent bar, no gradients and no glow. The
+   plugin beside it (templates/rhythmbox-plugin.py) lays this sheet over the Digitalis GTK theme, in
+   Rhythmbox only.
+   No colour is written here. Every one is a name the theme defines for the mode (@digitalis_*:
+   palette/gtktheme.py), so this file is the same in every mode and Rhythmbox changes colour with
+   the theme, in one repaint. It is drawn for the Alternative Toolbar plugin's header-bar layout
+   (Songs / Categories in the header, the play controls along the foot) and holds in the classic one. The numbers are templates/hud.css's: its buttons, fields, sliders and
+   switches. */
+
+@define-color placeholder_text_color @digitalis_fg_dim;
+
+/* ---- ground ---- */
+window, dialog, messagedialog, .background { background-color: @digitalis_bg; color: @digitalis_fg; }
+/* Hyprland frames the window, so GTK draws no shadow or round corners. */
+decoration { box-shadow: none; border-radius: 0; }
+* { outline-color: @digitalis_border_focus; outline-style: solid; outline-width: 1px; outline-offset: -1px; -gtk-outline-radius: 2px; }
+selection, *:selected { background-color: @digitalis_selection; color: @digitalis_fg; }
+separator { background-color: @digitalis_border; background-image: none; min-width: 1px; min-height: 1px; }
+label:disabled { color: @digitalis_muted; }
+.dim-label { color: @digitalis_fg_dim; opacity: 1; }
+frame > border, .frame { border: 1px solid @digitalis_border; border-radius: 0; box-shadow: none; }
+paned > separator { background-color: @digitalis_border; background-image: none; border: none; min-width: 1px; min-height: 1px; -gtk-icon-source: none; }
+
+/* ---- the bars: header, play controls, menu bar, the sidebar's foot ---- */
+headerbar, .titlebar {
+  background-color: @digitalis_bg_alt;
+  background-image: none;
+  color: @digitalis_fg;
+  border: none;
+  border-bottom: 1px solid @digitalis_border;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 40px;
+  padding: 0 8px;
+}
+headerbar .title { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 2px; font-size: 12px; color: @digitalis_fg; }
+headerbar .subtitle { color: @digitalis_fg_dim; }
+toolbar, searchbar, actionbar, menubar {
+  background-color: @digitalis_bg_alt;
+  background-image: none;
+  color: @digitalis_fg;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+toolbar { padding: 4px 8px; }
+toolbar.primary-toolbar, searchbar { border-bottom: 1px solid @digitalis_border; }
+/* the play controls under the lists (in the header-bar layout): one rule above them, not the
+   frame's two */
+box > frame + toolbar { border-top: 1px solid @digitalis_border; }
+box > frame > border { border: none; }
+toolbar.sidebar-toolbar, toolbar.inline-toolbar { border-top: 1px solid @digitalis_border; padding: 3px 6px; }
+/* Rhythmbox's row above a list: Edit, Browse, View All, Import, the search field */
+grid > grid.horizontal { background-color: @digitalis_bg; }
+
+/* ---- buttons ---- */
+button {
+  background-color: @digitalis_overlay;
+  background-image: none;
+  color: @digitalis_fg_dim;
+  border: 1px solid @digitalis_border;
+  border-radius: 2px;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  min-height: 22px;
+  min-width: 22px;
+  padding: 3px 10px;
+  transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
+}
+button:hover { background-color: @digitalis_active; color: @digitalis_fg; border-color: @digitalis_border_strong; }
+button:active { background-color: @digitalis_surface; color: @digitalis_fg; border-color: @digitalis_border_strong; }
+button:checked { background-color: @digitalis_primary_soft; color: @digitalis_primary_text; border-color: @digitalis_primary_border; }
+button:disabled { background-color: @digitalis_surface; color: @digitalis_muted; border-color: @digitalis_border; }
+button.text-button, button label { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1px; font-size: 12px; }
+button.image-button { padding: 3px 6px; }
+button.suggested-action:not(:disabled) { background-color: @digitalis_primary_fill; color: @digitalis_on_primary; border-color: @digitalis_primary_fill; }
+button.suggested-action:not(:disabled):hover { background-color: @digitalis_primary_hover; border-color: @digitalis_primary; }
+button.suggested-action:not(:disabled):active { background-color: @digitalis_selection; border-color: @digitalis_primary; color: @digitalis_fg; }
+button.destructive-action:not(:disabled) { background-color: @digitalis_error; color: @digitalis_on_primary; border-color: @digitalis_error; }
+/* in a bar, a button is only its glyph until the pointer is on it; one that is on keeps its lit
+   ground */
+button.flat, toolbar button, headerbar button, searchbar button, actionbar button { background-color: transparent; border-color: transparent; }
+button.flat:hover, toolbar button:hover, headerbar button:hover, searchbar button:hover, actionbar button:hover {
+  background-color: @digitalis_active; border-color: @digitalis_border;
+}
+button.flat:checked, toolbar button:checked, headerbar button:checked, searchbar button:checked, actionbar button:checked {
+  background-color: @digitalis_primary_soft; border-color: @digitalis_primary_border; color: @digitalis_primary_text;
+}
+button.flat:disabled, toolbar button:disabled, headerbar button:disabled { background-color: transparent; border-color: transparent; color: @digitalis_muted; }
+/* Joined buttons have one outline and are square where they meet. The edge after a lit one is
+   lit too. */
+.linked:not(.vertical) > button { border-radius: 0; }
+.linked:not(.vertical) > button:not(:last-child) { border-right-width: 0; }
+.linked:not(.vertical) > button:first-child { border-top-left-radius: 2px; border-bottom-left-radius: 2px; }
+.linked:not(.vertical) > button:last-child { border-top-right-radius: 2px; border-bottom-right-radius: 2px; }
+.linked:not(.vertical) > button:checked + button { border-left-color: @digitalis_primary_border; }
+/* previous, play, next: a group of keys */
+toolbar .linked > button { background-color: @digitalis_overlay; border-color: @digitalis_border; color: @digitalis_fg; padding: 3px 12px; }
+toolbar .linked > button:hover { background-color: @digitalis_active; border-color: @digitalis_border_strong; color: @digitalis_primary_text; }
+toolbar .linked > button:hover + button { border-left-color: @digitalis_border_strong; }
+toolbar .linked > button:disabled { background-color: @digitalis_surface; color: @digitalis_muted; }
+
+/* ---- the tabs (Songs, Categories): the open one is slanted like the desktop's ---- */
+stackswitcher > button, stackswitcher > button:hover {
+  background-color: transparent;
+  border-color: transparent;
+  border-radius: 0;
+  border-width: 0;
+  color: @digitalis_fg_dim;
+  padding: 3px 26px 3px 14px;
+  min-height: 20px;
+  margin: 0;
+}
+stackswitcher > button label { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 12.5px; }
+stackswitcher > button:hover { color: @digitalis_fg; }
+stackswitcher > button:checked, stackswitcher > button:checked:hover {
+  background-color: transparent;
+  background-image: linear-gradient(110deg, @digitalis_primary_fill 86%, transparent 86%);
+  color: @digitalis_on_primary;
+}
+
+/* ---- fields ---- */
+entry, spinbutton {
+  background-color: @digitalis_surface;
+  background-image: none;
+  color: @digitalis_fg;
+  border: 1px solid @digitalis_border_strong;
+  border-radius: 2px;
+  box-shadow: none;
+  caret-color: @digitalis_primary_fill;
+  min-height: 26px;
+  transition: border-color 120ms ease-out;
+}
+entry { padding: 0 8px; }
+entry:focus, spinbutton:focus { border-color: @digitalis_primary; box-shadow: none; }
+entry:disabled, spinbutton:disabled { background-color: @digitalis_bg_alt; color: @digitalis_muted; }
+entry image { color: @digitalis_fg_dim; }
+entry progress { background-color: @digitalis_primary; background-image: none; border: none; border-radius: 0; }
+spinbutton entry { background-color: transparent; border: none; min-height: 24px; }
+spinbutton button, spinbutton button:hover { background-color: transparent; border-width: 0 0 0 1px; border-color: @digitalis_border; border-radius: 0; }
+spinbutton button:hover { background-color: @digitalis_active; }
+.linked:not(.vertical) > entry:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.linked:not(.vertical) > entry:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+
+/* ---- the sidebar ---- */
+.sidebar, treeview.view.sidebar { background-color: @digitalis_bg_alt; color: @digitalis_fg_dim; }
+treeview.view.sidebar.cell:hover { background-color: @digitalis_overlay; color: @digitalis_fg; }
+treeview.view.sidebar:selected, treeview.view.sidebar.cell:selected, treeview.view.sidebar.cell:selected:hover {
+  background-color: @digitalis_primary_soft;
+  color: @digitalis_fg;
+  box-shadow: inset 2px 0 @digitalis_primary;
+}
+
+/* ---- the lists: tracks, artists, albums ---- */
+treeview.view { background-color: @digitalis_bg; color: @digitalis_fg; border-color: @digitalis_border; }
+treeview.view.cell:hover { background-color: @digitalis_surface; }
+treeview.view:selected, treeview.view.cell:selected, treeview.view.cell:selected:hover { background-color: @digitalis_primary_soft; color: @digitalis_fg; }
+treeview.view:disabled { color: @digitalis_muted; }
+treeview.view header button, treeview.view header button:hover, treeview.view header button:active {
+  background-color: @digitalis_bg_alt;
+  color: @digitalis_fg_dim;
+  border-width: 0 1px 1px 0;
+  border-color: @digitalis_border;
+  border-radius: 0;
+  padding: 3px 6px;
+  min-height: 20px;
+}
+treeview.view header button label { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 11.5px; }
+treeview.view header button:hover { color: @digitalis_fg; background-color: @digitalis_overlay; }
+treeview.view header button:last-child { border-right-width: 0; }
+treeview.view progressbar, treeview.view trough { background-color: @digitalis_overlay; border: none; border-radius: 0; }
+treeview.view progressbar { background-color: @digitalis_primary; background-image: none; box-shadow: none; }
+list { background-color: @digitalis_bg; color: @digitalis_fg; }
+list row { transition: background-color 120ms ease-out; }
+list row:hover { background-color: @digitalis_surface; }
+list row:selected { background-color: @digitalis_primary_soft; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary; }
+scrolledwindow, scrolledwindow.frame { border-color: @digitalis_border; border-radius: 0; }
+scrolledwindow undershoot, scrolledwindow overshoot { background-image: none; box-shadow: none; }
+/* Rhythmbox's count over the list's corner ("70 songs"): a status line, as in the menus */
+.floating-bar {
+  background-color: @digitalis_bg_alt;
+  color: @digitalis_fg_dim;
+  border: 1px solid @digitalis_border_strong;
+  border-radius: 2px;
+  box-shadow: none;
+  margin: 6px;
+  padding: 1px 6px;
+  font-family: "{{fonts.mono}}";
+  font-size: 11px;
+}
+
+/* ---- sliders and bars: flat, in the accent, following the pointer ---- */
+scale { padding: 6px 4px; min-height: 12px; }
+scale trough { background-color: @digitalis_border; background-image: none; min-height: 4px; min-width: 4px; border: none; border-radius: 0; box-shadow: none; outline-width: 0; transition: none; }
+scale trough > highlight, scale trough > fill { border: none; border-radius: 0; margin: 0; box-shadow: none; background-image: none; transition: none; }
+scale trough > highlight { background-color: @digitalis_primary; }
+scale trough > fill { background-color: @digitalis_border_strong; }
+scale slider {
+  background-color: @digitalis_fg_dim;
+  background-image: none;
+  min-width: 12px;
+  min-height: 12px;
+  margin: -4px 0;
+  border: none;
+  border-radius: 2px;
+  box-shadow: none;
+  transition: background-color 120ms ease-out;
+}
+scale slider:hover, scale slider:active { background-color: @digitalis_fg; }
+scale:disabled trough > highlight { background-color: @digitalis_muted; }
+scale:disabled slider { background-color: @digitalis_muted; }
+scale value, scale marks { color: @digitalis_fg_dim; font-family: "{{fonts.mono}}"; font-size: 11px; }
+/* The volume at the end of the play controls (Volume in rhythmbox-plugin.py), like the DISPLAY
+   and AUDIO panels: a graphite trough of 4 px with the level in the accent, and a 1 px ring on
+   the knob for keyboard focus. The speaker is a glyph, like repeat and shuffle, in the warning
+   colour while muted. */
+.digitalis-volume { margin: 0 2px 0 6px; }
+toolbar .digitalis-volume button { padding: 3px 5px; }
+toolbar .digitalis-volume button.muted, toolbar .digitalis-volume button.muted:hover { color: @digitalis_warn; }
+.digitalis-volume scale { padding: 6px 6px 6px 4px; outline-width: 0; }
+.digitalis-volume scale trough { background-color: @digitalis_border; }
+.digitalis-volume scale trough > highlight { background-color: @digitalis_primary; }
+.digitalis-volume scale:focus slider { box-shadow: 0 0 0 1px @digitalis_bg_alt, 0 0 0 2px @digitalis_border_focus; }
+progressbar { font-family: "{{fonts.mono}}"; font-size: 11px; color: @digitalis_fg_dim; }
+progressbar trough { background-color: @digitalis_border; background-image: none; border: none; border-radius: 0; box-shadow: none; min-height: 3px; min-width: 3px; }
+progressbar progress { background-color: @digitalis_primary; background-image: none; border: none; border-radius: 0; box-shadow: none; min-height: 3px; min-width: 3px; margin: 0; }
+levelbar trough { background-color: @digitalis_border; border: none; border-radius: 0; padding: 0; box-shadow: none; }
+levelbar block { border: none; border-radius: 0; box-shadow: none; min-height: 4px; }
+levelbar block.filled, levelbar block.low, levelbar block.high, levelbar block.full { background-color: @digitalis_primary; }
+levelbar block.empty { background-color: transparent; }
+
+/* ---- scrollbars: a thin line that widens under the pointer ---- */
+scrollbar, scrollbar trough { background-color: transparent; background-image: none; border: none; box-shadow: none; }
+scrollbar slider {
+  background-color: @digitalis_border_strong;
+  background-image: none;
+  border: none;
+  border-radius: 1px;
+  min-width: 3px;
+  min-height: 3px;
+  margin: 2px;
+  transition: background-color 120ms ease-out, min-width 120ms ease-out, min-height 120ms ease-out;
+}
+scrollbar.vertical slider { min-height: 28px; }
+scrollbar.horizontal slider { min-width: 28px; }
+scrollbar.vertical.hovering slider, scrollbar.vertical.dragging slider, scrollbar.vertical:not(.overlay-indicator) slider { min-width: 7px; }
+scrollbar.horizontal.hovering slider, scrollbar.horizontal.dragging slider, scrollbar.horizontal:not(.overlay-indicator) slider { min-height: 7px; }
+scrollbar slider:hover, scrollbar slider:active { background-color: @digitalis_fg_dim; }
+scrollbar button { background-color: transparent; border: none; min-width: 0; min-height: 0; padding: 0; }
+
+/* ---- menus and popovers: a card, with the pointer's row in the selection's colours ---- */
+menubar { color: @digitalis_fg_dim; padding: 0 4px; border-bottom: 1px solid @digitalis_border; }
+menubar > menuitem { padding: 4px 8px; color: @digitalis_fg_dim; border: none; box-shadow: none; min-height: 0; }
+menubar > menuitem:hover { background-color: @digitalis_overlay; color: @digitalis_fg; box-shadow: none; }
+menu, .menu, .context-menu {
+  background-color: @digitalis_bg_alt;
+  color: @digitalis_fg;
+  border: 1px solid @digitalis_border_strong;
+  border-radius: 3px;
+  box-shadow: none;
+  padding: 6px 0;
+  margin: 0;
+}
+.csd.popup decoration { box-shadow: none; border-radius: 3px; }
+menu menuitem { color: @digitalis_fg; padding: 0 14px; border-radius: 0; min-height: 32px; border: none; transition: none; }
+menu menuitem label { font-size: 13.5px; font-weight: 500; color: inherit; }
+menu menuitem:hover { background-color: @digitalis_primary_soft; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary; }
+menu menuitem:disabled { color: @digitalis_muted; }
+menu menuitem accelerator { color: @digitalis_fg_dim; font-size: 12px; margin-left: 12px; }
+menu menuitem arrow { color: @digitalis_fg_dim; }
+menu separator { background-color: @digitalis_border; margin: 6px 0; min-height: 1px; }
+popover.background, .csd popover.background {
+  background-color: @digitalis_bg_alt;
+  color: @digitalis_fg;
+  border: 1px solid @digitalis_border_strong;
+  border-radius: 3px;
+  box-shadow: none;
+  padding: 4px;
+}
+popover.background > arrow { background-color: @digitalis_bg_alt; border: 1px solid @digitalis_border_strong; }
+popover.background separator { background-color: @digitalis_border; margin: 4px 0; }
+modelbutton.flat, popover modelbutton {
+  background-color: transparent;
+  color: @digitalis_fg;
+  border: none;
+  border-radius: 2px;
+  padding: 5px 10px;
+  min-height: 0;
+  transition: none;
+}
+modelbutton.flat:hover, popover modelbutton:hover { background-color: @digitalis_primary_soft; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary; }
+modelbutton.flat:disabled { color: @digitalis_muted; }
+tooltip, tooltip.background { background-color: @digitalis_surface; border: 1px solid @digitalis_border_strong; border-radius: 3px; box-shadow: none; }
+tooltip label { color: @digitalis_fg; font-size: 12px; }
+tooltip decoration { background-color: transparent; }
+
+/* ---- dialogs: preferences, plugins, properties ---- */
+notebook, notebook > stack { background-color: @digitalis_bg; }
+notebook > header { background-color: @digitalis_bg_alt; background-image: none; border-color: @digitalis_border; border-width: 0 0 1px 0; padding: 0; box-shadow: none; }
+notebook > header > tabs > tab {
+  background-color: transparent;
+  background-image: none;
+  color: @digitalis_fg_dim;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 6px 14px;
+  min-height: 0;
+  margin: 0;
+  outline-offset: -2px;
+  transition: color 120ms ease-out;
+}
+notebook > header > tabs > tab label { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 11.5px; }
+notebook > header > tabs > tab:hover { color: @digitalis_fg; box-shadow: inset 0 -2px @digitalis_border_strong; }
+notebook > header > tabs > tab:checked, notebook > header > tabs > tab:checked:hover { color: @digitalis_primary_text; box-shadow: inset 0 -2px @digitalis_primary; }
+/* keyboard focus on a tab: the line under it, not a box around it */
+notebook > header > tabs > tab:focus { outline-width: 0; box-shadow: inset 0 -2px @digitalis_border_focus; }
+notebook > header > tabs > tab:checked:focus { box-shadow: inset 0 -2px @digitalis_primary_text; }
+check, radio {
+  background-color: @digitalis_surface;
+  background-image: none;
+  color: transparent;
+  border: 1px solid @digitalis_border_strong;
+  border-radius: 2px;
+  box-shadow: none;
+  -gtk-icon-shadow: none;
+  min-width: 14px;
+  min-height: 14px;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+radio { border-radius: 100%; }
+check:hover, radio:hover { border-color: @digitalis_fg_dim; }
+check:checked, radio:checked, check:indeterminate, radio:indeterminate {
+  background-color: @digitalis_primary_fill;
+  border-color: @digitalis_primary_fill;
+  color: @digitalis_on_primary;
+}
+check:disabled, radio:disabled { background-color: @digitalis_bg_alt; border-color: @digitalis_border; }
+check:checked:disabled, radio:checked:disabled { background-color: @digitalis_border_strong; border-color: @digitalis_border_strong; color: @digitalis_bg; }
+/* in a menu or a list, the box has the row's own colours */
+menu menuitem check, menu menuitem radio, treeview.view check, treeview.view radio { border: 1px solid @digitalis_border_strong; }
+switch {
+  background-color: @digitalis_overlay;
+  background-image: none;
+  border: 1px solid @digitalis_border_strong;
+  border-radius: 2px;
+  box-shadow: none;
+  min-width: 36px;
+  min-height: 16px;
+  padding: 1px;
+  color: transparent;
+  font-size: 0;
+  transition: background-color 120ms ease-out;
+}
+switch:checked { background-color: @digitalis_primary_fill; border-color: @digitalis_primary_fill; }
+switch slider { background-color: @digitalis_fg; background-image: none; border: none; border-radius: 1px; box-shadow: none; min-width: 16px; min-height: 16px; margin: 0; }
+switch:checked slider { background-color: @digitalis_on_primary; }
+switch:disabled { opacity: 0.5; }
+switch image { color: transparent; -gtk-icon-source: none; }
+infobar, infobar > revealer > box {
+  background-color: @digitalis_surface;
+  background-image: none;
+  color: @digitalis_fg;
+  border: none;
+  box-shadow: none;
+}
+infobar > revealer > box { border-bottom: 1px solid @digitalis_border; padding: 4px 10px; }
+/* the kind of a notice: an edge in its colour, like a selected row's in the accent */
+infobar.warning > revealer > box { box-shadow: inset 2px 0 @digitalis_warn; }
+infobar.error > revealer > box { box-shadow: inset 2px 0 @digitalis_error; }
+infobar label, infobar.warning label, infobar.error label { color: @digitalis_fg; }
+expander arrow, treeview.view.expander { color: @digitalis_fg_dim; }
+expander arrow:hover, treeview.view.expander:hover { color: @digitalis_fg; }
+link, button.link, button.link label { color: @digitalis_primary_text; }
+link:hover, button.link:hover label { color: @digitalis_primary_hi; }
+button.link, button.link:hover { background-color: transparent; border-color: transparent; }
+/* a link is text and not a key, so it has the font of the words around it */
+button.link, button.link label { font-family: inherit; font-weight: inherit; font-size: inherit; letter-spacing: 0; }
+
+/* ---- now playing: the cover in a bordered tile, as in the panels ---- */
+toolbar widget > image, popover.background > image { background-color: @digitalis_surface; border: 1px solid @digitalis_border; border-radius: 2px; }
+toolbar widget > image { margin: 0 8px 0 4px; min-width: 34px; min-height: 34px; }
+toolbar label { color: @digitalis_fg; }

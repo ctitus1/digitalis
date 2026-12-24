@@ -1,54 +1,207 @@
-"""The process environment of a resident widget: import this first, before `gi`.
+"""The environment of a resident widget. Import this first, before `gi`.
 
-- gtk4-layer-shell must be loaded before libwayland-client, or a window can't become a layer
-  surface. Loading it here with ctypes, before `import gi`, is the way its docs give for Python
-  (linking.md): no LD_PRELOAD, so nothing has to be stripped from the environment afterwards and no
-  program we start inherits it.
-- bin/digitalis starts the widgets with a few variables of their own (the GPU they may use, the
-  backend). Those are for the widget's own drawing only: `child_env()` is the environment to start
-  anything else with (an app from a menu, a terminal from a panel).
+- gtk4-layer-shell has to be loaded before libwayland-client, or no window can become a layer. Its
+  documentation (linking.md) gives this way for Python: load it with ctypes before `import gi`. With
+  LD_PRELOAD instead, every program started from here would inherit it.
+- `digitalis` starts the widgets with variables for their own drawing, such as the GPU to use.
+  `child_env()` is the environment for everything that a widget starts: an app, a terminal.
 """
 from __future__ import annotations
 
-import ctypes
 import os
+import sys
 from pathlib import Path
 
-# set by bin/digitalis (widget_env) for the widget alone; never handed on
+# What widget_env (lib/digitalis/gpu.py) sets for a widget's own drawing. No program started from a
+# widget gets these, by child_env() below or by spawn() in lib/digitalis/proc.py.
 WIDGET_ONLY = ("LD_PRELOAD", "GDK_BACKEND", "PYOPENGL_PLATFORM", "VK_DRIVER_FILES", "VK_ICD_FILENAMES",
-               "VK_LOADER_DRIVERS_DISABLE", "__EGL_VENDOR_LIBRARY_FILENAMES")
+               "__EGL_VENDOR_LIBRARY_FILENAMES", "DIGITALIS_GDK_DISABLE")
 
 _layer_shell: bool | None = None
 
 
 def preload_layer_shell() -> bool:
-    """Load libgtk4-layer-shell into this process (once). False if it isn't installed: the widget
-    then runs as an ordinary window or not at all, as it decides."""
+    """Load libgtk4-layer-shell into this process, once. Return False if it isn't installed.
+
+    Each widget decides whether it then runs as an ordinary window or not at all.
+    """
     global _layer_shell
     if _layer_shell is None:
+        import ctypes                    # takes 1 ms, and every key loads this module
         try:
             ctypes.CDLL("libgtk4-layer-shell.so.0", mode=ctypes.RTLD_GLOBAL)
             _layer_shell = True
         except OSError:
             _layer_shell = False
-        # an older bin/digitalis may still have started us with the preload: never pass it on
+        # A `digitalis` of an older version may have set the preload. Don't pass it on.
         if "libgtk4-layer-shell" in os.environ.get("LD_PRELOAD", ""):
             os.environ.pop("LD_PRELOAD", None)
     return _layer_shell
 
 
+def layer_shell():
+    """Return gtk4-layer-shell's bindings, or None if they can't be loaded. The log then says why.
+
+    Call it after preload_layer_shell() and after GTK's version is chosen. Without it, a widget
+    opens as an ordinary window, or doesn't start.
+    """
+    import gi
+    try:
+        gi.require_version("Gtk4LayerShell", "1.0")
+        from gi.repository import Gtk4LayerShell
+    except (ValueError, ImportError) as e:
+        print(f"{Path(sys.argv[0]).stem}: no layer surfaces: {e}", file=sys.stderr, flush=True)
+        return None
+    return Gtk4LayerShell
+
+
 def child_env(extra: dict | None = None) -> dict:
-    """The environment for a program we start: ours without the widget-only variables."""
+    """Return the environment for a program that a widget starts.
+
+    It is this process's without WIDGET_ONLY. If widget_env set the session's GDK_DISABLE aside
+    (DIGITALIS_GDK_DISABLE), the program gets the session's.
+    """
     env = {k: v for k, v in os.environ.items() if k not in WIDGET_ONLY}
+    if "DIGITALIS_GDK_DISABLE" in os.environ:
+        env["GDK_DISABLE"] = os.environ["DIGITALIS_GDK_DISABLE"]
     if extra:
         env.update(extra)
     return env
 
 
 def runtime_dir() -> Path:
-    """$XDG_RUNTIME_DIR/digitalis. Without XDG_RUNTIME_DIR (a broken session) a private directory
-    under the user's cache, never a guessable name in /tmp."""
+    """Return $XDG_RUNTIME_DIR/digitalis.
+
+    In a broken session without that variable, this is a private folder in the user's cache. A name
+    in /tmp could be guessed.
+    """
     base = os.environ.get("XDG_RUNTIME_DIR")
     if base and Path(base).is_dir():
         return Path(base) / "digitalis"
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis" / "run"
+
+
+def steady_icons() -> None:
+    """Keep a widget on the icon theme that the modes' icon themes are made from.
+
+    Call this as the app starts (activate), when the display is open.
+
+    Each mode selects its own theme, Papirus-Dark with folders in the accent (palette/icons.py). At
+    each switch, GTK then looks up every icon again and stops the main loop for 155 to 185 ms, so
+    an open widget changed colour after the bar. Only the folders differ, and no widget shows one.
+    An application setting isn't overridden by the session's. Another icon theme is followed.
+    """
+    from gi.repository import Gtk
+    st = Gtk.Settings.get_default()
+    name = st.get_property("gtk-icon-theme-name") if st else ""
+    if not name or not name.startswith("Digitalis-Papirus-"):
+        return
+    data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    for root in (Path(data) / "icons", Path.home() / ".icons"):
+        try:
+            text = (root / name / "index.theme").read_text()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if line.startswith("Inherits="):
+                base = line.split("=", 1)[1].split(",")[0].strip()
+                if base:
+                    st.set_property("gtk-icon-theme-name", base)
+                return
+        return
+
+
+def ours() -> None:
+    """Give every window of this process the class `digitalis` as it is made.
+
+    The GTK 4 user sheet (templates/gtk4-apps.css) applies to every GTK 4 program and ranks above
+    the sheets of a widget. It gives other programs' windows the desktop's shapes, and leaves out
+    windows with this class.
+    """
+    from gi.repository import Gtk
+    tops = Gtk.Window.get_toplevels()
+
+    def mark(tops, at: int, _gone: int, new: int) -> None:
+        for i in range(at, at + new):
+            w = tops.get_item(i)
+            if w is not None:
+                w.add_css_class("digitalis")
+    tops.connect("items-changed", mark)
+    mark(tops, 0, 0, tops.get_n_items())
+    _kept.append(tops)
+    hold_screens()
+
+
+def hold_screens() -> None:
+    """Keep the wl_output of every screen, also of one that is gone, while this process runs.
+
+    GTK releases it when the screen goes, or when the last reference to the monitor does.
+    """
+    # WORKAROUND(hyprland 0.53, docs/decisions/0023-screens-that-come-back.md): when a screen comes
+    # back under its name, Hyprland drops what programs hold of its first object. Releasing that is
+    # then a protocol error, which ends the program. Each kept screen costs a few hundred bytes.
+    from gi.repository import Gdk
+    display = Gdk.Display.get_default()
+    if display is None:
+        return
+    screens = display.get_monitors()
+
+    def hold(screens, at: int, _gone: int, new: int) -> None:
+        _kept.extend(screens.get_item(i) for i in range(at, at + new))
+    screens.connect("items-changed", hold)
+    hold(screens, 0, 0, screens.get_n_items())
+    _kept.append(screens)
+
+
+def still_there(monitor) -> bool:
+    """Return whether the compositor still has this screen. Call it just before it gets a window.
+
+    A screen that went and returned while this process was busy is another one to Hyprland. A
+    window for the first one would end the process (see hold_screens).
+    """
+    monitor.get_display().sync()
+    return monitor.is_valid()
+
+
+# What must stay referenced: a list model that is freed sends no more signals.
+_kept: list = []
+
+
+def steady_theme() -> None:
+    """Keep the GTK theme that the widget started with. This is for widgets that draw none of it.
+
+    Each mode selects its own theme, and IRIDIUM another one about every 5 s. Every GTK process then
+    parses it (about 170 KB) and restyles, which stops the main loop for 21 to 35 ms.
+    An application setting isn't overridden by the session's. Call this as the app starts.
+    """
+    from gi.repository import Gtk
+    ours()
+    st = Gtk.Settings.get_default()
+    name = st.get_property("gtk-theme-name") if st else ""
+    if name:
+        st.set_property("gtk-theme-name", name)
+
+
+PANEL_THEME = "Digitalis-panels"
+
+
+def panel_theme() -> None:
+    """Keep a widget on Digitalis-panels, whose colours come from the widget's own sheet.
+
+    That theme (palette/gtktheme.py) is Yaru-dark's GTK 4 sheet with a name for each colour of the
+    mode. hud.css, menu.css and snap.css define the names, so selections, checks and scrollbars
+    follow the mode without the restyle that steady_theme() describes.
+
+    If the session has another GTK theme, or Digitalis-panels isn't written yet, the start theme
+    is kept. Call this as the app starts, before its sheet is loaded.
+    """
+    from gi.repository import Gtk
+    ours()
+    st = Gtk.Settings.get_default()
+    name = st.get_property("gtk-theme-name") if st else ""
+    if not name:
+        return
+    data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    if name.startswith("Digitalis-") and (Path(data) / "themes" / PANEL_THEME / "gtk-4.0" / "gtk.css").is_file():
+        name = PANEL_THEME
+    st.set_property("gtk-theme-name", name)

@@ -1,6 +1,6 @@
 // DIGITALIS keymap: US, except the extra key between AltGr and Copilot.
-// MSI's US board has the ISO key there (keycode 94, <LSGT>) and labels it \ |, as Windows' US
-// layout types it; xkb's US layout types < > there instead.
+// MSI's US board has the ISO key there (keycode 94, <LSGT>), labelled \ |. xkb's US layout gives it
+// < > instead.
 xkb_keymap {
     xkb_keycodes { include "evdev+aliases(qwerty)" };
     xkb_types    { include "complete" };

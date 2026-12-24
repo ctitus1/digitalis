@@ -1,8 +1,8 @@
 # DIGITALIS · tool settings only. Nothing is installed with pip: the code runs from the repository
-# (bin/digitalis and widgets/*), on the system's Python and PyGObject (install/packages.txt).
+# (bin/digitalis, lib/digitalis and widgets/*), on the system's Python and PyGObject (install/packages.txt).
 [project]
 name = "digitalis"
-version = "0.1.0"
+version = "0.2.0"
 description = "A Hyprland desktop for Ubuntu 26.04 in the style of NVIDIA's developer tools and the Foxglove robotics app"
 requires-python = ">=3.13"
 license = "GPL-3.0-or-later"
@@ -12,7 +12,7 @@ license-files = ["LICENSE", "THIRD_PARTY.md"]
 target-version = "py313"
 line-length = 130
 extend-include = ["bin/digitalis"]
-exclude = ["boot/build"]
+exclude = ["boot/build", "build"]
 
 [tool.ruff.lint]
 # real bugs only: pyflakes, syntax, bugbear, pylint's errors
@@ -24,4 +24,4 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 # closures defined and called within the same loop iteration (the bar's value formatters)
-"bin/digitalis" = ["B023"]
+"lib/digitalis/*.py" = ["B023"]

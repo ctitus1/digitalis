@@ -21,6 +21,8 @@ hyprpolkitagent
 hyprland-qtutils
 xdg-desktop-portal-hyprland
 xdg-desktop-portal-gtk
+# the Settings portal's accent colour, which libadwaita apps follow (config/xdg-desktop-portal)
+xdg-desktop-portal-gnome
 # shell surfaces
 waybar
 # builds the bar's small remap shim (widgets/bar/waybar-remap.c), which lets Super+Z put the bar back
@@ -81,10 +83,18 @@ python3-numpy
 python3-psutil
 python3-pil
 python3-cairo
-# theming
+# the wallpaper's videos: ffmpeg reads, converts and plays them, in a sandbox (bubblewrap)
+ffmpeg
+bubblewrap
+# theming (the GTK theme is Ubuntu's Yaru-dark recoloured; gresource, from libglib2.0-bin, reads it)
+yaru-theme-gtk
+libglib2.0-bin
+dconf-cli
 papirus-icon-theme
 bibata-cursor-theme
 qt6ct
+# (Qt programs draw Papirus, whose icons are SVG, only with this)
+qt6-svg-plugins
 fonts-inter
 fonts-noto-cjk
 # the boot splash's log (plymouth runs as root and sees only system fonts; DejaVu Sans Mono without it)
@@ -93,6 +103,23 @@ fonts-jetbrains-mono
 curl
 xz-utils
 fontconfig
+# what the bar's panels, the keys and the scripts ask: networks, Bluetooth, volume, X's settings, the
+# widgets' sockets (nc), the default browser (gtk-launch), a password prompt outside a terminal.
+# Power profiles too, but power-profiles-daemon would push out TLP: the panel offers them where it is
+network-manager
+bluez
+rfkill
+wireplumber
+pipewire-pulse
+x11-xserver-utils
+netcat-openbsd
+libgtk-3-bin
+pkexec
+nautilus
+# Flatpaks and snaps keep their passwords in it (config/xdg-desktop-portal)
+gnome-keyring
+# the bar's hover panels read its layout from the accessibility tree
+at-spi2-core
 # install/desktop.sh: the user folders' names, the launcher entries' cache
 xdg-user-dirs
 desktop-file-utils
@@ -112,6 +139,9 @@ cbonsai
 chafa
 # capture: which encoders the machine has (widgets/snap works without it)
 vainfo
+# `digitalis docs`: the pages as a site (they are plain text without it)
+python3-markdown-it
+python3-pygments
 
 [intel]
 # capture (widgets/snap): the Intel iGPU's VA-API encoder (H.264 / HEVC / AV1), so screen recordings

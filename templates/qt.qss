@@ -1,0 +1,137 @@
+/* DIGITALIS generated, mode {{mode}}. Edit templates/qt.qss in the repo.
+   Qt programs on Fusion in the desktop's shapes, as palette/gtk3-apps.css does for GTK 3: flat graphite,
+   1 px rules, 2 px corners on controls, 3 px on cards, the accent for what is on. Fusion drew raised
+   slabs, and its pages and tabs stood on the lightest grey. qt6ct sets it for a whole program, under
+   the sheets of the program's own widgets; a colour without a rule here comes from its palette
+   (templates/qt6ct-colors.conf). The signs are XPM: Qt reads SVG only with a plugin that may be missing. */
+
+QToolTip { background-color: {{overlay}}; color: {{fg}}; border: 1px solid {{border_strong}}; padding: 4px 8px; }
+
+/* buttons */
+QPushButton {
+  background-color: {{overlay}}; color: {{fg}};
+  border: 1px solid {{border_strong}}; border-radius: 2px; padding: 5px 14px; min-height: 16px;
+}
+QPushButton:hover { background-color: {{active}}; }
+QPushButton:pressed { background-color: {{surface}}; }
+QPushButton:focus { border-color: {{border_focus}}; }
+QPushButton:checked { background-color: {{primary_soft}}; border-color: {{primary_border}}; color: {{primary_text}}; }
+QPushButton:default { background-color: {{primary_fill}}; border-color: {{primary_fill}}; color: {{on_primary}}; }
+QPushButton:default:hover { background-color: {{primary_hover}}; border-color: {{primary}}; }
+QPushButton:default:focus { border-color: {{fg}}; }
+QPushButton:default:pressed { background-color: {{selection}}; border-color: {{primary}}; color: {{fg}}; }
+QPushButton:disabled, QPushButton:default:disabled { background-color: {{surface}}; border-color: {{border}}; color: {{muted}}; }
+QPushButton:flat { background-color: transparent; border-color: transparent; }
+QPushButton:flat:hover { background-color: {{active}}; }
+/* The screen share's lists. Hyprland's picker shortens a title to the button's width less 14,
+   which are Fusion's own edges, and its buttons ask for no height for their text. A normal
+   button's padding cuts off the ends of the title and the tails of its letters. */
+#MainPicker QScrollArea QPushButton { padding: 3px 6px; min-height: 20px; }
+/* a tool bar's button is only its sign until the pointer is on it; one that stands alone is a
+   button */
+QToolButton { background-color: transparent; color: {{fg}}; border: 1px solid transparent; border-radius: 2px; padding: 3px; }
+QToolButton[autoRaise="false"] { background-color: {{overlay}}; border-color: {{border_strong}}; }
+QTabBar QToolButton { background-color: {{bg}}; }
+QToolButton:hover { background-color: {{active}}; border-color: {{border_strong}}; }
+QToolButton:pressed { background-color: {{surface}}; border-color: {{border_strong}}; }
+QToolButton:focus { border-color: {{border_focus}}; }
+QToolButton:checked { background-color: {{primary_soft}}; border-color: {{primary_border}}; color: {{primary_text}}; }
+QToolButton:disabled { color: {{muted}}; }
+QToolButton[popupMode="1"], QToolButton[popupMode="2"] { padding-right: 16px; }
+QToolButton::menu-button { background-color: transparent; border: none; width: 16px; }
+QToolButton::menu-arrow, QToolButton::menu-indicator { image: url("{{home}}/.config/qt6ct/qss/digitalis-down.xpm"); width: 9px; height: 9px; }
+QToolButton::menu-indicator { subcontrol-origin: padding; subcontrol-position: center right; right: 3px; }
+
+/* fields */
+QLineEdit, QAbstractSpinBox, QComboBox {
+  background-color: {{surface}}; color: {{fg}};
+  border: 1px solid {{border_strong}}; border-radius: 2px; padding: 3px 8px; min-height: 18px;
+  selection-background-color: {{selection}}; selection-color: {{fg}};
+}
+QAbstractSpinBox { padding-right: 24px; }
+QComboBox { background-color: {{overlay}}; padding-right: 24px; }
+QComboBox:hover { background-color: {{active}}; }
+QComboBox:editable { background-color: {{surface}}; }
+QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus, QComboBox:on { border-color: {{primary}}; }
+QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled { background-color: {{bg_alt}}; border-color: {{border}}; color: {{muted}}; }
+/* the field inside a spin box or combo box has no edge of its own; one in a list stays in its
+   row */
+QAbstractSpinBox QLineEdit, QComboBox QLineEdit { border: none; padding: 0; min-height: 0; background-color: transparent; }
+QAbstractItemView QLineEdit { border-radius: 0; padding: 0 3px; min-height: 0; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+  subcontrol-origin: border; width: 20px; background-color: transparent; border: none; border-left: 1px solid {{border_strong}};
+}
+QAbstractSpinBox::up-button { subcontrol-position: top right; }
+QAbstractSpinBox::down-button { subcontrol-position: bottom right; }
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background-color: {{active}}; }
+QAbstractSpinBox::up-arrow { image: url("{{home}}/.config/qt6ct/qss/digitalis-up.xpm"); width: 9px; height: 9px; }
+QAbstractSpinBox::down-arrow, QComboBox::down-arrow { image: url("{{home}}/.config/qt6ct/qss/digitalis-down.xpm"); width: 9px; height: 9px; }
+QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: center right; width: 24px; border: none; }
+QComboBox QAbstractItemView { background-color: {{overlay}}; border: 1px solid {{border_strong}}; padding: 4px 0; }
+
+/* checks */
+QCheckBox, QRadioButton { spacing: 8px; }
+QCheckBox:disabled, QRadioButton:disabled { color: {{muted}}; }
+QCheckBox::indicator, QRadioButton::indicator, QGroupBox::indicator, QAbstractItemView::indicator {
+  width: 14px; height: 14px; background-color: {{surface}}; border: 1px solid {{border_strong}}; border-radius: 2px;
+}
+QRadioButton::indicator { border-radius: 8px; }
+QCheckBox::indicator:hover, QRadioButton::indicator:hover, QGroupBox::indicator:hover { border-color: {{muted}}; }
+QCheckBox::indicator:focus, QRadioButton::indicator:focus, QGroupBox::indicator:focus { border-color: {{border_focus}}; }
+QCheckBox::indicator:checked, QGroupBox::indicator:checked, QAbstractItemView::indicator:checked {
+  background-color: {{primary_fill}}; border-color: {{primary_fill}}; image: url("{{home}}/.config/qt6ct/qss/digitalis-check.xpm");
+}
+QCheckBox::indicator:indeterminate, QAbstractItemView::indicator:indeterminate { background-color: {{primary_fill}}; border-color: {{primary_fill}}; image: url("{{home}}/.config/qt6ct/qss/digitalis-dash.xpm"); }
+QRadioButton::indicator:checked { background-color: {{primary_fill}}; border-color: {{primary_fill}}; image: url("{{home}}/.config/qt6ct/qss/digitalis-dot.xpm"); }
+QCheckBox::indicator:checked:focus, QCheckBox::indicator:indeterminate:focus, QRadioButton::indicator:checked:focus, QGroupBox::indicator:checked:focus { border-color: {{fg}}; }
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled, QGroupBox::indicator:disabled { background-color: {{bg_alt}}; border-color: {{border}}; }
+QCheckBox::indicator:checked:disabled, QCheckBox::indicator:indeterminate:disabled, QRadioButton::indicator:checked:disabled { background-color: {{muted}}; border-color: {{muted}}; }
+
+/* bars and sliders */
+QProgressBar { background-color: {{border}}; border: none; border-radius: 2px; color: {{fg}}; text-align: center; }
+QProgressBar::chunk { background-color: {{primary_border}}; border-radius: 2px; }
+QSlider::groove:horizontal { height: 3px; background-color: {{border}}; }
+QSlider::groove:vertical { width: 3px; background-color: {{border}}; }
+QSlider::sub-page:horizontal, QSlider::add-page:vertical { background-color: {{primary}}; }
+QSlider::sub-page:horizontal:disabled, QSlider::add-page:vertical:disabled { background-color: {{muted}}; }
+QSlider::handle { background-color: {{fg_dim}}; border: 1px solid {{fg_dim}}; border-radius: 2px; width: 10px; height: 10px; }
+QSlider::handle:horizontal { margin: -5px 0; }
+QSlider::handle:vertical { margin: 0 -5px; }
+QSlider::handle:hover { background-color: {{fg}}; border-color: {{fg}}; }
+QSlider::handle:focus { border-color: {{border_focus}}; }
+QSlider::handle:disabled { background-color: {{muted}}; border-color: {{muted}}; }
+QScrollBar { background-color: transparent; border: none; }
+QScrollBar:vertical { width: 10px; }
+QScrollBar:horizontal { height: 10px; }
+QScrollBar::handle { background-color: {{border_strong}}; border-radius: 2px; margin: 2px; }
+QScrollBar::handle:vertical { min-height: 32px; }
+QScrollBar::handle:horizontal { min-width: 32px; }
+QScrollBar::handle:hover { background-color: {{muted}}; }
+QScrollBar::handle:pressed { background-color: {{primary}}; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background-color: transparent; }
+
+/* tabs and boxes */
+QTabWidget::pane { background-color: {{bg}}; border: 1px solid {{border}}; top: -1px; }
+QTabBar::tab { background-color: transparent; color: {{fg_dim}}; border: none; border-bottom: 2px solid transparent; padding: 6px 12px; }
+QTabBar::tab:hover { color: {{fg}}; border-bottom-color: {{border_strong}}; }
+QTabBar::tab:selected { color: {{primary_text}}; border-bottom-color: {{primary}}; }
+QTabBar::tab:disabled { color: {{muted}}; }
+QGroupBox { border: 1px solid {{border}}; border-radius: 3px; margin-top: 9px; padding-top: 9px; }
+QGroupBox::title { subcontrol-origin: margin; subcontrol-position: top left; left: 10px; padding: 0 4px; color: {{fg_dim}}; }
+
+/* lists */
+QAbstractItemView { selection-background-color: {{primary_soft}}; selection-color: {{fg}}; }
+QHeaderView::section {
+  background-color: {{bg_alt}}; color: {{fg_dim}}; border: none; border-right: 1px solid {{border}}; border-bottom: 1px solid {{border}}; padding: 4px 8px;
+}
+
+/* menus */
+QMenuBar { background-color: {{bg_alt}}; }
+QMenuBar::item { background-color: transparent; padding: 4px 8px; }
+QMenuBar::item:selected { background-color: {{active}}; }
+QMenu { background-color: {{overlay}}; color: {{fg}}; border: 1px solid {{border_strong}}; padding: 6px 0; }
+QMenu::item { background-color: transparent; border-left: 2px solid transparent; padding: 5px 24px 5px 12px; }
+QMenu::item:selected { background-color: {{primary_soft}}; border-left-color: {{primary}}; color: {{fg}}; }
+QMenu::item:disabled { color: {{muted}}; }
+QMenu::separator { height: 1px; background-color: {{border}}; margin: 5px 0; }

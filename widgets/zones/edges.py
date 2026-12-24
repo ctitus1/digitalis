@@ -1,36 +1,17 @@
-"""The cursor over the edges and corners zones resizes: a layer surface of our own, there to ask for it.
+"""The cursor over the edges and corners that zones resizes, and the surface that takes the press.
 
-Hyprland picks the cursor on a window's border itself, and only there: an edge's fan along an
-edge, a corner's within 15 px of a corner. Zones takes the press over (tiles.py, Zones.edge) so
-that an edge moves alone, a corner reaches a good way along each side, and a band inside the
-window is edge too; and there Hyprland's cursor is wrong or missing:
+Hyprland's border resize knows only corners, so tiles.py moves edges. Hyprland's cursor doesn't
+match that, and only the client under the pointer can ask for another one (cursor-shape-v1). So each
+screen has a transparent layer surface above its windows. Its input region is the rectangles of
+tiles.Scene.strips(), the rule that also decides a press. A held button keeps the pointer in the
+surface, so the cursor stays for the whole drag. Hyprland starts no resize there, and the app
+underneath gets no press.
 
-  while an edge is dragged   Hyprland shows a border's cursor only while no button is down, or
-                             during a resize of its own: the plain arrow, for the whole drag
-  above a title bar          the strip there resizes from the top here, and is outside what
-                             Hyprland calls the border (so is the lower half of the gap between
-                             two windows, one above the other: it belongs to the lower one's bar)
-  inside a window            the band along each side that is edge to grab (tiles.Leaf) is the
-                             app's as far as Hyprland knows
-  a corner                   ours is a quarter of each side long (tiles.CORNER)
+A menu over a gap keeps its clicks: see Edges.pointer().
 
-A cursor is only ever asked for by the client the pointer is in (cursor-shape-v1), and a button
-held down keeps the pointer in the surface it went down on. So there is a surface exactly where a
-press is ours (tiles.Scene.strips: the same rule that decides the press), and nowhere else:
-one transparent layer surface per monitor, above the windows, whose input region is those
-rectangles. The pointer enters it there, it asks for that edge's or corner's shape (Bibata's
-fans, the ones Hyprland asks for: n/s/e/w-resize and nw/ne/sw/se-resize), and a drag begun there
-keeps both until the button comes up. Hyprland starts no resize of its own from a layer surface,
-and the app under the band gets no press.
-
-The surface is one 1 x 1 px buffer stretched over the monitor (wp_viewporter): nothing to draw,
-no memory. A plain Wayland client in Python on its own connection and thread, as
-widgets/common/recursor.py is: GTK only attaches a buffer to a window it has something to draw
-in, and a window of nothing never maps.
-
-A menu that hangs over a gap must still get its clicks. Hyprland keeps the pointer in a menu that
-has grabbed it, so the pointer is then over a strip without having entered it: seen (Zones.tick
-tells where the pointer is), the strips are taken away until the pointer has left them.
+This is a Wayland client in plain Python with its own connection and thread, because GTK never maps
+a window that draws nothing. docs/decisions/0015-edge-cursors.md has the reasons and measurements.
+As a script, `edges.py X0,Y0,X1,Y1,SHAPE …` shows those strips until it is killed.
 """
 from __future__ import annotations
 
@@ -51,7 +32,7 @@ DEBUG = bool(os.environ.get("DIGITALIS_EDGES_DEBUG"))
 
 
 class Unsupported(Exception):
-    """The compositor lacks a protocol this needs: nothing to retry."""
+    """The compositor lacks a protocol that this needs. There is nothing to try again."""
 
 
 def _string(s: str) -> bytes:
@@ -60,50 +41,56 @@ def _string(s: str) -> bytes:
 
 
 class _Out:
-    """One monitor's surface."""
+    """The surface of one screen."""
 
     def __init__(self, wl_name: int, obj: int):
         self.wl_name, self.obj = wl_name, obj
         self.name: str | None = None
-        self.surface = self.layer = self.viewport = 0
+        self.surface = self.layer = self.viewport = self.hypr = 0
         self.size: tuple | None = None          # as configured
         self.mapped = False
-        self.rects: list[tuple] = []            # (x0, y0, x1, y1, shape) in the surface's own pixels
+        self.rects: list[tuple] = []            # (x0, y0, x1, y1, shape) in surface pixels
         self.sent: list[tuple] | None = None
 
 
+# WORKAROUND(hyprland 0.53, docs/decisions/0015-edge-cursors.md): Hyprland resizes only by a corner,
+# and shows the cursor for that. Zones moves single edges, so this sets the cursor for them.
 class Edges(threading.Thread):
     def __init__(self, log=lambda *a: None):
         super().__init__(daemon=True, name="edges")
         self.log = log
         self.lock = threading.Lock()
-        self.want: tuple[list, list] | None = None   # (strips in layout pixels, monitors) to apply
+        self.want: tuple[list, list] | None = None   # (strips in layout pixels, screens), to apply next
         self.strips: list[tuple] = []
         self.rd, self.wr = os.pipe()
-        os.set_blocking(self.wr, False)              # a nudge to the connection's thread: never waited on
-        self.outs: dict[int, _Out] = {}              # by wl_output object
-        self.inside: _Out | None = None              # the surface the pointer is in
+        # wake() must never block its caller.
+        os.set_blocking(self.wr, False)
+        self.outs: dict[int, _Out] = {}              # by the ID of the wl_output
+        self.inside: _Out | None = None              # the surface that the pointer is in
         self.serial = 0
         self.pos = (0.0, 0.0)
         self.shape: str | None = None
-        self.held = 0                                # buttons down on us
-        self.off = False                             # taken away for a menu (see the top)
+        self.held = 0                                # buttons held down in it
+        self.off = False                             # taken away for a menu (pointer)
         self.miss = 0
         self.last_p: tuple | None = None
-        self.shown: list | None = None               # the strips the surfaces have, and since when
+        self.shown: list | None = None               # the strips that the surfaces have, and since when
         self.shown_at = 0.0
         self.ok = False
 
     # ── from other threads ────────────────────────────────────────────────────────────────────
     def set(self, strips: list[tuple], mons: list[dict]) -> None:
-        """The strips to show, in layout pixels, and the monitors they are on."""
+        """Set the strips to show, in layout pixels, and the screens. Any thread may call this."""
         with self.lock:
             self.want = (list(strips), [(m["name"], m["x"], m["y"]) for m in mons])
         self.wake(b"s")
 
     def pointer(self, p: tuple | None) -> None:
-        """Where the pointer is now (every tick). Over a strip, moving, and not in our surface: a
-        menu (or a drag begun elsewhere) holds it; the strips go until it has left them."""
+        """Say where the pointer is. Zones calls this at each look, on the main loop.
+
+        If the pointer moves over a strip and isn't in the surface, a menu has grabbed it, or a drag
+        that began elsewhere. Then the strips go until the pointer has left them.
+        """
         if p is None or not self.ok:
             return
         over = any(x0 <= p[0] < x1 and y0 <= p[1] < y1 for x0, y0, x1, y1, _s in self.strips)
@@ -114,7 +101,8 @@ class Edges(threading.Thread):
                 self.wake(b"r")
             return
         if time.monotonic() - self.shown_at < 0.2 or self.shown is not self.strips:
-            self.miss = 0                           # not there yet, or only just: the pointer cannot have entered
+            # The surfaces had no time yet for the pointer to enter them.
+            self.miss = 0
         elif over and moved and self.inside is None:
             self.miss += 1
             if self.miss >= 2:
@@ -129,17 +117,19 @@ class Edges(threading.Thread):
         try:
             os.write(self.wr, what)
         except BlockingIOError:
-            pass                                     # (a wake-up is waiting already; or nobody reads: no connection)
+            pass                                     # a wake-up waits already, or there is no connection
 
     def live(self) -> bool:
-        """The strips are there to take a press."""
+        """Return whether the strips are there to take a press."""
         return self.ok and not self.off and self.shown is self.strips and bool(self.strips)
 
     # ── the connection ────────────────────────────────────────────────────────────────────────
     def run(self) -> None:
-        """Connected for good: a connection that drops is made again (5 s later, then less often
-        while it keeps failing, up to a minute); a compositor without the protocols this needs is
-        said once, and left at that."""
+        """Stay connected as long as the process runs.
+
+        A lost connection is made again after 5 s, and less often up to once a minute while it
+        fails. If the compositor lacks a protocol, that is logged once and the thread ends.
+        """
         pause = 5.0
         while True:
             began = time.monotonic()
@@ -153,7 +143,8 @@ class Edges(threading.Thread):
             except Unsupported as e:
                 self.log(f"edges: {e}: the edges keep Hyprland's own cursors")
                 return
-            except Exception as e:  # noqa: BLE001 - without it the edges still resize: only the cursor is Hyprland's again
+            # Without this, edges still resize. Only the cursor is Hyprland's again.
+            except Exception as e:  # noqa: BLE001
                 self.log("edges:", repr(e))
             self.ok, self.inside, self.held = False, None, 0
             try:
@@ -197,6 +188,9 @@ class Edges(threading.Thread):
             raise Unsupported("the compositor has no " + ", ".join(missing))
         self.comp, self.shm = self.bind("wl_compositor", 4), self.bind("wl_shm", 1)
         self.shell, self.viewporter = self.bind("zwlr_layer_shell_v1", 1), self.bind("wp_viewporter", 1)
+        self.hyprs = 0                                                    # without it, the surface is blended into each frame
+        if self.globals.get("hyprland_surface_manager_v1", (0, 0))[1] >= 2:
+            self.hyprs = self.bind("hyprland_surface_manager_v1", 2)
         shapes, seat = self.bind("wp_cursor_shape_manager_v1", 1), self.bind("wl_seat", 5)
         self.wl_pointer = self.new(self.on_pointer)
         self.send(seat, 0, struct.pack("<I", self.wl_pointer))            # wl_seat.get_pointer
@@ -204,7 +198,7 @@ class Edges(threading.Thread):
         self.send(shapes, 1, struct.pack("<II", self.device, self.wl_pointer))
         fd = os.memfd_create(NS, os.MFD_CLOEXEC)
         try:
-            os.ftruncate(fd, 4)                                           # one pixel of zeroes: transparent
+            os.ftruncate(fd, 4)                                           # one transparent pixel
             pool, self.buffer = self.new(), self.new()
             self.send(self.shm, 0, struct.pack("<Ii", pool, 4), (fd,))    # create_pool
         finally:
@@ -245,7 +239,7 @@ class Edges(threading.Thread):
 
     def add_output(self, name: int, ver: int) -> None:
         if ver < 4:
-            return                                                        # no name to tell it by
+            return                                                        # before version 4 it has no name
         o = _Out(name, 0)
         o.obj = self.bind("wl_output", 4, lambda op, p, o=o: self.on_output(o, op, p), name, ver)
         self.outs[o.obj] = o
@@ -259,11 +253,15 @@ class Edges(threading.Thread):
             self.send(self.comp, 0, struct.pack("<I", o.surface))         # create_surface
             o.viewport = self.new()
             self.send(self.viewporter, 1, struct.pack("<II", o.viewport, o.surface))
+            if self.hyprs:
+                o.hypr = self.new()
+                self.send(self.hyprs, 0, struct.pack("<II", o.hypr, o.surface))   # get_hyprland_surface
+                self.unseen(o)
             o.layer = self.new(lambda op, p, o=o: self.on_layer(o, op, p))
             self.send(self.shell, 0, struct.pack("<IIII", o.layer, o.surface, o.obj, LAYER_TOP) + _string(NS))
-            self.send(o.layer, 0, struct.pack("<II", 0, 0))               # set_size: the anchors give it
+            self.send(o.layer, 0, struct.pack("<II", 0, 0))               # set_size: from the anchors
             self.send(o.layer, 1, struct.pack("<I", 15))                  # set_anchor: all four edges
-            self.send(o.layer, 2, struct.pack("<i", -1))                  # set_exclusive_zone: under the bar too
+            self.send(o.layer, 2, struct.pack("<i", -1))                  # set_exclusive_zone: also under the bar
             self.region(o, [])                                            # no input until there are strips
             self.send(o.surface, 6)                                       # commit: asks for the configure
 
@@ -278,7 +276,7 @@ class Edges(threading.Thread):
                 self.send(o.surface, 1, struct.pack("<Iii", self.buffer, 0, 0))   # attach
                 o.mapped = True
             self.send(o.surface, 6)
-            self.apply()                                                  # its strips, now that it has a size
+            self.apply()                                                  # its strips, which need the size
         elif op == 1:                                                     # closed
             self.drop(o)
 
@@ -286,12 +284,26 @@ class Edges(threading.Thread):
         if o.layer:
             self.send(o.layer, 7)
             self.send(o.viewport, 0)
+            if o.hypr:
+                self.send(o.hypr, 1)
             self.send(o.surface, 0)
             self.handlers.pop(o.layer, None)
         self.handlers.pop(o.obj, None)
         self.outs.pop(o.obj, None)
         if self.inside is o:
             self.inside, self.held = None, 0
+
+    def unseen(self, o: _Out) -> None:
+        """Tell Hyprland that no part of the surface is visible, so that it isn't blended.
+
+        The region is in buffer pixels and lies outside the one pixel. An empty one would mean that
+        nothing was said.
+        """
+        rg = self.new()
+        self.send(self.comp, 1, struct.pack("<I", rg))                    # create_region
+        self.send(rg, 1, struct.pack("<iiii", 1, 1, 1, 1))
+        self.send(o.hypr, 2, struct.pack("<I", rg))                       # set_visible_region
+        self.send(rg, 0)
 
     def region(self, o: _Out, rects: list[tuple]) -> None:
         rg = self.new()
@@ -325,10 +337,10 @@ class Edges(threading.Thread):
             state = struct.unpack_from("<IIII", p)[3]
             self.held = self.held + 1 if state == BTN_PRESSED else max(0, self.held - 1)
             if not self.held:
-                self.apply()                                              # what changed meanwhile, and the shape here now
+                self.apply()                                              # what changed meanwhile, and the shape for here
 
     def ask(self) -> None:
-        """The shape of the strip the pointer is in (the one a drag began in, while it lasts)."""
+        """Ask for the shape of the strip that the pointer is in. During a drag it stays."""
         o = self.inside
         if not o:
             return
@@ -396,7 +408,7 @@ class Edges(threading.Thread):
             if obj == 1:
                 if op == 0:                                               # wl_display.error
                     raise OSError("Wayland protocol error: " + p[12:].split(b"\0")[0].decode(errors="replace"))
-                if op == 1:                                               # delete_id: free to use again
+                if op == 1:                                               # delete_id: the ID is free again
                     i = struct.unpack_from("<I", p)[0]
                     if i not in self.handlers:
                         self.free.append(i)
@@ -411,7 +423,7 @@ class Edges(threading.Thread):
             self.dispatch(None)
 
 
-if __name__ == "__main__":                       # edges.py X0,Y0,X1,Y1,SHAPE ...: those strips, until killed
+if __name__ == "__main__":
     import sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from place import hj

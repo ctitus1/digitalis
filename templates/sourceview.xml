@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- DIGITALIS generated, mode {{mode}}. Edit templates/sourceview.xml in the repo.
+     The editor's text in Text Editor, gedit and other GtkSourceView programs, coloured as Neovim is
+     (templates/nvim-digitalis.lua): keywords in the accent, values in its palest tint, names in graphite. -->
+<style-scheme id="digitalis" name="Digitalis" version="1.0">
+  <author>Digitalis</author>
+  <description>The desktop's colours</description>
+  <metadata><property name="variant">dark</property></metadata>
+
+  <style name="text"                       foreground="{{fg}}" background="{{bg}}"/>
+  <style name="selection"                  foreground="{{fg}}" background="{{selection}}"/>
+  <style name="selection-unfocused"        foreground="{{fg}}" background="{{active}}"/>
+  <style name="cursor"                     foreground="{{primary}}"/>
+  <style name="secondary-cursor"           foreground="{{muted}}"/>
+  <style name="current-line"               background="{{surface}}"/>
+  <style name="line-numbers"               foreground="{{muted}}" background="{{bg}}"/>
+  <style name="current-line-number"        foreground="{{fg}}" background="{{surface}}"/>
+  <style name="draw-spaces"                foreground="{{faint}}"/>
+  <style name="right-margin"               foreground="{{border}}" background="{{border}}"/>
+  <style name="background-pattern"         background="{{bg_alt}}"/>
+  <style name="bracket-match"              foreground="{{fg}}" background="{{active}}" bold="true"/>
+  <style name="bracket-mismatch"           foreground="{{error}}" background="{{error_soft}}"/>
+  <style name="search-match"               foreground="{{on_primary}}" background="{{primary_fill}}"/>
+  <style name="snippet-focus"              background="{{active}}"/>
+
+  <style name="def:comment"                foreground="{{fg_dim}}" italic="true"/>
+  <style name="def:shebang"                foreground="{{fg_dim}}"/>
+  <style name="def:doc-comment-element"    foreground="{{primary_text}}"/>
+  <style name="def:string"                 foreground="{{primary_hi}}"/>
+  <style name="def:special-char"           foreground="{{primary_text}}"/>
+  <style name="def:number"                 foreground="{{primary_hi}}"/>
+  <style name="def:floating-point"         foreground="{{primary_hi}}"/>
+  <style name="def:boolean"                foreground="{{primary_hi}}"/>
+  <style name="def:constant"               foreground="{{primary_hi}}"/>
+  <style name="def:special-constant"       foreground="{{primary_hi}}"/>
+  <style name="def:identifier"             foreground="{{fg}}"/>
+  <style name="def:function"               foreground="{{fg}}" bold="true"/>
+  <style name="def:builtin"                foreground="{{primary_text}}"/>
+  <style name="def:keyword"                foreground="{{primary_text}}"/>
+  <style name="def:statement"              foreground="{{primary_text}}"/>
+  <style name="def:operator"               foreground="{{fg_dim}}"/>
+  <style name="def:type"                   foreground="{{primary_hi}}"/>
+  <style name="def:preprocessor"           foreground="{{primary_text}}"/>
+  <style name="def:heading"                foreground="{{primary_text}}" bold="true"/>
+  <style name="def:emphasis"               italic="true"/>
+  <style name="def:strong-emphasis"        bold="true"/>
+  <style name="def:inline-code"            foreground="{{primary_hi}}"/>
+  <style name="def:preformatted-section"   foreground="{{primary_hi}}"/>
+  <style name="def:list-marker"            foreground="{{primary_text}}"/>
+  <style name="def:link-text"              foreground="{{primary_text}}"/>
+  <style name="def:link-destination"       foreground="{{fg_dim}}" underline="single"/>
+  <style name="def:net-address"            foreground="{{primary_text}}" underline="single"/>
+  <style name="def:underlined"             underline="single"/>
+  <style name="def:insertion"              foreground="{{primary_text}}"/>
+  <style name="def:deletion"               foreground="{{error}}"/>
+  <style name="def:note"                   foreground="{{primary_text}}" bold="true"/>
+  <style name="def:warning"                foreground="{{warn}}"/>
+  <style name="def:error"                  foreground="{{error}}"/>
+  <style name="diff:added-line"            foreground="{{primary_text}}"/>
+  <style name="diff:removed-line"          foreground="{{error}}"/>
+  <style name="diff:changed-line"          foreground="{{warn}}"/>
+  <style name="diff:location"              foreground="{{fg_dim}}"/>
+</style-scheme>

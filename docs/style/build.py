@@ -65,7 +65,7 @@ for mode, t in pal["mode"].items():
                    [f"n{i}" for i in range(1, 13)] + [f"a{i}" for i in range(1, 13)]}
 
 data = {"modes": pal["mode"], "fonts": pal["fonts"], "contrast": contrast, "oklch": oklch,
-        "art": {mode: art(mode) for mode in pal["mode"]}, "default": pal["meta"]["default_mode"]}
+        "art": {mode: art(mode) for mode in pal["mode"]}, "roles": pb.SPEC["roles"], "default": pal["meta"]["default_mode"]}
 html = (HERE / "template.html").read_text().replace("/*@PALETTE@*/null", json.dumps(data, ensure_ascii=False))
 (HERE / "index.html").write_text(html)
 print("wrote", HERE / "index.html")

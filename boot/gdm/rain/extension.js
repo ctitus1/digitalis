@@ -1,21 +1,19 @@
 // DIGITALIS · the code rain keeps falling behind the login screen (GDM greeter only).
 //
-// The login screen's backdrop is a still: the boot splash's first frame, set through the greeter's
-// dconf (com.ubuntu.login-screen) on #lockDialogGroup, which spans every monitor. This lays the
-// same picture over it as sprites, one layer per monitor at that monitor's own size and scale (the
-// backdrop fade, then one actor per stream, exactly the strips and the starting state plymouth has,
-// and on a wider screen the extra columns plymouth adds), at the very bottom of that group, under
-// the sign-in dialog, and steps them 25 times a second with the splash's rules (sim.js). Nothing
-// else is touched. The extension's stylesheet (stylesheet.css, from boot/gdm/gdm.css) styles the
-// prompt; GNOME Shell loads it with the extension and drops it with it.
+// The backdrop is a still, the boot splash's first frame, set in the greeter's dconf
+// (com.ubuntu.login-screen) on #lockDialogGroup, which spans every monitor. This extension lays the
+// same picture over it as sprites, under the sign-in dialog: a layer for each monitor at its own size
+// and scale, with the backdrop's fade and an actor for each stream. The strips and the first state
+// are plymouth's, and sim.js has its rules. stylesheet.css (from boot/gdm/gdm.css) styles the prompt.
+// GNOME Shell loads and drops it with the extension.
 //
-// Fail-safe by construction: every entry point is wrapped, and an error in the rain tears down
-// the rain alone, which leaves the still exactly as it was. The layers are not reactive and sit
-// below every other child, so they cannot cover or catch input meant for the dialog. The rain plays
-// for as long as the login screen is up and ends with the greeter when a session starts.
+// Nothing here may break the login. Every entry point is wrapped, and an error in the rain removes
+// only the rain, which leaves the still. The layers are not reactive and lie below every other child,
+// so they can't cover the dialog or catch its input.
 //
-// It also gives the sign-in panel the desktop's window shadow (shadow.js), on its own: either part
-// failing leaves the other alone.
+// shadow.js gives the sign-in panel its window shadow. Rain and shadow fail separately.
+//
+// Design: docs/decisions/0018-boot-and-login-frame.md
 
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -27,8 +25,8 @@ import {PanelShadow} from './shadow.js';
 import {Sim} from './sim.js';
 
 const REF_W = 2560, REF_H = 1600;
-// With no frame painted for this long the screens are off (mutter stops painting a monitor in
-// power save) or nothing shows the rain: it stops stepping until the next frame is painted.
+// If no frame was painted for this long, the screens are off (mutter doesn't paint a monitor in
+// power save) or nothing shows the rain. Then it stops until the next painted frame.
 const IDLE_US = 1000 * 1000;
 
 export default class DigitalisRain extends Extension {
@@ -52,7 +50,7 @@ export default class DigitalisRain extends Extension {
                 this._unbuild();
                 this._build();
             }));
-            // a painted frame means a screen is on and shows the stage: the rain steps while frames come
+            // A painted frame means that a screen is on and shows the stage.
             this._paintedAt = GLib.get_monotonic_time();
             this._paintId = global.stage.connect('after-paint', () => {
                 this._paintedAt = GLib.get_monotonic_time();
@@ -95,7 +93,7 @@ export default class DigitalisRain extends Extension {
         }
     }
 
-    // Run part of the rain; any error ends the rain for good (the still shows), and nothing else.
+    // Run a part of the rain. Any error ends the rain for good, and nothing else.
     _rain(fn) {
         if (this._rainOff)
             return;
@@ -107,7 +105,7 @@ export default class DigitalisRain extends Extension {
             try {
                 this._stopRain();
             } catch (_e) {
-                // nothing left to do: the still is what shows
+                // the still shows
             }
         }
     }
@@ -141,8 +139,8 @@ export default class DigitalisRain extends Extension {
             const name = `rain${String(v).padStart(2, '0')}.png`;
             this._styles.push(`background-image: ${this._url(name)}; background-size: cover;`);
         }
-        // #lockDialogGroup spans all monitors (screenShieldGroup is bound to the whole stage): one
-        // layer on each, so none is a stretched slice of another's picture
+        // #lockDialogGroup spans all monitors. A layer for each keeps the picture from being
+        // stretched.
         monitors.forEach((mon, i) => {
             const layer = this._layer(mon);
             this._layers.push(layer);
@@ -153,8 +151,8 @@ export default class DigitalisRain extends Extension {
 
     _layer(mon) {
         const d = this._data;
-        // one reference pixel in stage units: the picture is drawn for 2560x1600 device pixels and
-        // fitted to the monitor as plymouth fits it
+        // u is one reference pixel in stage units. The picture is drawn for 2560x1600 device pixels
+        // and fitted to the monitor as plymouth fits it.
         const stScale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const monScale = stScale > 1 ? 1 : global.display.get_monitor_scale(mon.index);
         const fit = Math.min(mon.width * monScale / REF_W, mon.height * monScale / REF_H);
@@ -174,7 +172,8 @@ export default class DigitalisRain extends Extension {
             layer.actor.add_child(s.actor);
             this._place(layer, s);
         }
-        // Shell may destroy the group first (the greeter ending): the timer must not outlive the layers
+        // GNOME Shell can destroy the group first, when the greeter ends. The timer must not
+        // outlive the layers.
         layer.actor.connect('destroy', () => {
             const i = this._layers.indexOf(layer);
             if (i >= 0)
@@ -185,14 +184,11 @@ export default class DigitalisRain extends Extension {
         return layer;
     }
 
-    // Above the redraw (Clutter's is HIGH_IDLE + 50), below input and D-Bus. At idle priority it
-    // stalled 200-490 ms at a time while a modifier key was pressed: Shell's caps-lock warning
-    // eases its height for 200 ms on every modifier change, even when it is hidden, and at 240 Hz
-    // the redraws that keeps due left an idle-priority timer no turn (measured on the real login
-    // screen: the main loop stayed free, the rain's steps and frames stopped).
-    // It stops itself once no frame has been painted for IDLE_US: the greeter left idle fades out and
-    // the monitors go into power save, and the rain stood stepping all night under them. The next
-    // painted frame (any redraw: the monitors waking, a key) starts it again.
+    // Start the timer that steps the rain.
+    //
+    // Its priority is above the redraw (HIGH_IDLE + 50) and below input and D-Bus. At idle priority
+    // the rain stalls for up to half a second at a modifier key: GNOME Shell then eases its
+    // caps-lock warning, and at 240 Hz those redraws leave an idle timer no turn.
     _startTimer() {
         if (this._timer || !this._layers.length)
             return;
@@ -222,8 +218,8 @@ export default class DigitalisRain extends Extension {
         }
     }
 
-    // A stream's actor is allocated once at the top of its layer and moved by its transform:
-    // translation only repaints, where y relaid out the layer on every step.
+    // A stream's actor is allocated once, at the top of its layer. translation_y only repaints it,
+    // while a change of y would lay out the whole layer at every step.
     _place(layer, s) {
         const a = s.actor;
         if (s.shown !== s.v) {

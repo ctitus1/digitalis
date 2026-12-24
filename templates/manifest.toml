@@ -1,137 +1,774 @@
 # DIGITALIS template manifest: src (in templates/) -> out
 # @current = ~/.config/digitalis/current (includable fragments)
-# Anything written outside @current is a whole generated file; the first
-# overwrite of a pre-existing non-Digitalis file leaves a .pre-digitalis backup
+# Any other target is a whole generated file. The first overwrite of a file that isn't Digitalis's
+# leaves a .pre-digitalis backup
 # (every template carries DIGITALIS in its first lines: that is how ours are told apart).
-# btop's own btop.conf is not rendered: bin/digitalis patches two lines in it (apply_btop).
+# about: what the file is for, in docs/reference/files.md (python3 tools/docs write fills the page).
+# btop's own btop.conf is not rendered: apply_btop in lib/digitalis/looks.py patches two lines in it.
 
 [[t]]
 src = "hyprland-colors.conf"
 out = "@current/hyprland.conf"
+about = "Colours and borders of Hyprland"
 [[t]]
 src = "hyprlock-colors.conf"
 out = "@current/hyprlock.conf"
+about = "Colours of hyprlock, the last fallback of the lock screen"
 [[t]]
 src = "waybar-colors.css"
 out = "@current/waybar.css"
+about = "Colours of the bar"
 [[t]]
 src = "ghostty"
 out = "~/.config/ghostty/config"
+about = "Ghostty: colours, font, padding and keys"
 [[t]]
 src = "ghostty-trail.glsl"
 out = "@current/ghostty-trail.glsl"
+about = "The trail behind Ghostty's cursor"
 [[t]]
-# the focused terminal's frame pacing while the smear runs (the ghostty-smear include loads it)
+# the focused terminal's frame pacing while the smear runs; the ghostty-smear include loads it
 src = "ghostty-pace.css"
 out = "@current/ghostty-pace.css"
+about = "How often the terminal in front is drawn while the trail is on"
 [[t]]
-# the "default" cursor theme, for apps that are told no theme by name (Steam's runtime)
+# the "default" cursor theme, for apps that are told no theme's name (Steam's runtime)
 src = "cursor-default.theme"
 out = "~/.icons/default/index.theme"
+about = "The pointer, for apps that aren't told one by name, such as Steam"
 [[t]]
-# Claude Code reloads ~/.claude/themes live: its spinner ("thinking") and accents follow the mode
+# Claude Code reloads ~/.claude/themes live, so its spinner and accents follow the mode
 src = "claude-theme.json"
 out = "~/.claude/themes/digitalis.json"
+about = "Claude Code: spinner, prompts and suggestions. It picks up a change as it runs"
 [[t]]
 src = "kitty.conf"
 out = "~/.config/kitty/kitty.conf"
+about = "kitty: colours, font, padding and keys"
 [[t]]
 src = "hud.css"
 out = "@current/hud.css"
+about = "The system console and the bar's panels"
 [[t]]
-# every menu's card (widgets/menu, widgets/keys)
 src = "menu.css"
 out = "@current/menu.css"
+about = "The menus and the cheat sheet"
+[[t]]
+src = "wall-manager.css"
+out = "@current/wall-manager.css"
+about = "The wallpaper manager"
 [[t]]
 src = "fzf.sh"
 out = "@current/fzf.sh"
+about = "Colours for fzf, bat, eza and what zsh highlights as you type"
 [[t]]
 src = "shaders/crt.frag"
 out = "@current/shaders/crt.frag"
+about = "The screen effect CRT"
 [[t]]
 src = "shaders/phosphor.frag"
 out = "@current/shaders/phosphor.frag"
+about = "The screen effect Bloom"
 [[t]]
 src = "shaders/chroma.frag"
 out = "@current/shaders/chroma.frag"
+about = "The screen effect Chromatic"
 [[t]]
 src = "shaders/glitch.frag"
 out = "@current/shaders/glitch.frag"
+about = "The screen effect Glitch"
 [[t]]
 src = "mako"
 out = "~/.config/mako/config"
+about = "Notifications"
 [[t]]
 src = "starship.toml"
 out = "~/.config/starship.toml"
+about = "The shell's prompt"
 with = { prompt_palette = "digitalis" }
 [[t]]
-# the prompt for Ghostty and kitty: colours by palette slot, so printed prompts follow the mode
+# the prompt for Ghostty and kitty, with palette slots, so that printed prompts follow the mode
 src = "starship.toml"
 out = "@current/starship-slots.toml"
+about = "The prompt for Ghostty and kitty, in colours by number, so that printed ones follow the mode"
 with = { prompt_palette = "digitalis_slots" }       # `with`: tokens for this one output (may use tokens)
 [[t]]
 src = "btop.theme"
 out = "~/.config/btop/themes/digitalis.theme"
+about = "btop's colours"
 [[t]]
 src = "cava"
 out = "~/.config/cava/config"
+about = "cava, the visualiser in a terminal"
 [[t]]
 src = "mangohud.conf"
 out = "~/.config/MangoHud/MangoHud.conf"
+about = "The readings over a game"
 [[t]]
 src = "gtk.css"
 out = "~/.config/gtk-3.0/gtk.css"
+about = "What GTK 3 apps add to their theme"
 [[t]]
-src = ["gtk.css", "gtk4-vars.css"]     # a list is concatenated
+src = ["gtk.css", "gtk4-vars.css", "gtk4-apps.css"]     # a list is concatenated
 out = "~/.config/gtk-4.0/gtk.css"
+about = "GTK 4 and libadwaita apps"
 [[t]]
 src = "gtk4-settings.ini"
 out = "~/.config/gtk-4.0/settings.ini"
+about = "Letters on whole pixels in GTK 4 apps, so that thin strokes stay visible at a scale such as 1.25"
+[[t]]
+src = "sourceview.xml"
+out = "~/.local/share/gtksourceview-5/styles/digitalis.xml"
+about = "Text colours in Text Editor"
+[[t]]
+src = "sourceview.xml"
+out = "~/.local/share/gtksourceview-4/styles/digitalis.xml"
+about = "The same for editors on GTK 3"
+[[t]]
+src = "sourceview.xml"
+out = "~/.local/share/libgedit-gtksourceview-300/styles/digitalis.xml"
+about = "The same for gedit"
+[[t]]
+src = "qt.qss"
+out = "~/.config/qt6ct/qss/digitalis.qss"
+about = "The shapes of Qt apps"
+[[t]]
+src = "qt-up.xpm"
+out = "~/.config/qt6ct/qss/digitalis-up.xpm"
+about = "Its small arrow up"
+[[t]]
+src = "qt-down.xpm"
+out = "~/.config/qt6ct/qss/digitalis-down.xpm"
+about = "Its small arrow down"
+[[t]]
+src = "qt-check.xpm"
+out = "~/.config/qt6ct/qss/digitalis-check.xpm"
+about = "Its tick"
+[[t]]
+src = "qt-dash.xpm"
+out = "~/.config/qt6ct/qss/digitalis-dash.xpm"
+about = "Its dash, for a box that is half ticked"
+[[t]]
+src = "qt-dot.xpm"
+out = "~/.config/qt6ct/qss/digitalis-dot.xpm"
+about = "Its dot, for the one picked of several"
 [[t]]
 src = "qt6ct-colors.conf"
 out = "~/.config/qt6ct/colors/digitalis.conf"
+about = "The colours of Qt apps"
 [[t]]
 src = "fastfetch.jsonc"
 out = "~/.config/fastfetch/config.jsonc"
+about = "The greeting in a new terminal"
 with = { c_primary = "2;{{primary|ansi}}", c_fill = "2;{{primary_fill|ansi}}", c_text = "2;{{primary_text|ansi}}", c_hi = "2;{{primary_hi|ansi}}", c_warn = "2;{{warn|ansi}}", c_error = "2;{{error|ansi}}", c_fg = "2;{{fg|ansi}}", c_dim = "2;{{fg_dim|ansi}}", c_muted = "2;{{muted|ansi}}", c_rule = "2;{{border_strong|ansi}}", theme_row = '{ "type": "custom", "key": "THEME", "format": "\u001b[38;2;{{primary_text|ansi}}m{{glyph}} {{label}}" },' }
 [[t]]
-# the greeting for Ghostty and kitty: every colour by palette slot, as the prompt (see templates/ghostty),
-# so all of it follows a mode switch. It leaves out the mode's name: printed text can't change
+# The greeting for Ghostty and kitty, with palette slots (templates/ghostty), so that all of it
+# follows a mode switch. It leaves out the mode's name, because printed text can't change.
 src = "fastfetch.jsonc"
 out = "@current/fastfetch-slots.jsonc"
+about = "The greeting for Ghostty and kitty, in colours by number. It leaves the mode's name out, because printed words can't change"
 with = { c_primary = "5;23", c_fill = "5;17", c_text = "5;18", c_hi = "5;21", c_warn = "5;19", c_error = "5;20", c_fg = "5;15", c_dim = "5;7", c_muted = "5;244", c_rule = "5;238", theme_row = "" }
 [[t]]
 src = "nvim-digitalis.lua"
 out = "~/.config/nvim/colors/digitalis.lua"
+about = "Neovim's colours"
 [[t]]
-# loads the colours above when Neovim starts, unless your own config already picked a colorscheme
+# loads the colours above when Neovim starts, unless your own config has picked a colorscheme
 src = "nvim-plugin.lua"
 out = "~/.config/nvim/plugin/digitalis.lua"
+about = "Puts them on when Neovim starts, unless your own settings picked others"
 [[t]]
 src = "hypr-env.conf"
 out = "@current/env.conf"
+about = "The session's environment"
 [[t]]
 src = "waybar-style.css"
 out = "~/.config/waybar/style.css"
+about = "The bar's shapes and spacing"
 
 [[t]]
 src = "waybar-config.jsonc"
 out = "~/.config/waybar/config.jsonc"
+about = "What stands on the bar, and what a click does"
 [[t]]
 src = "qt6ct.conf"
 out = "~/.config/qt6ct/qt6ct.conf"
+about = "Qt's style, icons and fonts"
 [[t]]
 src = "hypr-plugins.conf"
 out = "@current/plugins.conf"
+about = "The title bars"
 [[t]]
-# capture overlay (widgets/snap): toolbar, size chip, recording chip
 src = "snap.css"
 out = "@current/snap.css"
+about = "The capture toolbar"
 [[t]]
-# Terminator (installed alongside, for its habits): colours and title strips; keys stay Terminator's
+# Terminator's colours and title strips; its keys stay its own
 src = "terminator"
 out = "~/.config/terminator/config"
+about = "Terminator's colours. Its keys stay its own"
 [[t]]
-# what "sans-serif", "system-ui" and "monospace" mean on this desktop (web pages, toolkit defaults)
+# Rhythmbox: a plugin lays this sheet over the GTK theme. Rhythmbox enables the plugin the first
+# time it sees it. The sheet only names the theme's colours, so a running Rhythmbox follows the
+# mode.
+src = "rhythmbox.css"
+out = "@current/rhythmbox.css"
+about = "Rhythmbox, over its GTK theme"
+[[t]]
+src = "rhythmbox-plugin.py"
+out = "~/.local/share/rhythmbox/plugins/digitalis/digitalis.py"
+about = "The Rhythmbox plugin that loads it and adds the volume slider"
+[[t]]
+src = "rhythmbox.plugin"
+out = "~/.local/share/rhythmbox/plugins/digitalis/digitalis.plugin"
+about = "The plugin's name and description"
+[[t]]
+# what "sans-serif", "system-ui" and "monospace" mean here, for web pages and toolkits
 src = "fontconfig.conf"
 out = "~/.config/fontconfig/conf.d/50-digitalis.conf"
+about = "What sans-serif, system-ui and monospace mean, in web pages too"
+
+# ── files written without a template ─────────────────────────────────────────
+# For docs/reference/files.md and docs/develop/messages.md, and for whoever asks `tools/docs json files PATH`.
+# tests/session/test_files.py logs in and fails if a file turns up that is neither here nor above.
+#   place  kept (settings and data) | current | config | elsewhere | shared (another program's own file, a line or two of it)
+#          linked (into the repository) | system (outside the home folder) | cache | runtime
+#   to     where a link leads, in the repository. `digitalis doctor` looks
+#   by     what writes it. The name must occur in there
+#   path   @run = $XDG_RUNTIME_DIR/digitalis. * is any name
+[[file]]
+place = "kept"
+path = "~/.config/digitalis/state.json"
+by = "lib/digitalis/state.py"
+about = "The settings: mode, wallpaper, effects, gaps, lighting, idle times, screens, GPUs"
+[[file]]
+place = "kept"
+path = "~/.config/digitalis/themes.json"
+by = "lib/digitalis/state.py"
+about = "The custom hue, IRIDIUM's hue and your saved modes"
+[[file]]
+place = "kept"
+path = "~/.config/digitalis/games.json"
+by = "lib/digitalis/games.py"
+about = "Steam games kept off the discrete GPU, and those already dealt with on each account"
+[[file]]
+place = "kept"
+path = "~/.config/digitalis/boots"
+by = "lib/digitalis/bootseq.py"
+about = "How many start-up checks have named the first three keys"
+[[file]]
+place = "kept"
+path = "~/.config/digitalis/claude-statusline.json"
+by = "lib/digitalis/claude.py"
+about = "The status line Claude Code had before, while its usage is on the bar"
+[[file]]
+place = "kept"
+path = "~/.config/digitalis/wall/reels/*.json"
+by = "lib/digitalis/wall_core.py"
+about = "One playlist each"
+[[file]]
+place = "kept"
+path = "~/.config/digitalis/wall/manager.json"
+by = "widgets/wall/manage/base.py"
+about = "Whether you've waved away the offer of a faster video decoder"
+[[file]]
+place = "kept"
+path = "~/.local/share/digitalis/wall/library.json"
+by = "widgets/wall/library.py"
+about = "The wallpaper library's index, with the files it's to ignore"
+[[file]]
+place = "kept"
+path = "~/.local/share/digitalis/wall/media/*"
+by = "widgets/wall/library.py"
+about = "The library's copies, in `videos` and `models`, and what you put there yourself"
+[[file]]
+place = "kept"
+path = "~/.local/state/digitalis/install.state"
+by = "install/install.sh"
+about = "What the installation changed: GNOME's settings before, packages, services, bookmarks. The uninstaller reads it"
+[[file]]
+place = "kept"
+path = "~/.local/state/digitalis/menu.json"
+by = "widgets/menu/menu.py"
+about = "How often you start which app, and your last emoji"
+[[file]]
+place = "kept"
+path = "~/.local/state/digitalis/claude-usage.json"
+by = "widgets/common/claudeuse.py"
+about = "The last reading of your Claude limits"
+[[file]]
+place = "kept"
+path = "~/.local/state/digitalis/claude-refresh-off"
+by = "lib/digitalis/claude.py"
+about = "The version of Claude Code that can't report them by itself"
+[[file]]
+place = "kept"
+path = "~/.local/state/digitalis/events.jsonl"
+by = "lib/digitalis/watch.py"
+about = "When a part of the desktop stopped and was started again. `digitalis doctor` reads it"
+[[file]]
+place = "kept"
+path = "~/.zsh_history"
+by = "config/zsh/.zshrc"
+about = "Commands, shared between shells"
+
+[[file]]
+place = "current"
+path = "@current/palette.json"
+by = "lib/digitalis/render.py"
+about = "The colours and fonts of every mode, for the widgets"
+[[file]]
+place = "current"
+path = "@current/bar-mode.json"
+by = "lib/digitalis/palette.py"
+about = "The mode's name on the bar"
+[[file]]
+place = "current"
+path = "@current/fx.conf"
+by = "lib/digitalis/effects.py"
+about = "The screen effect that is on"
+[[file]]
+place = "current"
+path = "@current/perf.conf"
+by = "lib/digitalis/effects.py"
+about = "Performance mode"
+[[file]]
+place = "current"
+path = "@current/gaps.conf"
+by = "lib/digitalis/effects.py"
+about = "Window gaps"
+[[file]]
+place = "current"
+path = "@current/ghostty-smear"
+by = "lib/digitalis/effects.py"
+about = "Whether Ghostty's cursor leaves its trail"
+[[file]]
+place = "current"
+path = "@current/display.conf"
+by = "lib/digitalis/display.py"
+about = "What the second screen shows, its resolution and scale"
+[[file]]
+place = "current"
+path = "@current/input.conf"
+by = "lib/digitalis/render.py"
+about = "The keyboard layout, taken from the system"
+[[file]]
+place = "current"
+path = "@current/gpu.conf"
+by = "lib/digitalis/gpu.py"
+about = "Which graphics cards Hyprland opens"
+[[file]]
+place = "current"
+path = "@current/egl/*"
+by = "lib/digitalis/gpu.py"
+about = "On hybrid NVIDIA systems, the link to Mesa's driver"
+[[file]]
+place = "current"
+path = "@current/lock/*"
+by = "lib/digitalis/lock.py"
+about = "The lock screen's pictures"
+[[file]]
+place = "current"
+path = "@current/hyprlock-art.conf"
+by = "lib/digitalis/lock.py"
+about = "Where hyprlock finds them"
+
+[[file]]
+place = "config"
+path = "~/.config/hypr/hypridle.conf"
+by = "lib/digitalis/idle.py"
+about = "When the screen dims, locks and goes off, from your idle times"
+[[file]]
+place = "config"
+path = "~/.config/hypr/plugins.conf"
+by = "install/plugins.sh"
+about = "The plugin for title bars, if you have them"
+[[file]]
+place = "config"
+path = "~/.config/hypr/cards/*"
+by = "lib/digitalis/gpu.py"
+about = "Links to the graphics cards by name, `igpu` and `dgpu`"
+
+[[file]]
+place = "elsewhere"
+path = "~/.local/share/themes/Digitalis-*"
+by = "palette/gtktheme.py"
+about = "GTK themes"
+[[file]]
+place = "elsewhere"
+path = "~/.local/share/icons/Digitalis-Papirus-*"
+by = "palette/icons.py"
+about = "Folder icons"
+[[file]]
+place = "elsewhere"
+path = "~/.icons/Digitalis-Cursor"
+by = "palette/cursor.py"
+about = "A link to the present pointer, one of `~/.icons/Digitalis-Cursor-*`"
+[[file]]
+place = "elsewhere"
+path = "~/.local/share/fonts/digitalis/*"
+by = "install/fonts.sh"
+about = "Fonts, downloaded"
+[[file]]
+place = "elsewhere"
+path = "~/.local/share/applications/digitalis-*.desktop"
+by = "install/desktop.sh"
+about = "Entries for the launcher"
+[[file]]
+place = "elsewhere"
+path = "~/.local/share/applications/org.gnome.Ptyxis.desktop"
+by = "install/desktop.sh"
+about = "A copy that hides the second terminal entry in Hyprland"
+[[file]]
+place = "elsewhere"
+path = "~/.local/share/applications/*.desktop"
+by = "install/desktop.sh"
+about = "On hybrid NVIDIA systems, copies of a few game launchers' entries that let them see both cards"
+
+[[file]]
+place = "shared"
+path = "~/.config/btop/btop.conf"
+by = "lib/digitalis/looks.py"
+about = "Theme and background, if you were on the default or the Digitalis ones"
+from = "btop's next look at it"
+[[file]]
+place = "shared"
+path = "~/.config/gtk-3.0/bookmarks"
+by = "install/desktop.sh"
+about = "Links to screenshots and recordings in Files"
+from = "The installation"
+[[file]]
+place = "shared"
+path = "~/.claude/settings.json"
+by = "lib/digitalis/claude.py"
+about = "`statusLine`, while Claude usage is on the bar. If this is a link, the file it leads to"
+from = "Its next refresh"
+[[file]]
+place = "shared"
+path = "~/.config/BROWSER/PROFILE/Preferences"
+by = "lib/digitalis/looks.py"
+about = "`browser.custom_chrome_frame` is `false` if you never chose, and only with title bars"
+from = "The browser's next start"
+[[file]]
+place = "shared"
+path = "userdata/ACCOUNT/config/localconfig.vdf"
+by = "lib/digitalis/games.py"
+about = "In Steam's folder, on hybrid NVIDIA systems: `prime-run` in the games' launch options"
+from = "Steam's next start"
+
+[[file]]
+place = "linked"
+path = "~/.config/hypr/hyprland.conf"
+to = "config/hypr/hyprland.conf"
+by = "install/link.sh"
+about = "Hyprland's main settings"
+[[file]]
+place = "linked"
+path = "~/.config/hypr/binds.conf"
+to = "config/hypr/binds.conf"
+by = "install/link.sh"
+about = "The shortcuts"
+[[file]]
+place = "linked"
+path = "~/.config/hypr/rules.conf"
+to = "config/hypr/rules.conf"
+by = "install/link.sh"
+about = "Window rules"
+[[file]]
+place = "linked"
+path = "~/.config/hypr/hyprlock.conf"
+to = "config/hypr/hyprlock.conf"
+by = "install/link.sh"
+about = "The lock screen's fallback"
+[[file]]
+place = "linked"
+path = "~/.config/hypr/hyprlock-safe.conf"
+to = "config/hypr/hyprlock-safe.conf"
+by = "install/link.sh"
+about = "The fallback of the fallback, without pictures"
+[[file]]
+place = "linked"
+path = "~/.config/hypr/digitalis.xkb"
+to = "config/hypr/digitalis.xkb"
+by = "install/link.sh"
+about = "The keyboard map"
+[[file]]
+place = "linked"
+path = "~/.config/hypr/scripts"
+to = "config/hypr/scripts"
+by = "install/link.sh"
+about = "What the shortcuts call"
+[[file]]
+place = "linked"
+path = "~/.config/gamemode.ini"
+to = "config/gamemode/gamemode.ini"
+by = "install/link.sh"
+about = "GameMode switches performance mode"
+[[file]]
+place = "linked"
+path = "~/.config/xdg-desktop-portal/hyprland-portals.conf"
+to = "config/xdg-desktop-portal/hyprland-portals.conf"
+by = "install/link.sh"
+about = "Which portal answers apps"
+[[file]]
+place = "linked"
+path = "~/.config/systemd/user/xdg-desktop-portal-gnome.service"
+to = "config/systemd/xdg-desktop-portal-gnome.service"
+by = "install/link.sh"
+about = "Lets GNOME's portal start outside GNOME, for the accent colour"
+[[file]]
+place = "linked"
+path = "~/.local/bin/digitalis"
+to = "bin/dg"
+by = "install/link.sh"
+about = "The command"
+[[file]]
+place = "linked"
+path = "~/.local/bin/prime-run"
+to = "bin/prime-run"
+by = "install/link.sh"
+about = "Starts a program on the NVIDIA card"
+[[file]]
+place = "linked"
+path = "~/.zshrc"
+to = "config/zsh/.zshrc"
+by = "install/link.sh"
+about = "The shell settings, if you had none"
+
+[[file]]
+place = "system"
+path = "/etc/pam.d/digitalis-lock"
+by = "install/install.sh"
+about = "How the lock screen checks your password"
+[[file]]
+place = "system"
+path = "/etc/udev/rules.d/70-digitalis-mysticlight.rules"
+by = "install/keyboard.sh"
+about = "Access to the keyboard's lighting"
+[[file]]
+place = "system"
+path = "/boot/grub/themes/digitalis/*"
+by = "install/boot.sh"
+about = "The boot menu's look"
+[[file]]
+place = "system"
+path = "/etc/grub.d/05_digitalis"
+by = "install/boot.sh"
+about = "Loads it"
+[[file]]
+place = "system"
+path = "/etc/default/grub.d/99-digitalis.cfg"
+by = "install/boot.sh"
+about = "The boot menu's settings"
+[[file]]
+place = "system"
+path = "/usr/share/plymouth/themes/digitalis/*"
+by = "install/boot.sh"
+about = "The boot splash"
+[[file]]
+place = "system"
+path = "/etc/plymouth/plymouthd.conf"
+by = "install/boot.sh"
+about = "One setting, `UseSimpledrm`: the splash waits for the graphics driver, where it has to"
+[[file]]
+place = "system"
+path = "/etc/dracut.conf.d/90-digitalis-kms.conf"
+by = "install/boot.sh"
+about = "Puts that driver into the start-up image, for the same reason"
+[[file]]
+place = "system"
+path = "/usr/share/gdm/dconf/95-digitalis"
+by = "install/boot.sh"
+about = "The login screen's picture, accent and font"
+[[file]]
+place = "system"
+path = "/usr/share/gdm/dconf/96-digitalis-rain"
+by = "install/boot.sh"
+about = "Turns its rain on"
+[[file]]
+place = "system"
+path = "/usr/share/gnome-shell/extensions/digitalis-rain@digitalis/*"
+by = "install/boot.sh"
+about = "The rain behind the login screen"
+[[file]]
+place = "system"
+path = "/usr/share/icons/Digitalis-Cursor-Login/*"
+by = "install/boot.sh"
+about = "Its pointer"
+[[file]]
+place = "system"
+path = "/usr/local/share/fonts/digitalis/*"
+by = "install/boot.sh"
+about = "Its fonts"
+[[file]]
+place = "system"
+path = "/var/lib/digitalis/boot.state"
+by = "install/boot.sh"
+about = "Which boot splash you had before"
+[[file]]
+place = "system"
+path = "/var/backups/digitalis/TIMESTAMP/"
+by = "install/boot.sh"
+about = "System files from before each change to boot or login"
+
+[[file]]
+place = "cache"
+path = "~/.cache/digitalis/waybar-remap.so"
+by = "widgets/bar/waybar-remap.c"
+about = "The bar's helper, compiled here"
+[[file]]
+place = "cache"
+path = "~/.cache/digitalis/atlas*.png"
+by = "widgets/wall/base.py"
+about = "Pictures of the characters that fall"
+[[file]]
+place = "cache"
+path = "~/.cache/digitalis/yaru-dark-*.css"
+by = "palette/gtktheme.py"
+about = "Yaru's styles, before their new colours"
+[[file]]
+place = "cache"
+path = "~/.cache/digitalis/wall/*"
+by = "widgets/wall/library.py"
+about = "Converted videos, prepared models and previews"
+[[file]]
+place = "cache"
+path = "~/.cache/digitalis/wall/setup.json"
+by = "lib/digitalis/wall_tools.py"
+about = "What the check of the video decoder found"
+[[file]]
+place = "cache"
+path = "~/.cache/zcompdump"
+by = "config/zsh/.zshrc"
+about = "zsh's completion"
+
+[[file]]
+place = "runtime"
+path = "@run/*.pid"
+by = "lib/digitalis/proc.py"
+about = "The process ID of each program that stays running"
+[[file]]
+place = "runtime"
+path = "@run/*.lock"
+by = "lib/digitalis/proc.py"
+about = "Held by the program it's named after, or by whoever is changing the thing it's named after"
+[[file]]
+place = "runtime"
+path = "@run/*.start"
+by = "lib/digitalis/proc.py"
+about = "Taken in turn by those who would start that program"
+[[file]]
+place = "runtime"
+path = "@run/*.only"
+by = "widgets/menu/menu.py"
+about = "Held by the one menu, or the one cheat sheet, that may be open"
+[[file]]
+place = "runtime"
+path = "@run/*.off"
+by = "lib/digitalis/proc.py"
+about = "You stopped this one, so nothing starts it again by itself"
+[[file]]
+place = "runtime"
+path = "@run/*.sock"
+by = "widgets/common/runfiles.py"
+about = "Where a widget takes its orders"
+[[file]]
+place = "runtime"
+path = "@run/*.fifo"
+by = "lib/digitalis/residents.py"
+about = "The same, for the menus and the volume card: one word a line, and no answer"
+[[file]]
+place = "runtime"
+path = "@run/*.log"
+by = "lib/digitalis/residents.py"
+about = "What each program reports"
+[[file]]
+place = "runtime"
+path = "@run/ws/*"
+by = "widgets/common/tabs.py"
+about = "For each screen's bar: tabs, media buttons, brightness and hidden readings"
+[[file]]
+place = "runtime"
+path = "@run/local.json"
+by = "lib/digitalis/bar.py"
+about = "A reading of your own on the bar"
+[[file]]
+place = "runtime"
+path = "@run/dragging"
+by = "widgets/zones/zones.py"
+about = "There while a window is dragged, so that no panel opens"
+[[file]]
+place = "runtime"
+path = "@run/overview"
+by = "widgets/overview/overview.py"
+about = "There while the overview is open, for the same reason"
+[[file]]
+place = "runtime"
+path = "@run/modal.d/*"
+by = "widgets/common/modal.py"
+about = "Which menu or panel has the keyboard"
+[[file]]
+place = "runtime"
+path = "@run/rendered"
+by = "lib/digitalis/render.py"
+about = "Its time says when the templates were last read"
+[[file]]
+place = "runtime"
+path = "@run/theme.queue"
+by = "lib/digitalis/state.py"
+about = "The mode changes that wait for the one under way"
+[[file]]
+place = "runtime"
+path = "@run/brightness.saved"
+by = "lib/digitalis/brightness.py"
+about = "The brightness from before the screen dimmed"
+[[file]]
+place = "runtime"
+path = "@run/brightness.woke"
+by = "lib/digitalis/brightness.py"
+about = "When a key or the pointer last ended that"
+[[file]]
+place = "runtime"
+path = "@run/cursor.shown"
+by = "lib/digitalis/looks.py"
+about = "The pointer that Hyprland was last given"
+[[file]]
+place = "runtime"
+path = "@run/dgpu.json"
+by = "widgets/common/dgpu.py"
+about = "What is known of the discrete GPU without waking it"
+[[file]]
+place = "runtime"
+path = "@run/lockart.*.json"
+by = "lib/digitalis/lock.py"
+about = "The colours of the lock screen's picture that is being drawn"
+[[file]]
+place = "runtime"
+path = "@run/claude-usage.json"
+by = "widgets/common/claudeuse.py"
+about = "The latest reading of your Claude limits"
+[[file]]
+place = "runtime"
+path = "@run/claude-sessions.json"
+by = "widgets/common/claudeuse.py"
+about = "What each Claude Code session last reported"
+[[file]]
+place = "runtime"
+path = "@run/wall-media.json"
+by = "widgets/wall/video.py"
+about = "What decodes the wallpaper's video"
+[[file]]
+place = "runtime"
+path = "@run/wall-reel.json"
+by = "widgets/wall/media.py"
+about = "Where the playlist is"
+[[file]]
+place = "runtime"
+path = "@run/*-cava.conf"
+by = "widgets/wall/music.py"
+about = "Each visualiser's settings"
+[[file]]
+place = "runtime"
+path = "@run/*-cava.err"
+by = "widgets/wall/music.py"
+about = "What cava complained of"

@@ -5,8 +5,8 @@ font-feature           = calt
 font-feature           = liga
 adjust-cell-height     = 8%
 
-# no `command`: Ghostty runs your login shell (chsh -s /usr/bin/zsh for the prompt and colours
-# config/zsh/.zshrc sets up)
+# No `command`: Ghostty runs your login shell. For the prompt and colours of config/zsh/.zshrc, that
+# is zsh (chsh -s /usr/bin/zsh).
 shell-integration      = detect
 shell-integration-features = cursor,sudo,title
 
@@ -32,13 +32,14 @@ palette = 12={{c12}}
 palette = 13={{c13}}
 palette = 14={{c14}}
 palette = 15={{c15}}
-# The mode's own colours, in palette slots of their own. A terminal keeps what it has printed as
-# slot numbers, so text in these slots changes colour with the mode, where text printed in a
-# 24-bit colour keeps it for good. The prompt, the shell's highlighting and eza's listings use them
-# and the greeting (templates/starship.toml, fzf.sh, fastfetch.jsonc). 17-21 are the 256-colour
-# cube's five darkest blues and 23 its darkest teal, unreadable on a dark ground (17-21 are the
-# slots base16 themes also take over); 233, 235, 236, 238 and 244 stay the greys they are, a shade
-# off, in the mode's graphite.
+# The mode's colours in palette slots of their own. A terminal stores printed text by slot number,
+# so text in these slots changes colour with the mode. Text in a 24-bit colour doesn't. The prompt,
+# the shell's highlighting, eza and the greeting use them (templates/starship.toml, fzf.sh,
+# fastfetch.jsonc).
+#
+# 17 to 21 are the 256-colour cube's darkest blues, which base16 themes also take over, and 23 its
+# darkest teal. They are unreadable on a dark ground. 233, 235 to 238 and 244 stay greys, in the
+# mode's graphite.
 palette = 17={{primary_fill}}
 palette = 18={{primary_text}}
 palette = 19={{warn}}
@@ -48,6 +49,7 @@ palette = 23={{primary}}
 palette = 233={{on_primary}}
 palette = 235={{surface}}
 palette = 236={{active}}
+palette = 237={{border}}
 palette = 238={{border_strong}}
 palette = 244={{muted}}
 minimum-contrast       = 1.1
@@ -63,32 +65,31 @@ cursor-style           = block
 cursor-style-blink     = false
 mouse-hide-while-typing = true
 confirm-close-surface  = false
-# a selection goes to the primary selection, which a middle click pastes, as in Terminator; only
-# Ctrl+Shift+C puts it on the clipboard, whose history (cliphist, Super+V) is kept on disk: a
-# password selected just to read it doesn't end up there
+# A selection goes to the primary selection, which a middle click pastes, as in Terminator. Only
+# Ctrl+Shift+C puts it on the clipboard. The clipboard's history (Super+V) is on disk, and a
+# password that is selected to read it must not get there.
 copy-on-select         = true
-# theme changes reload every terminal: no "reloaded the configuration" toast
+# each mode switch reloads every terminal, so hide "reloaded the configuration"
 app-notifications      = no-clipboard-copy,no-config-reload
 
 # a short accent smear behind the cursor when it jumps (templates/ghostty-trail.glsl)
 custom-shader          = {{current}}/ghostty-trail.glsl
 custom-shader-animation = true
-# What it costs: with any custom shader Ghostty 1.4 redraws the focused window every 8 ms, moving or
-# not (draw_interval_ms in its renderer, not a setting), and Hyprland composites the glass and the
-# blur behind it again each time. Measured on 1.4.0 with the live wallpaper behind the glass: a
-# focused terminal doing nothing keeps the iGPU 47% busy at 750 MHz without the shader and 100% at
-# its top clock, 1900 MHz, with it; the bigger the window, the more. Unfocused terminals don't
-# redraw. So it runs only on the charger and outside performance mode: this file, which bin/digitalis
-# writes (write_ghostty_smear), clears the shader otherwise (an empty custom-shader empties the list).
-# While it runs, the same file loads ghostty-pace.css: GTK then shows about 45 of those frames a
-# second instead of 90 (idle: 97% -> 69% busy; the why and the price are in templates/ghostty-pace.css):
+# With any custom shader, Ghostty 1.4 redraws the focused window every 8 ms (draw_interval_ms in its
+# renderer), and Hyprland composites the glass and its blur each time. An idle terminal over the
+# live wallpaper then takes the Intel GPU from 47% busy at 750 MHz to 100% at 1900 MHz. So
+# write_ghostty_smear clears the shader on battery and in performance mode: an empty custom-shader
+# empties the list.
+#
+# The same file loads ghostty-pace.css with the shader. GTK then shows about 45 frames a second and
+# not 90.
 config-file            = ?{{current}}/ghostty-smear
 
 keybind = ctrl+shift+r=reload_config
-# Terminator's keys. Ghostty already has Ctrl+Shift+C/V copy/paste, T tab, F find and O/E splits, but O
-# and E the other way round: here Ctrl+Shift+O splits top/bottom and Ctrl+Shift+E side by side, as in
-# Terminator. Ctrl+Shift+W closes the split you're in (not the whole tab), Ctrl+Shift+X zooms it, and
-# Alt+arrows move between splits: only when there is one that way, otherwise the shell gets the key.
+# Terminator's keys. Ghostty has its own Ctrl+Shift+C, V, T and F. It has O and E for splits the
+# other way round: here O splits top and bottom, E side by side. Ctrl+Shift+W closes the split, not
+# the whole tab, and Ctrl+Shift+X zooms it. Alt+arrows go to the split that way. If there is none,
+# the shell gets the key.
 keybind = ctrl+shift+o=new_split:down
 keybind = ctrl+shift+e=new_split:right
 keybind = ctrl+shift+w=close_surface
@@ -103,10 +104,10 @@ keybind = ctrl+shift+l=goto_split:right
 keybind = ctrl+shift+k=goto_split:up
 keybind = ctrl+shift+j=goto_split:down
 
-# Ghostty's own widgets (the progress line under the title bar that Claude Code drives, search,
-# tab overview) take the accent from GTK's stylesheet, which GTK reads once at start. Loaded here
-# too, it is re-read with this config on every mode switch, so they follow the mode live.
+# Ghostty's own widgets (search, tab overview, and the progress line that Claude Code drives) take
+# the accent from GTK's sheet, which GTK reads once, at the start. Loaded here too, it is read again
+# on every mode switch.
 gtk-custom-css = ?~/.config/gtk-4.0/gtk.css
 
-# yours, last, so it wins (untracked, never rewritten): e.g. `command = /usr/bin/zsh`
+# your own settings, last, so that they win; never rewritten. Example: `command = /usr/bin/zsh`
 config-file            = ?{{home}}/.config/ghostty/local

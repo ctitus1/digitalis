@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{about}}">
+<script>
+// before anything is drawn, so that the page never flashes in another colour
+try { var saved = JSON.parse(localStorage.digitalis || "{}") } catch (e) { saved = {} }
+(function (root) {
+  var given = new URLSearchParams(location.search).get("look")
+  if (given) { given = given.split(","); saved = { mode: given[0], hue: +given[1], tone: given[2] } }
+  root.dataset.mode = saved.mode || "orange"
+  root.dataset.tone = saved.tone || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+  root.classList.add("live")
+  if (saved.style) root.style.cssText = saved.style
+})(document.documentElement)
+</script>
+<link rel="stylesheet" href="{{up}}site.css">
+<script src="{{up}}site.js" data-up="{{up}}" defer></script>
+</head>
+<body class="{{body_class}}">
+<a class="skip" href="#dg-text">Skip to the text</a>
+<header class="bar">
+  <a class="logo" href="{{up}}index.html">DIGITALIS</a>
+  <button class="pages" popovertarget="dg-pages">PAGES</button>
+  <button class="find" type="button"><span>Search these pages</span><kbd>/</kbd></button>
+  <button class="mode" popovertarget="dg-colours" title="Change the colour (M for the next)"><i></i><span>SODIUM</span></button>
+</header>
+<div class="frame">
+<nav id="dg-pages" popover aria-label="Pages">{{side}}<p class="hints"><span><kbd>/</kbd> search</span> <span><kbd>[</kbd> <kbd>]</kbd> page</span> <span><kbd>M</kbd> mode</span></p></nav>
+<main id="dg-text">
+<p class="where">{{group}}</p>
+{{body}}
+<footer>
+<div class="turn">{{turn}}</div>
+<p>{{version}} {{origin}}</p>
+</footer>
+</main>
+<aside aria-label="On this page"><h2>On this page</h2>{{contents}}</aside>
+</div>
+<div id="dg-colours" popover aria-label="Colours">
+  <header><b>COLOUR</b><output></output></header>
+  <h2>Mode</h2>
+  <div class="grid" id="dg-modes"></div>
+  <h2>Any hue</h2>
+  <input type="range" min="0" max="359" aria-label="Hue">
+  <h2>Ground</h2>
+  <div class="grid" id="dg-tones"><button data-tone="dark">DARK</button><button data-tone="light">LIGHT</button><button data-tone="">SYSTEM</button></div>
+</div>
+<dialog id="dg-search" aria-label="Search">
+  <header><b>SEARCH</b><output></output></header>
+  <input type="search" placeholder="What do you want to do?" aria-label="Search the pages" autocomplete="off" spellcheck="false" role="combobox" aria-controls="dg-found" aria-expanded="true">
+  <div id="dg-found" role="listbox"></div>
+  <p class="hints"><span><kbd>Enter</kbd> open</span> <span><kbd>↑</kbd> <kbd>↓</kbd> move</span> <span><kbd>Esc</kbd> close</span></p>
+</dialog>
+</body>
+</html>

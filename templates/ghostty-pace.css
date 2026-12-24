@@ -19,8 +19,7 @@
   to { opacity: 1; }
 }
 
-/* the focused window only (Ghostty animates the shader there alone): an unfocused terminal
-   keeps its frame clock asleep */
+/* Ghostty animates the shader only in the focused window. Another terminal's frame clock sleeps. */
 window:not(:backdrop) .surface {
   animation: digitalis-pace 1s linear infinite;
 }

@@ -10,6 +10,10 @@ here is a hand-picked hex). Everything else falls through to Papirus-Dark. Copie
 own there, where a link to Papirus finds nothing and the folder shows as a missing icon. Each icon
 is copied once (~2 MB a theme on disk); its other names, and Papirus's @2x folders, link within it.
 
+Two more things carry a colour of their own in Papirus: the network globe beside the folders (purple:
+here the folders' colour), and the dialogs' question, information, warning and error (green, blue,
+orange and red: here one flat family in the accent's text colour and the status colours of its hue).
+
   python3 palette/icons.py build ACCENT      build the theme for this accent (hex), print its name
   python3 palette/icons.py name ACCENT       the theme name only (Digitalis-Papirus-<colour>)
   python3 palette/icons.py colours           the Papirus folder colours and their hues
@@ -32,8 +36,8 @@ ICONS = Path(os.environ.get("DIGITALIS_ICON_DIR",
                             Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "icons"))
 PREFIX = "Digitalis-Papirus-"
 INHERITS = "Papirus-Dark"
-STOCK = "blue"                                    # the colour Papirus links the plain names to
-VERSION = 2                                       # bump when what is written changes: themes rebuild
+STOCK = "blue"                                    # the colour of Papirus's plain names
+VERSION = 3                                       # raise it when the output changes: themes rebuild
 HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
 _colours: dict[str, tuple[float, float, float]] | None = None
 
@@ -54,7 +58,7 @@ def theme_name(colour: str) -> str:
 
 
 def built(name: str) -> bool:
-    """Built, and from the Papirus that is installed now."""
+    """Return whether the theme is complete and made from the installed Papirus."""
     try:
         return (ICONS / name / ".complete").read_text().strip() == _stamp()
     except OSError:
@@ -62,14 +66,16 @@ def built(name: str) -> bool:
 
 
 def colours(pb) -> dict[str, tuple[float, float, float]]:
-    """Papirus's folder colours as OKLCH: each from the most vivid fill of its own folder icon. Greys
-    (black, white, grey...) are left out: an accent is never one."""
+    """Return Papirus's folder colours as OKLCH: the most vivid fill of each folder icon.
+
+    Greys are left out, because an accent is never one.
+    """
     global _colours
     if _colours is None:
         found = {}
         for f in sorted((SRC / "64x64" / "places").glob("folder-*.svg")):
             name = f.stem[len("folder-"):]
-            if "-" in name or f.is_symlink():      # folder-<colour>-<kind>, and the plain names' links
+            if "-" in name or f.is_symlink():      # folder-<colour>-<kind>, or a plain name's link
                 continue
             try:
                 fills = [pb.hex_to_oklch(h) for h in HEX.findall(f.read_text(errors="ignore"))]
@@ -84,9 +90,11 @@ def colours(pb) -> dict[str, tuple[float, float, float]]:
 
 
 def nearest(accent: str, pb) -> str | None:
-    """The Papirus colour closest to the accent: by hue and chroma together (distance in OKLab's
-    a/b plane, lightness counting a little), so a vivid accent gets a vivid folder, not a pale one
-    of the same hue. None without Papirus."""
+    """Return the Papirus colour closest to the accent, or None without Papirus.
+
+    The distance is in OKLab's a/b plane and counts lightness a little. By hue alone, a vivid accent
+    could get a pale folder.
+    """
     if not available():
         return None
     import math
@@ -101,9 +109,11 @@ def nearest(accent: str, pb) -> str | None:
 
 
 def _links(places: Path, colour: str) -> dict[str, Path]:
-    """name -> the coloured icon, for every name in a places directory that leads to a stock-coloured
-    one: the plain names (folder.svg, folder-documents.svg, user-home.svg) and the aliases that link
-    to those (inode-directory.svg, desktop.svg...), followed to the end."""
+    """Return the coloured icon for every name in a folder that leads to a stock-coloured one.
+
+    These are the plain names (folder.svg, user-home.svg) and the aliases that link to them
+    (inode-directory.svg, desktop.svg), followed to the end.
+    """
     out = {}
     for f in places.iterdir():
         if not f.is_symlink():
@@ -123,8 +133,47 @@ def _links(places: Path, colour: str) -> dict[str, Path]:
     return out
 
 
+# The dialogs' icons on Papirus's 48 px grid: a flat shape with its sign cut out (even-odd), so that
+# the dialog's ground shows through.
+_RING = "M24 5a19 19 0 1 0 0 38a19 19 0 1 0 0-38z"
+STATES = {
+    "information": ("primary_text", _RING + "M21.5 13h5v5h-5zM21.5 21h5v14h-5z"),
+    "question": ("primary_text", _RING + "M16 20a8 8 0 1 1 12.4 6.7c-1.5 1-1.9 1.6-1.9 3.3h-5c0-3.6 1.2-5.5 4-7.4a3.2 3.2 0 1 0-4.7-2.6zM21.5 32.5h5v5h-5z"),
+    "warning": ("warn", "M24 5l21 37H3zM21.5 18h5v12h-5zM21.5 32.5h5v5h-5z"),
+    "error": ("error", "M16 5h16l11 11v16l-11 11H16L5 32V16zM17.3 13.8L24 20.5l6.7-6.7l3.5 3.5L27.5 24l6.7 6.7l-3.5 3.5L24 27.5"
+              "l-6.7 6.7l-3.5-3.5L20.5 24l-6.7-6.7z"),
+}
+ALIASES = {"information": ("gtk-dialog-info", "stock_dialog-info", "info"), "question": ("gtk-dialog-question", "stock_dialog-question"),
+           "warning": ("gtk-dialog-warning", "stock_dialog-warning", "messagebox_warning"),
+           "error": ("gtk-dialog-error", "stock_dialog-error", "messagebox_critical")}
+
+
+def _states(dest: Path, tones: dict[str, str]) -> None:
+    dest.mkdir(parents=True)
+    for state, (tone, path) in STATES.items():
+        (dest / f"dialog-{state}.svg").write_text(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">'
+            f'<path fill="{tones[tone]}" fill-rule="evenodd" d="{path}"/></svg>\n')
+        for name in ALIASES[state]:
+            os.symlink(f"dialog-{state}.svg", dest / f"{name}.svg")
+
+
+def _globe(places: Path, dest: Path, colour: str, pb) -> None:
+    """Write Papirus's network globe with its disc, the first fill, in the folders' colour."""
+    try:
+        text = (places / "network-workgroup.svg").read_text()
+        folder = (places / f"folder-{colour}.svg").read_text()
+    except OSError:
+        return
+    fills = [(pb.hex_to_oklch(h), h) for h in HEX.findall(folder)]
+    vivid = max((c[1] for c, _ in fills), default=0) * 0.6
+    if not fills or not HEX.search(text) or (dest / "network-workgroup.svg").is_symlink():
+        return                                         # in small sizes it is a folder already
+    (dest / "network-workgroup.svg").write_text(HEX.sub(max((c[0], h) for c, h in fills if c[1] >= vivid)[1], text, count=1))
+
+
 def _place(links: dict[str, Path], dest: Path) -> None:
-    """Copy each coloured icon once; the other names that lead to it link to the copy."""
+    """Copy each coloured icon once. The other names for it are links to the copy."""
     dest.mkdir(parents=True)
     first: dict[Path, str] = {}
     for nm, target in sorted(links.items()):
@@ -136,8 +185,12 @@ def _place(links: dict[str, Path], dest: Path) -> None:
 
 
 def build(colour: str) -> str:
-    """Write the theme for a Papirus colour unless it is cached; returns its name. Built beside its
-    place and renamed in, so an app never finds half a theme."""
+    """Write the theme for a Papirus colour if it isn't cached.
+
+    Return its name.
+
+    It is built in a folder beside its place and then renamed, so no app finds half a theme.
+    """
     name = theme_name(colour)
     dest = ICONS / name
     if built(name):
@@ -148,6 +201,7 @@ def build(colour: str) -> str:
     tmp = ICONS / f".{name}.{os.getpid()}"
     old = ICONS / f".{name}.old.{os.getpid()}"
     shutil.rmtree(tmp, ignore_errors=True)
+    pb = _builder()
     try:
         dirs = []
         for places in sorted(SRC.glob("*/places")):
@@ -161,23 +215,26 @@ def build(colour: str) -> str:
                 os.symlink(same, tmp / size)               # 22x22@2x -> 22x22, as in Papirus
             else:
                 _place(links, tmp / size / "places")
+                _globe(places, tmp / size / "places", colour, pb)
             dirs.append((f"{size}/places", int(m.group(1)), bool(m.group(2))))
         if not dirs:
             raise ValueError(f"{SRC}: no places icons in {colour}")
+        _states(tmp / "scalable" / "status", pb.custom_mode(colour, colours(pb)[colour][2]))
         index = ["[Icon Theme]", f"Name={name}",
                  f"Comment=Papirus-Dark with {colour} folders, for Digitalis; generated by palette/icons.py",
                  f"Inherits={INHERITS},hicolor", "Example=folder", "",
-                 "Directories=" + ",".join(d for d, _, x2 in dirs if not x2),
-                 "ScaledDirectories=" + ",".join(d for d, _, x2 in dirs if x2), ""]
+                 "Directories=" + ",".join(["scalable/status", *(d for d, _, x2 in dirs if not x2)]),
+                 "ScaledDirectories=" + ",".join(d for d, _, x2 in dirs if x2), "",
+                 "[scalable/status]", "Context=Status", "Size=48", "MinSize=8", "MaxSize=512", "Type=Scalable", ""]
         for d, size, x2 in dirs:
             index += [f"[{d}]", "Context=Places", f"Size={size}", *(["Scale=2"] if x2 else []), "Type=Fixed", ""]
         (tmp / "index.theme").write_text("\n".join(index))
         (tmp / ".complete").write_text(_stamp() + "\n")
         try:
-            if dest.exists() or dest.is_symlink():         # a stale or half-made one of that name: replace it
+            if dest.exists() or dest.is_symlink():         # a stale or half-made one: replace it
                 dest.rename(old)
             tmp.rename(dest)
-        except OSError:                                    # built meanwhile by another run: keep that one
+        except OSError:                                    # another run built it: keep that one
             shutil.rmtree(tmp, ignore_errors=True)
         shutil.rmtree(old, ignore_errors=True)
     except BaseException:

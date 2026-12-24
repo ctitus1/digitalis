@@ -1,0 +1,212 @@
+#compdef digitalis
+# DIGITALIS · what Tab offers after `digitalis`. Filled from lib/digitalis/commands.py: change it there, then run
+# python3 tools/docs write
+
+_digitalis_list() {
+  case $1 in
+    (command) _digitalis_words 'theme:Switch to a mode, by either of its names.' 'fx:The screen effect\: crt, phosphor (Bloom), chroma (Chromatic) or glitch.' 'wall:On its own, or with toggle, switch the wallpaper on or off.' 'kbd:What the keyboard'\''s lights are doing, as JSON.' 'overview:Every window on this workspace, side by side (Super+Tab).' 'snap:Put the window in the left, right, top or bottom half.' 'equalize:Even out the tiles on this workspace (Super+=).' 'zones:Drag zones\: the places that light up while you drag a window, and the layout strip.' 'gaps:The space between windows.' 'close:Ask the window in front, or the one at ADDRESS, to close.' 'win:Window options for the window in front (Super+M).' 'keys:The cheat sheet\: every shortcut (Super+/).' 'docs:These pages in your browser or, with words, what they say about them.' 'quick:Open or close one of the bar'\''s panels.' 'hud:The system console (Super+D).' 'peek:The bar, over a fullscreen window (Super+Z).' 'launcher:The launcher, on that tab.' 'menu:The Digitalis menu (Super+Shift+T).' 'power:The Power menu (Super+Esc).' 'clip:Clipboard history (Super+V).' 'llm:Your Ollama models\: chat with one, or unload it.' 'emoji:The emoji picker (Super+.).' 'shot:The capture toolbar (Print Screen), ready for a selection with region or for a recording with record.' 'btop:The task manager.' 'agent:OpenCode or Claude Code in a terminal.' 'media:Go to the window that is playing.' 'doctor:What is wrong with the desktop, and the command that repairs it.' 'status:The settings and readings of the desktop, as JSON.' 'perf:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'brightness:How bright the built-in screen is, in percent.' 'display:How the screens are set up, and the ones that are there.' 'gpus:Which GPUs the desktop opens at login.' 'games:Your installed Steam games, and which GPU each one is set to use.' 'claude-usage:Your Claude plan'\''s limits, as JSON.' 'cursor:Put on the pointer in the mode'\''s colours, made first if need be.' 'lock:Lock the screen (Super+L).' 'sleep:Lock the screen, then sleep.' 'idle:When the screen locks and the computer sleeps by itself.' 'bootseq:Play the start-up check again, in this terminal.' 'session:What Hyprland runs at login\: write the settings out and start everything that belongs to the desktop.' 'render:Write the current mode'\''s files again without telling any app.' 'apply:Set the pointer, the GTK, icon and btop themes and the fonts to the current mode'\''s.' 'drift:IRIDIUM'\''s motion\: once round the spectrum every 2 minutes, while the screen is on and unlocked.' 'lockart:Whether the lock screen'\''s pictures for this mode are drawn.' 'modal:The watcher that gives the shortcuts back if a menu dies while it has the keyboard.' 'bar:Run the bar, and start it again when it stops.' 'osd:The card that shows volume, brightness and Caps Lock changing.' 'thaw:A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed.' 'menus:The program behind the launcher, the cheat sheet and the menus.' 'auth:The administrator'\''s password prompt.' 'waybar:What the bar asks for its readings.' 'help:Ten commands to start with, all of them, or one.' ;;
+    (mode) _digitalis_words 'sodium:The orange of old street lamps.' 'radium:The green of a luminous watch dial.' 'argon:The violet of an argon tube.' 'neon:Neon-sign blue. Neon itself glows red-orange.' 'lithium:The pink of lithium in a flame.' 'iridium:The whole spectrum, once round every 2 minutes.' ;;
+    (category) _digitalis_words scenes videos models effects layers cameras playlists ;;
+    (scene) _digitalis_words 'rain:Code rain, bass on the left and treble on the right.' 'soundbar:An equaliser made of letters, standing in the rain.' 'lidar:A city of laser points, built ahead of you as you drive.' 'highway:A night drive over land drawn in scan lines.' 'descent:A snowboarder on a mountain drawn in contour lines.' 'signal:An endless circuit board, with music in its wires.' 'field:The solar wind parts round a planet'\''s magnetic field.' ;;
+    (layer) _digitalis_words 'rings:Range rings, and the spectrum drawn as a circle round the centre.' 'rain:Code falls in some of the columns, so the picture still shows between them.' 'eq:A spectrum along the bottom edge, bass in the middle.' 'boxes:A numbered box on whatever moves, with dots where it'\''s heading.' 'hud:Corner brackets, rulers and a running clock, with meters for bass and treble.' 'scanlines:The dark lines of an old monitor, with a bar of light rolling down now and then.' 'grain:Film grain and darker corners.' ;;
+    (effect) _digitalis_words 'blocks:A city of blocks seen from above, tallest where the picture is bright.' 'cells:A mosaic. Each cell takes the brightness of the picture under it.' 'fluid:The picture as ink in water, stirred by whatever moves in it.' 'glass:The picture through fluted glass, a strip to every rib.' 'grade:The picture as it is, with its colours pulled towards the accent.' 'halftone:Printed like a newspaper photograph, with bigger dots where it'\''s bright.' 'kaleido:The middle of the picture, folded between mirrors and turning slowly.' 'paint:The picture in flat strokes with crisp edges, on canvas.' 'plate:The picture pressed into metal, with a light going round it.' 'react:A chemical pattern that grows like coral, wherever the picture is bright.' 'ridge:Rows of peaks, like the plot of a pulsar, highest where the picture is bright.' 'slit:Each part of the picture shows a different moment, so movement turns into ribbons.' 'swarm:Nearly 200,000 particles, settling wherever the picture is bright.' 'thermal:As a thermal camera would show it, with brightness standing in for heat.' 'topo:The picture as a contour map\: the brighter the spot, the higher the ground.' 'trace:An oscilloscope draws the outlines, and whatever moves leaves a tail.' 'tube:An old one-colour screen, with its curved glass and scan lines.' 'tunnel:A camera pointed at its own monitor\: every bright shape leaves a train of copies.' 'detect:The video in greys, with a numbered box on whatever moves.' 'dither:Two colours and nothing between. How close the dots sit does the shading.' 'glyph:The picture written in falling code, with the densest characters where it'\''s bright.' 'mosh:New frames push the old picture about instead of replacing it, so one shot melts into the next.' 'scan:The picture as a laser scan, with the bright parts standing out towards you.' 'sort:Pixels line up by brightness within each column, which pulls the picture into streaks.' 'cycle:Another effect every so often.' 'shuffle:The same, in no order.' ;;
+    (wall-effect) _digitalis_words 'blocks:A city of blocks seen from above, tallest where the picture is bright.' 'cells:A mosaic. Each cell takes the brightness of the picture under it.' 'fluid:The picture as ink in water, stirred by whatever moves in it.' 'glass:The picture through fluted glass, a strip to every rib.' 'grade:The picture as it is, with its colours pulled towards the accent.' 'halftone:Printed like a newspaper photograph, with bigger dots where it'\''s bright.' 'kaleido:The middle of the picture, folded between mirrors and turning slowly.' 'paint:The picture in flat strokes with crisp edges, on canvas.' 'plate:The picture pressed into metal, with a light going round it.' 'react:A chemical pattern that grows like coral, wherever the picture is bright.' 'ridge:Rows of peaks, like the plot of a pulsar, highest where the picture is bright.' 'slit:Each part of the picture shows a different moment, so movement turns into ribbons.' 'swarm:Nearly 200,000 particles, settling wherever the picture is bright.' 'thermal:As a thermal camera would show it, with brightness standing in for heat.' 'topo:The picture as a contour map\: the brighter the spot, the higher the ground.' 'trace:An oscilloscope draws the outlines, and whatever moves leaves a tail.' 'tube:An old one-colour screen, with its curved glass and scan lines.' 'tunnel:A camera pointed at its own monitor\: every bright shape leaves a train of copies.' 'aura:Rings in the shape of the model, spreading out from it.' 'circuit:A circuit board wrapped round the model, with current running along the tracks.' 'clay:Grey clay in soft shadow, its edges lit from below.' 'cloud:The model comes apart into drifting dust, then settles back.' 'contour:Lines of equal height, and a cut moving through the model to show the inside.' 'crawl:Code rain running down the model'\''s skin.' 'dither:Shaded in dots. Set to SURFACE, they turn with the model.' 'draft:A technical drawing, with the hidden edges dashed.' 'facet:Cut like a gem, in flat faces that glint as the light goes round.' 'ferro:Liquid metal in spikes that grow with the bass.' 'flow:Streams of light run round the model, every other one the opposite way.' 'glyph:The model written in characters, densest where the light falls.' 'holo:A wireframe hologram, with a band of light climbing through it.' 'ink:A pen drawing\: flat greys, an outline, hatching in the shade.' 'normals:Needles all over the surface, each pointing the way it faces there.' 'scan:The model as a LiDAR sees it, with gaps where the beams can'\''t reach.' 'shafts:A light behind the model, with the model'\''s shadow cut out of its beams.' 'shatter:The model breaks into tumbling pieces and pulls itself together again.' 'spectra:The model sliced into rings that swell with the music, bass at the bottom.' 'tear:A hologram from a bad projector\: its rows slip sideways and leave a ghost.' 'voxel:Built from cubes, and now and then built again from the floor up.' 'wax:Wax with a light inside, brightest where it'\''s thin.' 'xray:See-through, and brighter wherever surfaces overlap.' 'cycle:Another effect every so often.' 'shuffle:The same, in no order.' ;;
+    (effect-effect) _digitalis_words 'blocks:A city of blocks seen from above, tallest where the picture is bright.' 'cells:A mosaic. Each cell takes the brightness of the picture under it.' 'fluid:The picture as ink in water, stirred by whatever moves in it.' 'glass:The picture through fluted glass, a strip to every rib.' 'grade:The picture as it is, with its colours pulled towards the accent.' 'halftone:Printed like a newspaper photograph, with bigger dots where it'\''s bright.' 'kaleido:The middle of the picture, folded between mirrors and turning slowly.' 'paint:The picture in flat strokes with crisp edges, on canvas.' 'plate:The picture pressed into metal, with a light going round it.' 'react:A chemical pattern that grows like coral, wherever the picture is bright.' 'ridge:Rows of peaks, like the plot of a pulsar, highest where the picture is bright.' 'slit:Each part of the picture shows a different moment, so movement turns into ribbons.' 'swarm:Nearly 200,000 particles, settling wherever the picture is bright.' 'thermal:As a thermal camera would show it, with brightness standing in for heat.' 'topo:The picture as a contour map\: the brighter the spot, the higher the ground.' 'trace:An oscilloscope draws the outlines, and whatever moves leaves a tail.' 'tube:An old one-colour screen, with its curved glass and scan lines.' 'tunnel:A camera pointed at its own monitor\: every bright shape leaves a train of copies.' 'detect:The video in greys, with a numbered box on whatever moves.' 'dither:Shaded in dots. Set to SURFACE, they turn with the model.' 'glyph:The model written in characters, densest where the light falls.' 'mosh:New frames push the old picture about instead of replacing it, so one shot melts into the next.' 'scan:The model as a LiDAR sees it, with gaps where the beams can'\''t reach.' 'sort:Pixels line up by brightness within each column, which pulls the picture into streaks.' 'aura:Rings in the shape of the model, spreading out from it.' 'circuit:A circuit board wrapped round the model, with current running along the tracks.' 'clay:Grey clay in soft shadow, its edges lit from below.' 'cloud:The model comes apart into drifting dust, then settles back.' 'contour:Lines of equal height, and a cut moving through the model to show the inside.' 'crawl:Code rain running down the model'\''s skin.' 'draft:A technical drawing, with the hidden edges dashed.' 'facet:Cut like a gem, in flat faces that glint as the light goes round.' 'ferro:Liquid metal in spikes that grow with the bass.' 'flow:Streams of light run round the model, every other one the opposite way.' 'holo:A wireframe hologram, with a band of light climbing through it.' 'ink:A pen drawing\: flat greys, an outline, hatching in the shade.' 'normals:Needles all over the surface, each pointing the way it faces there.' 'shafts:A light behind the model, with the model'\''s shadow cut out of its beams.' 'shatter:The model breaks into tumbling pieces and pulls itself together again.' 'spectra:The model sliced into rings that swell with the music, bass at the bottom.' 'tear:A hologram from a bad projector\: its rows slip sideways and leave a ghost.' 'voxel:Built from cubes, and now and then built again from the floor up.' 'wax:Wax with a light inside, brightest where it'\''s thin.' 'xray:See-through, and brighter wherever surfaces overlap.' 'cycle:Another effect every so often.' 'shuffle:The same, in no order.' ;;
+    (item) _digitalis_words 'rain:Code rain, bass on the left and treble on the right.' 'soundbar:An equaliser made of letters, standing in the rain.' 'lidar:A city of laser points, built ahead of you as you drive.' 'highway:A night drive over land drawn in scan lines.' 'descent:A snowboarder on a mountain drawn in contour lines.' 'signal:An endless circuit board, with music in its wires.' 'field:The solar wind parts round a planet'\''s magnetic field.' 'current:What is showing now.' ;;
+    (key) _digitalis_words 'name:What it'\''s called.' 'order:In order, or shuffled.' 'transition:How one gives way to the next.' 'kick:Change on the beat.' ;;
+    (kbd-layer) _digitalis_words 'flow:The accent, rolling slowly across the keys.' solid breathe 'rainbow:The whole spectrum drifts by.' 'heat:The keys warm up where the processor is working.' 'wave:A band of light sweeps from left to right.' 'music:Music climbs from the bottom row.' 'keys:A ripple from every key you press.' ;;
+    (panel) _digitalis_words 'media:The players you used last, one for music and one for video.' 'ai:How much of your Claude plan is used, and the models in Ollama.' 'system:Processor, memory, disk, GPUs and network, with the last minute drawn.' 'bluetooth:Your devices, and the ones nearby to pair.' 'network:The connection, and the Wi-Fi networks in reach.' 'audio:Volume, microphone, devices, and a slider for each program.' 'display:Brightness, mode, wallpaper, screen effect, window gaps and performance mode.' 'lighting:The layers on the keyboard, their brightness and speed.' 'power:The battery, the power profile, idle times, and leaving the session.' 'calendar:A calendar, the time zone and Do not disturb.' ;;
+    (module) _digitalis_words mode gpu ollama perf claude kbd media net system transport tray ;;
+  esac
+}
+
+# Offer words, each with a line about it. A + in place of the space goes on with a list.
+_digitalis_words() {
+  local -a words; words=("$@")
+  _describe word words -S ' ' -r '+ '
+}
+
+# Offer what a command of the desktop lists: an ID, then its name and more. $1 is a pattern of IDs to leave out.
+_digitalis_listed() {
+  local -a words; local line id
+  for line in "${(@f)$(digitalis "${@[2,-1]}" 2>/dev/null)}"; do
+    line=${line##[ *]#} id=${line%% *}
+    [[ $line == *'  '* && $id != ${~1} ]] && words+=("${id//:/\\:}:${${line#* }##[ ]#}")
+  done
+  words=("${(@)words//  ##/ · }")
+  _describe word words
+}
+
+# Offer something where the words before the cursor fit a pattern. A list can have another for what follows a +.
+_digitalis_at() {
+  [[ $said == ${~1} ]] || return
+  here=1
+  if [[ $PREFIX == *+* && $2 != (file|open) ]]; then
+    [[ -n $4 && $2 == list ]] && compset -P '*+' && _digitalis_list $4 && ret=0
+    return
+  fi
+  case $2 in
+    (words)  _digitalis_words "${@[3,-1]}" ;;
+    (list)   _digitalis_list $3 ;;
+    (listed) _digitalis_listed "${@[3,-1]}" ;;
+    (file)   _files ;;
+    (open)   _message -e $3 ;;
+  esac && ret=0
+}
+
+_digitalis() {
+  setopt localoptions extendedglob
+  local said="${(j: :)words[2,CURRENT-1]}" ret=1 here=
+  _digitalis_at 'wall add( *|) --name' open 'NAME'
+  _digitalis_at 'wall add( *|) --up' words y z -z x
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|descent|signal|field)( *|) layers' list layer layer
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|descent|signal|field)( *|) layers' words none
+  _digitalis_at 'wall video( *|) effect' list effect layer
+  _digitalis_at 'wall video( *|) fit' words fill panel
+  _digitalis_at 'wall video( *|) overlay' words on off
+  _digitalis_at 'wall video( *|) layers' list layer layer
+  _digitalis_at 'wall video( *|) layers' words none
+  _digitalis_at 'wall model( *|) effect' list wall-effect layer
+  _digitalis_at 'wall model( *|) camera' words still orbit drift cinema
+  _digitalis_at 'wall model( *|) floor' words grid none
+  _digitalis_at 'wall model( *|) layers' list layer layer
+  _digitalis_at 'wall model( *|) layers' words none
+  _digitalis_at 'wall playlist set [^ ]##( *|) name' open 'NEW'
+  _digitalis_at 'wall playlist set [^ ]##( *|) order' words loop shuffle
+  _digitalis_at 'wall playlist set [^ ]##( *|) transition' words cut fade slant glitch
+  _digitalis_at 'wall playlist set [^ ]##( *|) kick' words on off
+  _digitalis_at 'wall bench( *|) --secs' open 'SECONDS'
+  [[ -n $here ]] && return ret
+  _digitalis_at '' list command
+  _digitalis_at theme list mode
+  _digitalis_at theme words toggle next prev reload 'list:Every mode with its hue.' 'hue:Mix the custom colour, from 0 to 359 degrees, and switch to it.' 'save:Keep the custom colour, or HUE, as a mode of its own.' 'remove:Delete a saved mode.' 'preview:Show and keep a custom hue without the slow parts, for scripts.' 'live:What the slider talks to\: one hue a line on standard input, then settle HUE for the full change.'
+  _digitalis_at 'theme hue' open 'HUE'
+  _digitalis_at 'theme save' open 'NAME'
+  _digitalis_at 'theme save [^ ]##' open 'HUE'
+  _digitalis_at 'theme remove' listed '(orange|green|purple|blue|pink|rainbow)' theme list
+  _digitalis_at fx words off 'crt:Curved glass, scanlines and a shadow mask.' 'phosphor:Bright things glow. The gentlest of the four.' 'chroma:Colours part towards the edges, with film grain.' 'glitch:The picture slips now and then. Heavy on battery.' cycle
+  _digitalis_at wall words on off toggle cycle restart 'list:What there is, all of it or one category.' 'manage:The wallpaper manager (Super+Alt+W), on that tab.' 'add:Add videos or 3D models to the library.' 'scan:Add whatever is new in the drop folders, videos and models, in ~/.local/share/digitalis/wall/media' 'retry:Import one again that failed.' 'thumbs:Draw the model previews that are missing.' 'rename:Give a video or model another name.' 'remove:Take a video or model out of the library.' 'scene:Show a scene, by either of its names, or go back to the last one.' 'video:Play a video.' 'model:Show a 3D model, found or added the same way as a video.' 'effect:Draw the current video or model another way.' 'layers:Put these layers over what is showing, in place of the ones there.' 'playlist:Play a playlist, by its name or ID.' 'status:What the wallpaper is and, while it runs, its frame rate, its video decoder and the playlist item on screen.' 'setup:Install gstreamer1.0-plugins-extra, so that videos are decoded on the graphics chip and stay there.' 'bench:What the wallpaper costs\: frame rate, GPU time, CPU load and memory.'
+  _digitalis_at wall list scene
+  _digitalis_at 'wall list( *|)' words --json
+  _digitalis_at 'wall list' list category
+  _digitalis_at 'wall manage( *|)' words --add
+  _digitalis_at 'wall manage' words scenes videos models playlists
+  _digitalis_at 'wall add( *|)' words --name --up --json
+  _digitalis_at 'wall add' file
+  _digitalis_at 'wall add( [^ ]##)##' file
+  _digitalis_at 'wall retry' listed '' wall list videos
+  _digitalis_at 'wall retry' listed '' wall list models
+  _digitalis_at 'wall retry [^ ]##' file
+  _digitalis_at 'wall rename' listed '' wall list videos
+  _digitalis_at 'wall rename' listed '' wall list models
+  _digitalis_at 'wall rename [^ ]##' open 'NAME'
+  _digitalis_at 'wall remove' listed '' wall list videos
+  _digitalis_at 'wall remove' listed '' wall list models
+  _digitalis_at 'wall scene' list scene
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|descent|signal|field)( *|)' words layers
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|descent|signal|field)' open 'LAYER.KEY=VALUE'
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|descent|signal|field)( [^ ]##)##' open 'LAYER.KEY=VALUE'
+  _digitalis_at 'wall video( *|)' words effect fit overlay layers
+  _digitalis_at 'wall video' listed '' wall list videos
+  _digitalis_at 'wall video' file
+  _digitalis_at 'wall video [^ ]##' open 'KEY=VALUE'
+  _digitalis_at 'wall video [^ ]##( [^ ]##)##' open 'KEY=VALUE'
+  _digitalis_at 'wall model( *|)' words effect camera floor layers
+  _digitalis_at 'wall model' listed '' wall list models
+  _digitalis_at 'wall model' file
+  _digitalis_at 'wall model [^ ]##' open 'KEY=VALUE'
+  _digitalis_at 'wall model [^ ]##( [^ ]##)##' open 'KEY=VALUE'
+  _digitalis_at 'wall effect' list effect-effect layer
+  _digitalis_at 'wall effect [^ ]##' open 'KEY=VALUE'
+  _digitalis_at 'wall effect [^ ]##( [^ ]##)##' open 'KEY=VALUE'
+  _digitalis_at 'wall layers' list layer layer
+  _digitalis_at 'wall layers' words 'none:Put these layers over what is showing, in place of the ones there.'
+  _digitalis_at 'wall layers [^ ]##' open 'LAYER.KEY=VALUE'
+  _digitalis_at 'wall layers [^ ]##( [^ ]##)##' open 'LAYER.KEY=VALUE'
+  _digitalis_at 'wall playlist' listed '' wall list playlists
+  _digitalis_at 'wall playlist' words 'next:Play a playlist, by its name or ID.' 'prev:Play a playlist, by its name or ID.' 'list:Your playlists.' 'new:Make a playlist, empty or with these items.' 'add:Add items to the end or, if you name none, what is showing now.' 'set:Change how a playlist runs, one pair or several.' 'rm:Delete a playlist.'
+  _digitalis_at 'wall playlist list( *|)' words --json
+  _digitalis_at 'wall playlist new' open 'NAME'
+  _digitalis_at 'wall playlist new [^ ]##' list item
+  _digitalis_at 'wall playlist new [^ ]##( [^ ]##)##' list item
+  _digitalis_at 'wall playlist add' listed '' wall list playlists
+  _digitalis_at 'wall playlist add [^ ]##' list item
+  _digitalis_at 'wall playlist add [^ ]##( [^ ]##)##' list item
+  _digitalis_at 'wall playlist set' listed '' wall list playlists
+  _digitalis_at 'wall playlist set [^ ]##( *|)' list key
+  _digitalis_at 'wall playlist rm' listed '' wall list playlists
+  _digitalis_at 'wall status( *|)' words --json
+  _digitalis_at 'wall setup( *|)' words --dry-run --yes --check
+  _digitalis_at 'wall bench( *|)' words --secs --json
+  _digitalis_at 'wall bench' list item
+  _digitalis_at 'wall bench( [^ ]##)##' list item
+  _digitalis_at kbd words 'status:What the keyboard'\''s lights are doing, as JSON.' 'toggle:Add a layer, or take it off if it'\''s on.' 'off:Darken the keys.' 'stop:Stop driving the keyboard.' 'brightness:From 0 to 100% of the ceiling that Fn+F8 sets.' 'speed:How fast the lights move, from 0 to 100.' 'test:Light one zone for 2 seconds, then the whole board in the accent.' 'bench:Count how many full updates the board takes in 3 seconds.' 'probe:Which device it is, and whether you may write to it, as JSON.'
+  _digitalis_at kbd list kbd-layer kbd-layer
+  _digitalis_at 'kbd toggle' list kbd-layer
+  _digitalis_at 'kbd brightness' open 'N'
+  _digitalis_at 'kbd speed' open 'N'
+  _digitalis_at 'kbd test( *|)' words --dry-run
+  _digitalis_at 'kbd bench( *|)' words --dry-run
+  _digitalis_at overview words 'toggle:Every window on this workspace, side by side (Super+Tab).' 'open:Every window on this workspace, side by side (Super+Tab).' 'close:Every window on this workspace, side by side (Super+Tab).' 'start:Start the overview out of sight, or stop it.' 'restart:Start the overview out of sight, or stop it.' 'stop:Start the overview out of sight, or stop it.'
+  _digitalis_at snap words l r u d
+  _digitalis_at zones words 'on:Drag zones\: the places that light up while you drag a window, and the layout strip.' 'off:Drag zones\: the places that light up while you drag a window, and the layout strip.' 'toggle:Drag zones\: the places that light up while you drag a window, and the layout strip.' 'start:Start or stop the drag zones, and leave the on or off setting alone.' 'restart:Start or stop the drag zones, and leave the on or off setting alone.' 'stop:Start or stop the drag zones, and leave the on or off setting alone.'
+  _digitalis_at gaps words 'on:The space between windows.' 'off:The space between windows.' 'toggle:The space between windows.'
+  _digitalis_at close open 'ADDRESS'
+  _digitalis_at close words '--after:The second half of close, for a window that has been asked already\: see whether its app stays behind.'
+  _digitalis_at docs open 'WORD'
+  _digitalis_at 'docs( [^ ]##)##' open 'WORD'
+  _digitalis_at quick list panel
+  _digitalis_at quick words 'local:Your own panel, if quick.local.py defines one.' 'close:Close the panel.' 'start:Start the bar'\''s panels with none open, or stop them.' 'restart:Start the bar'\''s panels with none open, or stop them.' 'stop:Start the bar'\''s panels with none open, or stop them.' 'hush:Tell the panels that a reading of the bar was clicked for something else, such as mode\: its panel waits its usual time again.'
+  _digitalis_at launcher words 'apps:The launcher, on that tab.' 'run:The launcher, on that tab.' 'windows:The launcher, on that tab.'
+  _digitalis_at shot words 'ui:The capture toolbar (Print Screen), ready for a selection with region or for a recording with record.' 'region:The capture toolbar (Print Screen), ready for a selection with region or for a recording with record.' 'record:The capture toolbar (Print Screen), ready for a selection with region or for a recording with record.' 'screen:Take a screenshot now, of the screen the pointer is on or of the window in front.' 'window:Take a screenshot now, of the screen the pointer is on or of the window in front.' 'stop:Stop recording.' 'start:Start the capture toolbar out of sight, or stop it.' 'restart:Start the capture toolbar out of sight, or stop it.' 'quit:Start the capture toolbar out of sight, or stop it.'
+  _digitalis_at agent words 'opencode:OpenCode or Claude Code in a terminal.' 'claude:OpenCode or Claude Code in a terminal.'
+  _digitalis_at 'media( *|)' words focus
+  _digitalis_at 'media( *|) focus' words --dry-run
+  _digitalis_at 'doctor( *|)' words --json
+  _digitalis_at perf words 'on:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'off:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'toggle:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'game-start:Performance mode for the length of a game.' 'game-end:Performance mode for the length of a game.'
+  _digitalis_at brightness words 'get:How bright the built-in screen is, in percent.' 'up:One step brighter or darker.' 'down:One step brighter or darker.' 'set:From 1 to 100%.' 'dim:Dim to 15%, or to PCT, until you touch a key or the pointer.' 'restore:Bring back the brightness from before a dim.'
+  _digitalis_at 'brightness set' open 'PCT'
+  _digitalis_at 'brightness dim' open 'PCT'
+  _digitalis_at display words 'status:How the screens are set up, and the ones that are there.' panel mirror extend external next 'modes:The resolutions and refresh rates the second screen offers.' 'res:The second screen'\''s resolution.' 'scale:How large things are on the second screen, from 0.25 to 4.'
+  _digitalis_at 'display res' words preferred highres highrr default
+  _digitalis_at 'display scale' words 'auto:How large things are on the second screen, from 0.25 to 4.' 'default:How large things are on the second screen, from 0.25 to 4.'
+  _digitalis_at gpus words 'igpu:Which GPUs the desktop opens at login.' 'both:Which GPUs the desktop opens at login.'
+  _digitalis_at games words 'list:Your installed Steam games, and which GPU each one is set to use.' 'gpu:Have Steam start its games on the discrete GPU, by putting prime-run in their launch options.'
+  _digitalis_at 'games gpu( *|)' words --dry-run
+  _digitalis_at 'games gpu' words 'on:Let a game have the discrete GPU, or keep it off.' 'off:Let a game have the discrete GPU, or keep it off.'
+  _digitalis_at 'games gpu (on|off)' open 'GAME'
+  _digitalis_at 'games gpu (on|off)( [^ ]##)##' open 'GAME'
+  _digitalis_at claude-usage words 'on:Your Claude plan'\''s limits, as JSON.' 'off:Your Claude plan'\''s limits, as JSON.' 'refresh:Your Claude plan'\''s limits, as JSON.'
+  _digitalis_at cursor words 'status:Put on the pointer in the mode'\''s colours, made first if need be.' '--build:Make a pointer from four quoted colours, such as "#ff8800".'
+  _digitalis_at idle words 'lock:Lock after this long without a key or the pointer.' 'sleep:Sleep after this long.' 'ac:When plugged in, stay awake, which is the default, or use the same times as on battery.' 'apply:Write the lock and sleep times out again and restart what keeps them.' 'watch:The session'\''s watch\: it starts again what has died, and follows the charger, the battery, the screens and your config files.'
+  _digitalis_at 'idle lock' words 2m 5m 10m 30m never
+  _digitalis_at 'idle sleep' words 15m 30m 1h 2h never
+  _digitalis_at 'idle ac' words 'awake:When plugged in, stay awake, which is the default, or use the same times as on battery.' 'same:When plugged in, stay awake, which is the default, or use the same times as on battery.'
+  _digitalis_at session words 'end:Log out, restart, restart to UEFI setup or shut down.'
+  _digitalis_at 'session end' words logout reboot firmware poweroff
+  _digitalis_at render list mode
+  _digitalis_at 'theme preview' open 'HUE'
+  _digitalis_at 'cursor --build' open 'BODY'
+  _digitalis_at 'cursor --build [^ ]##' open 'EDGE'
+  _digitalis_at 'cursor --build [^ ]## [^ ]##' open 'LO'
+  _digitalis_at 'cursor --build [^ ]## [^ ]## [^ ]##' open 'HI'
+  _digitalis_at lockart words 'build:Whether the lock screen'\''s pictures for this mode are drawn.'
+  _digitalis_at 'close --after' open 'ADDRESS'
+  _digitalis_at 'close --after [^ ]##' open 'PID'
+  _digitalis_at 'close --after [^ ]## [^ ]##' open 'CLASS'
+  _digitalis_at 'quick hush' open 'KEY'
+  _digitalis_at hud words 'start:Start the system console out of sight, or stop it.' 'restart:Start the system console out of sight, or stop it.' 'stop:Start the system console out of sight, or stop it.'
+  _digitalis_at modal words 'start:The watcher that gives the shortcuts back if a menu dies while it has the keyboard.' 'restart:The watcher that gives the shortcuts back if a menu dies while it has the keyboard.' 'stop:The watcher that gives the shortcuts back if a menu dies while it has the keyboard.' 'status:Put the shortcuts in step, and say what has the keyboard.' 'sync:Put the shortcuts in step, and say what has the keyboard.' 'release:Take the keyboard back from a menu that is stuck (Super+Ctrl+Esc).'
+  _digitalis_at bar words 'restart:Start the bar afresh, and what keeps it running.'
+  _digitalis_at osd words 'start:The card that shows volume, brightness and Caps Lock changing.' 'restart:The card that shows volume, brightness and Caps Lock changing.' 'stop:The card that shows volume, brightness and Caps Lock changing.'
+  _digitalis_at thaw words 'start:A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed.' 'restart:A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed.' 'stop:A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed.'
+  _digitalis_at menus words 'start:The program behind the launcher, the cheat sheet and the menus.' 'restart:The program behind the launcher, the cheat sheet and the menus.' 'stop:The program behind the launcher, the cheat sheet and the menus.'
+  _digitalis_at auth words start restart stock watch
+  _digitalis_at waybar list module
+  _digitalis_at 'help( *|)' words --json
+  _digitalis_at help words 'all:Ten commands to start with, all of them, or one.'
+  _digitalis_at help list command
+  return ret
+}
+
+_digitalis "$@"

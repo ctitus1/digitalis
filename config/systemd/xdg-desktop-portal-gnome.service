@@ -1,0 +1,18 @@
+# DIGITALIS · GNOME's portal backend as its package ships it (/usr/lib/systemd/user), less one line,
+# so that it can start in a session that isn't GNOME's. install/link.sh links it into
+# ~/.config/systemd/user, where it takes the package's place (in GNOME it behaves the same).
+# Under Hyprland it answers the Settings portal alone ("Non-compatible display server, exposing settings
+# only"), and config/xdg-desktop-portal/hyprland-portals.conf asks it first: it serves GNOME's
+# accent-color, which xdg-desktop-portal-gtk 1.15 doesn't, and libadwaita apps (Files, Text Editor,
+# Calculator, Ghostty's tabs) take their accent from there; without one, Ubuntu's libadwaita shows orange.
+# The line left out: Requisite=graphical-session.target, a target Hyprland's session doesn't start, so
+# D-Bus could never start this. A drop-in can't remove a dependency; only a whole unit can.
+[Unit]
+Description=Portal service (GNOME implementation)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.gnome
+ExecStart=/usr/libexec/xdg-desktop-portal-gnome

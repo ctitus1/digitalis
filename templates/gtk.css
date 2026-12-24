@@ -1,49 +1,23 @@
-/* DIGITALIS generated, mode {{mode}}. GTK named colours (GTK3 and GTK4). */
-@define-color accent_color {{primary_text}};
-@define-color accent_bg_color {{primary_fill}};
-@define-color accent_fg_color {{on_primary}};
-@define-color window_bg_color {{bg}};
-@define-color window_fg_color {{fg}};
-@define-color view_bg_color {{bg_alt}};
-@define-color view_fg_color {{fg}};
-@define-color headerbar_bg_color {{surface}};
-@define-color headerbar_fg_color {{fg}};
-@define-color headerbar_backdrop_color {{bg_alt}};
-@define-color sidebar_bg_color {{bg_alt}};
-@define-color sidebar_fg_color {{fg}};
-@define-color card_bg_color {{surface}};
-@define-color card_fg_color {{fg}};
-@define-color popover_bg_color {{overlay}};
-@define-color popover_fg_color {{fg}};
-@define-color dialog_bg_color {{surface}};
-@define-color dialog_fg_color {{fg}};
-@define-color theme_bg_color {{bg}};
-@define-color theme_fg_color {{fg}};
-@define-color theme_base_color {{bg_alt}};
-@define-color theme_text_color {{fg}};
-@define-color theme_selected_bg_color {{primary_fill}};
-@define-color theme_selected_fg_color {{on_primary}};
-@define-color insensitive_bg_color {{bg_alt}};
-@define-color borders {{border}};
-@define-color destructive_color {{error}};
-@define-color success_color {{primary_text}};
-@define-color warning_color {{warn}};
-@define-color error_color {{error}};
+/* DIGITALIS generated, mode {{mode}}. Edit templates/gtk.css (GTK 3 and GTK 4; GTK 4 adds gtk4-vars.css).
+   No colour is written here: an app reads this file once, at its start, so one written in stayed the
+   mode the app started in. The colours are names: GTK 3's come from the mode's GTK theme
+   (palette/gtktheme.py), selected anew at each switch; GTK 4's from the table in gtk4-vars.css,
+   which follows GNOME's accent-color live. */
 
-/* Window close: the mode's accent on hover, never a stock red. GTK3 title buttons, then GTK4 and
-   libadwaita window controls (each toolkit ignores the other's selectors). */
+/* Closing a window: the accent on hover, never a red. First GTK 3's title buttons, then the
+   controls of GTK 4 and libadwaita. Each toolkit ignores the other's selectors. */
 button.titlebutton.close:hover,
 button.titlebutton.close:active {
-  background-image: image({{primary_fill}});
+  background-image: image(@digitalis_primary_fill);
   border-radius: 100%;
-  color: {{on_primary}};
+  color: @digitalis_on_primary;
 }
 windowcontrols > button.close:hover > image,
 windowcontrols > button.close:active > image {
-  background-color: {{primary_fill}};
-  color: {{on_primary}};
+  background-color: @digitalis_primary_fill;
+  color: @digitalis_on_primary;
 }
 
-/* Terminator has no padding setting: its text started on the window's edge. The other terminals'
-   padding (templates/ghostty, kitty.conf). */
+/* Terminator has no setting for padding. This is the other terminals' (templates/ghostty,
+   kitty.conf). */
 .terminator-terminal-window vte-terminal { padding: {{term.pad_y}}px {{term.pad_x}}px; }

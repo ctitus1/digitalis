@@ -1,37 +1,23 @@
-"""Which window is playing: shared by the bar's media title (`digitalis media focus`) and the
-media cards in the quick panels (widgets/quick).
+"""Which window is playing, for the bar's title (`digitalis media focus`) and the media panel.
 
-MPRIS names a process, not a window, and a browser has one player for all its windows. Brave
-can't raise the playing tab either (CanRaise is false), so the window is found by its title: a
-browser's window title is its front tab's. The title alone used to decide by a plain substring of
-the track's first 24 characters, and when that missed the browser window used last won. With a
-second browser window open, that was often the wrong one: the music in the drop-down terminal's
-workspace lost to the window just used on the desktop. It missed often: a site writes its title its
-own way (a bullet, a typographic quote, the artist first), and paused Spotify Web titles its tab
-"Spotify – Liked Songs", not the track.
+MPRIS names a process and no window, a browser has one player for all its windows, and Brave can't
+raise the tab that plays (CanRaise is false). The title of a browser window is that of its front
+tab. That helps while the track shows in it, but a site can write the title differently, and a
+paused Spotify tab shows the name of a list.
 
-So the window is remembered while it shows the track: the quick panels' process, which hears every
-player change, looks (learn) a moment after a track starts or changes, and a click that finds the
-track in a title remembers it too. A click then takes, in order: the window that shows the track,
-the one remembered for that player, one that shows the artist, the one focused last.
-The memory is one small file in the runtime dir, swapped in whole: a crash leaves the old one or
-none, and a stale entry (a closed window) is never used, since only a window still among the
-player's own is taken.
+So the window is remembered while it shows the track. The panels' process looks a moment after each
+change of a player (learn), and a click that finds the window remembers it too. A click takes the
+window that shows the track, else the one remembered for the player, else one that shows the artist,
+else the one that had focus last. Only the player's own open windows count.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
-import sys
 import unicodedata
-from pathlib import Path
 
-try:
-    from common import env as _env
-except ImportError:                     # loaded by its path (bin/digitalis): widgets/ is the package root
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from common import env as _env
+from common import env as _env
 
 _WORD = re.compile(r"[^\w]+")
 MEMO = _env.runtime_dir() / "media-window.json"
@@ -39,13 +25,15 @@ MPRIS = "org.mpris.MediaPlayer2."
 
 
 def norm(s: str) -> str:
-    """Case, width and punctuation aside: 'Drop Dead • Noise' and 'drop dead - noise' match."""
+    """Return a text for comparing: 'Drop Dead • Noise' and 'drop dead - noise' become the same."""
     return " ".join(_WORD.sub(" ", unicodedata.normalize("NFKC", s).casefold()).split())
 
 
 def score(window_title: str, title: str, artist: str = "") -> int:
-    """How surely a window title shows this track: 3 the whole title in it, 2 every word of it
-    that is three letters or longer, 1 the artist only, 0 nothing."""
+    """Return how surely a window title shows this track.
+
+    3 is the whole title, 2 every word of it with three letters or more, 1 only the artist, 0 none.
+    """
     w, t, a = norm(window_title), norm(title), norm(artist)
     if not t and not a:
         return 0
@@ -61,8 +49,10 @@ def score(window_title: str, title: str, artist: str = "") -> int:
 
 
 def _key(player: str) -> str:
-    """One name for a player from either side: 'org.mpris.MediaPlayer2.brave.instance82472' (D-Bus)
-    and 'brave.instance82472' (playerctl's playerInstance)."""
+    """Return one name for a player, whether it comes from D-Bus or from playerctl.
+
+    D-Bus says 'org.mpris.MediaPlayer2.brave.instance82472', playerctl 'brave.instance82472'.
+    """
     return player[len(MPRIS):] if player.startswith(MPRIS) else player
 
 
@@ -80,9 +70,9 @@ def remember(player: str, address: str) -> None:
     d = _read()
     if d.get(_key(player)) == address:
         return
-    d.pop(_key(player), None)                             # to the end: the order is last use
+    d.pop(_key(player), None)                             # to the end: the order is by last use
     d[_key(player)] = address
-    d = dict(list(d.items())[-8:])                       # a few players at most, the ones used last
+    d = dict(list(d.items())[-8:])                       # the few players used last
     tmp = MEMO.with_name(f".{MEMO.name}.{os.getpid()}")
     try:
         MEMO.parent.mkdir(parents=True, exist_ok=True)
@@ -93,7 +83,7 @@ def remember(player: str, address: str) -> None:
 
 
 def learn(windows: list[dict], title: str, artist: str, player: str) -> dict | None:
-    """While a track plays: the window whose title shows it, remembered for the player."""
+    """Return the window whose title shows the track, and remember it. Call this while it plays."""
     best = max(windows, key=lambda c: score(c.get("title", ""), title, artist), default=None)
     if best is not None and score(best.get("title", ""), title, artist) >= 2:
         remember(player, best.get("address", ""))
@@ -102,8 +92,7 @@ def learn(windows: list[dict], title: str, artist: str, player: str) -> dict | N
 
 
 def pick(windows: list[dict], title: str, artist: str = "", player: str = "") -> dict | None:
-    """Of a player's windows: the one that shows the track, else the one remembered for the
-    player, else one that shows the artist, else the one focused last."""
+    """Return the player's window to show, or None if it has none. The header has the order."""
     if not windows:
         return None
     if found := learn(windows, title, artist, player):

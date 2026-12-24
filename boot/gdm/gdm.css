@@ -8,16 +8,14 @@
  * House style (templates/hud.css, hyprlock): graphite panels, 1 px borders, small radii, one
  * slanted accent tab, the accent only where it means something (focus, the caret, the tab). */
 
-/* The backdrop is the rain (the extension), over the still of its first frame (com.ubuntu.login-screen
- * in the greeter's dconf). Panels are the desktop's windows, the window border and corner of
- * config/hypr/hyprland.conf: graphite at the boot card's density, as on the splash, since the rain
- * moves behind them and the greeter cannot blur. Their shadow is the extension's
- * (boot/gdm/rain/shadow.js): St's box-shadow lies under the glass too and darkened it. */
+/* The rain (the extension) falls over the still of its first frame. Panels look like the
+   desktop's windows (config/hypr/hyprland.conf), but in the boot card's denser graphite, because
+   the greeter can't blur moving rain. boot/gdm/rain/shadow.js draws their shadow: St's
+   box-shadow lies under the glass too and darkens it. */
 
 .login-dialog { color: @FG@; font-family: "@UI@", sans-serif; }
 
-/* ── the prompt: a focused window. The active window's border, the title bar (header.png: the
- * opaque strip, the SIGN IN tab, the mode as the bar shows it), the glass below it ── */
+/* ── The prompt: a focused window with the active border and the title bar (header.png) ── */
 .login-dialog .login-dialog-prompt-layout {
   width: @PROMPT_W@px;
   padding: @HEAD@px @PAD_X@px 26px @PAD_X@px;
@@ -30,10 +28,9 @@
   border-radius: @P_RADIUS@px;
   box-shadow: none;      /* the window shadow is drawn round the panel, not under it: boot/gdm/rain/shadow.js */
 }
-/* GNOME Shell 50 gives the same class to the box inside the prompt that holds the password row
- * and the messages (authPrompt.js: _inputWell). Styled as above it drew a second panel inside the
- * first, with its own title row cut off at the right and the password field squeezed into what
- * was left. It is only a row of the one panel: the panel's inner width, nothing drawn. */
+/* GNOME Shell 50 gives this class to the box inside the prompt too, which holds the password row
+   and the messages (authPrompt.js: _inputWell). Draw nothing for it, or a second panel appears
+   inside the first. */
 .login-dialog .login-dialog-prompt-layout .login-dialog-prompt-layout {
   width: @PROMPT_W@px;
   padding: 0;
@@ -87,13 +84,14 @@
   box-shadow: none !important;
 }
 .login-dialog .login-dialog-prompt-entry:insensitive { color: @MUTED@; border-color: @BORDER@; }
-.login-dialog .login-dialog-prompt-entry StLabel.hint-text { color: @MUTED@; }
+.login-dialog .login-dialog-prompt-entry StLabel.hint-text { color: @FG_DIM@; }
 
 .login-dialog .login-dialog-message,
 .login-dialog .login-dialog-message-hint,
 .login-dialog-message,
 .login-dialog-message-hint { color: @FG_DIM@; }
-.login-dialog .login-dialog-message-warning,
+/* a failure from PAM has the lock screen's colour for one, and caps lock is only a warning */
+.login-dialog .login-dialog-message-warning { color: @ERROR@; }
 .login-dialog .caps-lock-warning-label { color: @WARN@; }
 
 /* ── buttons: flat graphite, 1 px border, accent edge on focus ── */
@@ -134,6 +132,9 @@
   box-shadow: inset 0 -2px 0 0 @PRIMARY@ !important;
 }
 .login-dialog-button.cancel-button:active,
+.login-dialog-button.switch-user-button:active,
+.login-dialog-button.login-dialog-auth-menu-button:active,
+.login-dialog-button.web-login-intro-button:active,
 .login-dialog-button.a11y-button:active,
 .login-dialog-button.a11y-button:checked,
 .login-dialog-button.login-dialog-session-list-button:active,
@@ -144,6 +145,8 @@
   color: @PRIMARY_TEXT@;
 }
 .login-dialog-not-listed-label { color: @FG_DIM@; font-weight: 500; }
+/* Under the names: the list's margin, its row's border and padding, the picture and the gap. */
+.login-dialog-not-listed-button { margin: 8px 6px 6px 104px; padding: 0 8px; }
 
 /* ── the user list (first screen): rows like the console's, accent edge on the chosen one ── */
 .login-dialog-user-list-view .login-dialog-user-list { spacing: 8px; }
@@ -164,7 +167,7 @@
   background-color: @PRIMARY_SOFT@;
   border-color: @PRIMARY_BORDER@;
   color: @FG@;
-  box-shadow: inset 3px 0 0 0 @PRIMARY@ !important;
+  box-shadow: inset 2px 0 0 0 @PRIMARY@ !important;
 }
 .login-dialog-user-list-view .login-dialog-user-list .login-dialog-user-list-item:active {
   background-color: @PRIMARY_SOFT_HOVER@;
@@ -192,7 +195,8 @@
 .login-dialog .login-dialog-auth-list-item:focus {
   background-color: @PRIMARY_SOFT@;
   border-color: @PRIMARY_BORDER@;
-  box-shadow: inset 3px 0 0 0 @PRIMARY@ !important;
+  color: @FG@;
+  box-shadow: inset 2px 0 0 0 @PRIMARY@ !important;
 }
 
 .login-dialog-banner-view .login-dialog-banner { color: @FG_DIM@; }
@@ -208,3 +212,151 @@
 #panel.login-screen .panel-button { color: @FG_DIM@; }
 #panel.login-screen .panel-button:hover,
 #panel.login-screen .panel-button:focus { color: @FG@; }
+#panel.login-screen .panel-button .system-status-icon { icon-size: 16px; }
+
+/* ── What opens over the login screen: quick settings, the accessibility menu, the session list
+   and the calendar, all like the desktop's menus ── */
+.popup-menu { color: @FG@; }
+.popup-menu-content,
+.quick-settings,
+.datemenu-popover {
+  background-color: @OVERLAY@;
+  border: 1px solid @BORDER_STRONG@;
+  border-radius: 3px;
+  box-shadow: 0 6px 18px 0 @SHADOW_SOFT@;
+}
+.quick-settings { padding: 14px; }
+.quick-settings-grid { spacing-rows: 8px; spacing-columns: 8px; }
+.popup-menu-item,
+.popup-sub-menu .popup-menu-item,
+.popup-sub-menu .popup-menu-item:last-child,
+.popup-sub-menu .popup-menu-section:last-child .popup-menu-item:last-child {
+  border-radius: 0;
+  color: @FG@;
+}
+.popup-menu-item:hover,
+.popup-menu-item:selected,
+.popup-menu-item:active,
+.popup-menu-item:checked,
+.popup-sub-menu .popup-menu-item:hover,
+.popup-sub-menu .popup-menu-item:selected,
+.popup-sub-menu .popup-menu-item:active {
+  background-color: @PRIMARY_SOFT@;
+  color: @FG@;
+  border-radius: 0 !important;
+  box-shadow: inset 2px 0 0 0 @PRIMARY@;
+}
+.popup-menu-item:insensitive,
+.popup-sub-menu .popup-menu-item:insensitive,
+.popup-inactive-menu-item:insensitive { background-color: transparent; color: @MUTED@; }
+.popup-sub-menu { background-color: @SURFACE@; border-radius: 0; border-color: @BORDER@; }
+.popup-separator-menu-item .popup-separator-menu-item-separator { background-color: @BORDER@; }
+
+/* A tile that is off has a plain ground and border. One that is on has the soft accent. */
+.quick-toggle,
+.quick-toggle-has-menu,
+.quick-toggle-has-menu .quick-toggle:ltr,
+.quick-toggle-has-menu .quick-toggle:rtl,
+.quick-toggle-has-menu .quick-toggle-menu-button:ltr,
+.quick-toggle-has-menu .quick-toggle-menu-button:rtl,
+.quick-settings .icon-button,
+.quick-settings .button {
+  border-radius: 2px;
+  background-color: @SURFACE@;
+  border: 1px solid @BORDER_STRONG@;
+  color: @FG@;
+  box-shadow: none;
+}
+.quick-toggle .quick-toggle-title { font-weight: 500; }
+.quick-toggle .quick-toggle-subtitle { color: @FG_DIM@; }
+.quick-toggle:hover,
+.quick-toggle-has-menu .quick-toggle-menu-button:hover,
+.quick-settings .icon-button:hover,
+.quick-settings .button:hover { background-color: @ACTIVE@; border-color: @BORDER_STRONG@; color: @FG@; }
+.quick-toggle:focus,
+.quick-toggle:focus:hover,
+.quick-toggle-has-menu .quick-toggle-menu-button:focus,
+.quick-settings .icon-button:focus,
+.quick-settings .icon-button:focus:hover,
+.quick-settings .button:focus,
+.quick-settings .button:focus:hover {
+  background-color: @SURFACE@;
+  border-color: @BORDER_FOCUS@;
+  color: @FG@;
+  box-shadow: none !important;
+}
+.quick-toggle:active,
+.quick-settings .icon-button:active,
+.quick-settings .icon-button:checked,
+.quick-settings .button:active { background-color: @PRIMARY_SOFT@; border-color: @PRIMARY_BORDER@; color: @FG@; }
+.quick-toggle:checked,
+.quick-toggle:hover:checked,
+.quick-toggle:active:checked,
+.quick-toggle:active:hover:checked,
+.quick-toggle-has-menu .quick-toggle-menu-button:checked,
+.quick-toggle-has-menu .quick-toggle-menu-button:checked:hover {
+  background-color: @PRIMARY_SOFT@;
+  border-color: @PRIMARY_BORDER@;
+  color: @PRIMARY_TEXT@;
+}
+.quick-toggle:hover:checked { background-color: @PRIMARY_SOFT_HOVER@; }
+.quick-toggle:focus:checked,
+.quick-toggle:focus:hover:checked {
+  background-color: @PRIMARY_SOFT@;
+  border-color: @PRIMARY_TEXT@;
+  color: @PRIMARY_TEXT@;
+  box-shadow: none !important;
+}
+.quick-toggle-menu { background-color: @SURFACE@; border: 1px solid @BORDER@; border-radius: 3px; color: @FG@; }
+.quick-toggle-menu .header .icon { background-color: @ACTIVE@; border-radius: 2px; }
+.quick-toggle-menu .header .icon.active { background-color: @PRIMARY_SOFT@; color: @PRIMARY_TEXT@; }
+.quick-slider .slider-bin { border-radius: 2px; }
+.slider {
+  -barlevel-background-color: @BORDER@;
+  -barlevel-active-background-color: @PRIMARY@;
+  -slider-handle-radius: 6px;
+  color: @FG@;
+}
+
+/* today is a soft accent square, the rest is text */
+.datemenu-today-button,
+.datemenu-today-button:hover,
+.datemenu-today-button:insensitive { background-color: transparent !important; color: @FG@; }
+.datemenu-today-button .day-label { color: @FG_DIM@; font-weight: 500; }
+.datemenu-today-button .date-label { color: @FG@; font-family: "@DISPLAY@", @UI@, sans-serif; font-weight: 600; }
+.calendar .calendar-month-header .calendar-month-label,
+.calendar .calendar-month-header .pager-button,
+.calendar .calendar-day,
+.calendar .calendar-day-heading {
+  background-color: transparent;
+  border-radius: 2px;
+  color: @FG@ !important;
+  font-weight: 500;
+}
+.calendar .calendar-day-heading,
+.calendar .calendar-day.calendar-weekend { color: @FG_DIM@ !important; }
+.calendar .calendar-day.calendar-other-month,
+.calendar .calendar-day.calendar-other-month.calendar-weekend { color: @MUTED@ !important; }
+.calendar .calendar-month-header .pager-button:hover,
+.calendar .calendar-day:hover { background-color: @ACTIVE@; }
+.calendar .calendar-month-header .pager-button:focus,
+.calendar .calendar-day:focus { background-color: transparent; box-shadow: inset 0 0 0 1px @BORDER_FOCUS@ !important; }
+.calendar .calendar-day:selected,
+.calendar .calendar-day:active { background-color: @ACTIVE@; }
+.calendar .calendar-day.calendar-today,
+.calendar .calendar-day.calendar-today:hover,
+.calendar .calendar-day.calendar-today:insensitive,
+.calendar .calendar-day.calendar-today:selected {
+  background-color: @PRIMARY_SOFT@;
+  border: 1px solid @PRIMARY_BORDER@;
+  color: @PRIMARY_TEXT@ !important;
+}
+/* the lit mark of an open button in the top bar, in the panels' shape */
+#panel.login-screen .panel-button,
+#panel.login-screen .panel-button.clock-display .clock { border-radius: 2px; }
+#panel.login-screen .panel-button:active,
+#panel.login-screen .panel-button:checked,
+#panel.login-screen .panel-button.clock-display:active .clock,
+#panel.login-screen .panel-button.clock-display:checked .clock { box-shadow: inset 0 0 0 100px @PRIMARY_SOFT@; color: @PRIMARY_TEXT@; }
+#panel.login-screen .panel-button.clock-display:active,
+#panel.login-screen .panel-button.clock-display:checked { box-shadow: none; }

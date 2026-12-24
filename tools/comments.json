@@ -1,0 +1,36 @@
+{
+ "boot/generate.py": {
+  "sentence-long": 1
+ },
+ "docs/style/build.py": {
+  "word": 1
+ },
+ "lib/digitalis/lock.py": {
+  "word": 1
+ },
+ "palette/gtktheme.py": {
+  "block-long": 1,
+  "sentence-long": 1
+ },
+ "tests/wall-manager/test_library_robust.py": {
+  "sentence-long": 1
+ },
+ "tests/wall/test_music.py": {
+  "word": 1
+ },
+ "tests/wall/test_pace.py": {
+  "word": 1
+ },
+ "tests/wall/test_reel.py": {
+  "sentence-long": 1
+ },
+ "tests/windows/test_overview.py": {
+  "word": 1
+ },
+ "widgets/wall/lookmeta.py": {
+  "doc-long": 1
+ },
+ "widgets/wall/meshbake.py": {
+  "doc-long": 1
+ }
+}

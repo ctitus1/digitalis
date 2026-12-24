@@ -1,7 +1,11 @@
 /* DIGITALIS generated, capture overlay (widgets/snap), mode {{mode}}. Edit templates/snap.css */
+/* The colours that the panels' GTK theme names (Digitalis-panels, panel_theme in
+   widgets/common/env.py), in this mode. So what the theme draws, such as a selection or a
+   scrollbar, follows the mode. */
+{{gtk_panels}}
 window.snap { background: transparent; }
 
-/* the floating toolbar: a graphite card at the bottom, the mode's slanted tab on top */
+/* the floating toolbar: a graphite card at the bottom, with the mode's slanted tab */
 .snap-bar {
   font-weight: 500;            /* see .hud-frame in hud.css: Regular bars render thin at 1.25 */
   background: {{bg_alt|rgba(0.985)}};   /* every card's alpha (hud.css --card-bg, mako): what is behind doesn't tint it */
@@ -15,17 +19,20 @@ window.snap { background: transparent; }
   min-width: 560px;
   transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-/* while a selection is dragged the toolbar steps back, so what is under it can be seen */
+/* while a selection is dragged, the toolbar fades, to show what is under it */
 .snap-bar.faded { opacity: 0.28; }
-.snap-head { min-height: 28px; border-bottom: 1px solid {{border}}; padding-right: 4px; }
+/* The head is the other cards' (.menu-head in menu.css, .quick-head in hud.css): 30 px, its tab
+   with 7 px above and below. On its right is the ESC button. Its own 8 px of padding and these 6
+   end the words 14 px from the edge. */
+.snap-head { min-height: 30px; border-bottom: 1px solid {{border}}; padding-right: 6px; }
 .snap-tab {
   font-family: "{{fonts.display}}";
   font-weight: 600;
   letter-spacing: 3px;
   font-size: 11.5px;
   color: {{on_primary}};
-  padding: 6px 30px 6px 14px;
-  background-image: linear-gradient(110deg, {{primary_fill}} 86%, transparent 86%);
+  padding: 7px 30px 7px 14px;
+  background-image: linear-gradient(110deg, {{primary_fill}} calc(100% - 11px), transparent calc(100% - 11px));
 }
 .snap-hints { margin-right: 5px; }
 .snap-key {
@@ -36,10 +43,11 @@ window.snap { background: transparent; }
   border-radius: 2px;
   padding: 0 4px;
   margin-left: 8px;
+  margin-top: 2px;             /* its small figures on the line of the capitals beside it */
 }
-/* a key's word: fg_dim, as the menus' foot has it (muted is for placeholders and what is off) */
+/* a key's word: fg_dim, as in the menus' foot, because muted is for what is off */
 .snap-hint { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10px; color: {{fg_dim}}; }
-/* ESC CANCEL is a hint and the button that cancels: lit as a whole on hover */
+/* ESC CANCEL is a hint and also the button that cancels, lit as a whole on hover */
 button.snap-x {
   min-width: 0; min-height: 22px;
   padding: 0 8px 0 0;          /* the chip's own margin-left is the space on its left */
@@ -51,9 +59,11 @@ button.snap-x {
 button.snap-x:hover { background: {{active}}; }
 button.snap-x:hover .snap-key { color: {{fg}}; border-color: {{fg_dim}}; }
 button.snap-x:hover .snap-hint { color: {{fg}}; }
-.snap-body { padding: 10px 12px; }
+button.snap-x:active { background: {{primary_soft}}; }
+/* the cards' 14 px gutters (menu.css), so the first segment is in line with the tab's word */
+.snap-body { padding: 10px 14px; }
 
-/* segmented controls: area (glyph + word) and shot / record (glyph) */
+/* segmented controls: the area (glyph and word), and shot or record (glyph) */
 .snap-seg button {
   font-family: "{{fonts.display}}";
   font-weight: 600;
@@ -71,20 +81,17 @@ button.snap-x:hover .snap-hint { color: {{fg}}; }
 }
 .snap-seg button:first-child { margin-left: 0; border-radius: 2px 0 0 2px; }
 .snap-seg button:last-child { border-radius: 0 2px 2px 0; }
-.snap-seg button:hover { color: {{fg}}; background: {{active}}; }
-.snap-seg button.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
-/* neighbours overlap by 1 px to share a border, and each is drawn over the one before it: the next
-   button's left edge covered the lit one's right edge, so only the last in a row showed its whole
-   outline. The shared edge after a lit button is lit too */
+/* Neighbours overlap by 1 px to share a border, and each is drawn over the one before it. So the
+   edge after a lit button is lit too, or that button's outline would miss its right side. */
 .snap-seg button.on + button { border-left-color: {{primary_border}}; }
-/* the Nerd Font icons draw about 5 px past their advance: the margin keeps the word off them */
+/* the Nerd Font icons draw about 5 px past their advance; the margin keeps them off the word */
 .snap-glyph { font-family: "{{fonts.mono}}"; font-size: 15px; letter-spacing: 0; margin-right: 5px; }
-button.snap-kind { font-family: "{{fonts.mono}}"; font-size: 15px; letter-spacing: 0; padding: 4px 11px; }
+button.snap-kind { font-family: "{{fonts.mono}}"; font-size: 15px; letter-spacing: 0; }
 button.snap-tog {
   font-family: "{{fonts.mono}}";
   font-size: 15px;
-  min-width: 32px; min-height: 0;
-  padding: 4px 6px;
+  min-width: 32px;
+  padding: 0 6px;
   border: 1px solid {{border}};
   border-radius: 2px;
   background: {{surface}};
@@ -92,11 +99,21 @@ button.snap-tog {
   box-shadow: none;
   transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
 }
-button.snap-tog:hover { color: {{fg}}; background: {{active}}; }
-button.snap-tog.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
-button.snap-tog:disabled { opacity: 0.55; }
+.snap-seg button:hover, button.snap-tog:hover { color: {{fg}}; background: {{active}}; }
+.snap-seg button.on, button.snap-tog.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
+.snap-seg button:active, button.snap-tog:active, .snap-seg button.on:hover, button.snap-tog.on:hover:not(:disabled) {
+  background: {{primary_soft}}; color: {{fg}};
+}
+button.snap-tog.word { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10.5px; padding: 0 10px; }
+/* every control beside the capture button is 32 px high, with its border */
+.snap-seg button, button.snap-tog { min-height: 30px; padding-top: 0; padding-bottom: 0; }
+/* wf-recorder forces the pointer on. Keep its selection visible while the control is locked. */
+button.snap-tog:disabled { color: {{muted}}; opacity: 1; }
+.snap-bar button:focus-visible { outline: 1px solid {{border_focus}}; outline-offset: -2px; }
+.snap-bar .snap-seg button.on:focus-visible, .snap-bar button.snap-tog.on:focus-visible { outline-color: {{primary_text}}; outline-offset: -3px; }
+.snap-bar button.snap-shoot:focus-visible { outline-offset: 2px; }
 
-/* the capture button: a ring, a disc in the accent (a recording's disc is the record red) */
+/* the capture button: a ring with a disc in the accent, or in the record red for a recording */
 button.snap-shoot {
   min-width: 38px; min-height: 38px;
   padding: 0;
@@ -108,36 +125,38 @@ button.snap-shoot {
   transition: border-color 120ms ease-out;
 }
 button.snap-shoot:hover { border-color: {{fg}}; }
-button.snap-shoot:active .snap-shoot-dot { min-width: 22px; min-height: 22px; }
+/* Compress only the painted disc on press, from 26 to 22 px. */
+button.snap-shoot:active .snap-shoot-dot { transform: scale(0.846154); }
 .snap-shoot-dot {
   min-width: 26px; min-height: 26px;
   border-radius: 999px;
   background: {{primary_fill}};
-  transition: background-color 150ms ease-out, min-width 90ms ease-out, min-height 90ms ease-out;
+  transition: background-color 150ms ease-out, transform 90ms ease-out;
 }
-button.snap-shoot.rec .snap-shoot-dot { background: {{error}}; }
-/* nothing to capture yet (no selection, no window under the pointer): a quiet ring and a faint
-   disc, not the accent dimmed to brown. After .rec, so it wins there too */
+button.snap-shoot.rec .snap-shoot-dot { background: {{record}}; }
+/* Nothing to capture (no selection, no window under the pointer): a quiet ring and a faint disc,
+   because a dimmed accent looks brown. This comes after .rec, so that it wins there too. */
 button.snap-shoot:disabled { border-color: {{border_strong}}; }
 button.snap-shoot:disabled .snap-shoot-dot { background: {{border}}; }
 
-/* the size of what will be captured, pinned to the selection */
+/* the size of what will be captured, attached to the selection */
 .snap-size {
   font-family: "{{fonts.mono}}";
   font-size: 11.5px;
   color: {{fg}};
-  background: {{bg_alt|rgba(0.92)}};
+  background: {{bg_alt|rgba(0.985)}};
   border: 1px solid {{border_strong}};
   border-radius: 2px;
   padding: 2px 7px;
 }
 
+/* like the console's and the bar's (hud.css, waybar-style.css): a raised surface, 3 px corners */
 tooltip {
-  background: {{bg_alt}};
+  background: {{surface}};
   border: 1px solid {{border_strong}};
-  border-radius: 2px;
+  border-radius: 3px;
   color: {{fg}};
   box-shadow: none;
 }
-tooltip label { font-family: "{{fonts.ui}}"; font-size: 12px; }
+tooltip label { padding: 1px 2px; font-family: "{{fonts.ui}}"; font-size: 12px; }
 

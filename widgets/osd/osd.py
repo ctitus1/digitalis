@@ -1,30 +1,21 @@
 #!/usr/bin/env python3
-"""digitalis-osd: the volume, brightness, microphone and caps-lock indicator.
+"""digitalis-osd: the card for volume, brightness, microphone, caps lock and Super+P.
 
-A resident GTK4 layer-shell process (`digitalis osd` starts it at login), so a key press only has
-to draw: no process to start, no D-Bus name to wait for, no renderer to bring up. It replaced
-swayosd, whose server had to be restarted on every mode switch (it reads its style once). Its
-first popup after each restart came 0.5 s to several seconds after the key, or not at all (GTK
-bringing up its renderer, NVIDIA's driver with it, which then kept the discrete GPU awake), and
-every later one took 0.1 s to appear and 0.35 s to finish Hyprland's pop-in.
+It runs from login (`digitalis osd`), so that a key only has to draw. The keys
+(config/hypr/scripts/hwkeys.sh) write one line each to RUN/osd.fifo, in the words of MESSAGES in
+widgets/common/protocol.py. That is a FIFO because bash can write to one without starting a process.
+A client in Python costs 40 ms.
 
-The keys (config/hypr/scripts/hwkeys.sh) write one line each to $XDG_RUNTIME_DIR/digitalis/osd.fifo:
-  vol PCT MUTED       show the output volume (the script has already set it); MUTED is 0 or 1
-  mic MUTED           show the microphone's mute state (already set)
-  brt up|down         step the panel brightness (through logind) and show it: the new level at
-                      once, while logind sets it (a slow firmware backlight never holds up a key)
-  brt show            show the brightness as it is (`digitalis brightness up|down` set it)
-  caps                show caps lock, read from Hyprland a moment later
-A FIFO, because bash can write to one without starting a process (a Python client costs 40 ms).
+- `vol` and `mic` only show: the script has set the level already.
+- `brt` sets the panel's brightness here, through logind (brightness).
+- `disp` lists what a second screen can show, and applies the choice (display_key).
 
-Colours come from ~/.config/digitalis/current/palette.json, which is watched: every mode switch
-and every step of the custom hue slider rewrites it, and the card follows at once, shown or not.
-That is why the style (osd.css, beside this file) is not a rendered template: the slider's preview
-renders only a few templates, but always the palette.
+The style is osd.css with the colours of palette.json, which is watched. So the card follows the hue
+slider too, whose preview renders the palette but few of the templates (load_style).
 
-Signals: SIGUSR2 re-read the palette and style · SIGTERM quit
-DIGITALIS_OSD_TRACE=1 logs, for every line, when it arrived and when its frame was handed to the
-compositor (CLOCK_MONOTONIC seconds, the clock a test harness times a key press with).
+Signals: SIGUSR2 reads the palette and the style again, SIGTERM quits.
+Set DIGITALIS_OSD_TRACE=1 to log when each line arrived and when its frame was drawn, in seconds of
+CLOCK_MONOTONIC, as a test times a key.
 """
 from __future__ import annotations
 
@@ -32,16 +23,18 @@ import fcntl
 import json
 import os
 import signal
-import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/: common
-from common import env as _env  # noqa: E402  (first: gtk4-layer-shell must load before GTK)
-from common import hw  # noqa: E402  (the panel's backlight, as every part of digitalis picks it)
+from common import env as _env  # noqa: E402 - first: gtk4-layer-shell must load before GTK
+from common import hypr  # noqa: E402
+from common import hw  # noqa: E402
+from common.keep import keep  # noqa: E402 - keeps a frame tick after an error in it
 
 _env.preload_layer_shell()
 
@@ -49,21 +42,13 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-import cairo  # noqa: E402  (the empty input region: clicks go through the card)
-from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+import cairo  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-try:                                    # GLib 2.80 moved its Unix helpers to GLibUnix; the old names warn
-    gi.require_version("GLibUnix", "2.0")
-    from gi.repository import GLibUnix  # noqa: E402
-    unix_signal_add, unix_fd_add_full = GLibUnix.signal_add, GLibUnix.fd_add_full
-except (ValueError, ImportError):
-    unix_signal_add, unix_fd_add_full = GLib.unix_signal_add, GLib.unix_fd_add_full
+from common import resident  # noqa: E402
+from common import pixels  # noqa: E402
 
-try:
-    gi.require_version("Gtk4LayerShell", "1.0")
-    from gi.repository import Gtk4LayerShell as LayerShell  # noqa: E402
-except (ValueError, ImportError):
-    LayerShell = None
+LayerShell = _env.layer_shell()
 
 HERE = Path(__file__).resolve().parent
 HOME = Path.home()
@@ -71,56 +56,89 @@ CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
 PALETTE = CONF / "digitalis" / "current" / "palette.json"
 RUN = _env.runtime_dir()
 FIFO = RUN / "osd.fifo"
-PIDFILE = RUN / "osd.pid"
 DIGITALIS = HERE.parent.parent / "bin" / "dg"      # bin/digitalis, from its bytecode cache
 NS = "digitalis-osd"
 
-STAY = 1.4             # seconds on screen after the last press
-FADE_IN = 0.07         # the card arrives from IN_FROM, so even its first frame can be read
+STAY = 1.4             # seconds on the screen after the last press
+FADE_IN = 0.07         # it begins at IN_FROM, so that its first frame can be read
 IN_FROM = 0.4
 FADE_OUT = 0.15
-SEGMENTS = 20          # the meter: one segment per 5 %, one per press of a volume key
-PITCH, GAP = 12, 3     # logical px from one segment to the next, and between two
+SEGMENTS = 20          # one for 5 %, which is a press of a volume key
+PITCH, GAP = 12, 3     # px from one segment to the next, and between two
 METER_H = 8
-CUT = METER_H * 0.36   # the 20° slant every tab and segment has (docs/style: segmented progress)
+CUT = METER_H * 0.36   # the 20° slant of every tab and segment
 METER_W = SEGMENTS * PITCH - GAP + CUT
-CARD_W = 272           # the meter, 14 px either side and the border; a multiple of 4, so its edges are whole device pixels at 1.25
-SHADOW = 32            # room around the card for its shadow
-BOTTOM = 96            # the card's bottom edge above the screen's
+# The meter, 14 px on each side and the border. A multiple of 4 is whole device pixels at 1.25.
+CARD_W = 272
+SHADOW = 48            # room for the shadow (osd.css: 34 px of blur, 14 px down)
+BOTTOM = 96            # from the card to the bottom of the screen
 TRACE = bool(os.environ.get("DIGITALIS_OSD_TRACE"))
 FALLBACK_FONTS = {"ui": "Inter", "display": "Barlow Semi Condensed", "mono": "JetBrainsMono Nerd Font"}
-
-
-def hypr(command: str, timeout: float = 0.5) -> str:
-    """One request to Hyprland, answered within `timeout` (the whole answer: this is the UI thread)."""
-    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
-    path = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "hypr" / sig / ".socket.sock"
-    end = time.monotonic() + timeout
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-        s.settimeout(timeout)
-        s.connect(str(path))
-        s.sendall(command.encode())
-        chunks = []
-        while True:
-            s.settimeout(max(0.01, end - time.monotonic()))
-            b = s.recv(1 << 16)
-            if not b:
-                break
-            chunks.append(b)
-    return b"".join(chunks).decode(errors="replace")
+# The choices of Super+P. Keep them as DISPLAY_MODES in lib/digitalis/display.py, in its order.
+DISPLAY_ROWS = (("panel", "LAPTOP ONLY"), ("mirror", "DUPLICATE"), ("extend", "EXTEND"), ("external", "SECOND SCREEN ONLY"))
+DISPLAY_ORDER = [m for m, _ in DISPLAY_ROWS]
+# Seconds after the last Super+P before the choice is applied. A TV needs a second or more to
+# change its mode, so the presses on the way to a choice must set nothing.
+APPLY_AFTER = 0.8
+NOTE_STAY = 6.0        # seconds for a note with a command to type
+DISP_STAY = 2.2        # seconds for the list at the first press
+PIC_W, PIC_H = 26, 12  # the picture of the two screens in each row
+CHECK_GLYPH = "\uf00c"  # marks what is on now, as in widgets/menu/card.py
 
 
 def brightness_step(cur: float, want: str) -> float:
-    """The level a brightness key goes to from `cur` %: cmd_brightness's steps (bin/digitalis), 1 %
-    below 10 %, 5 % above, never under 1 %."""
+    """Return the level that a brightness key goes to from `cur` %.
+
+    These are the steps of cmd_brightness (lib/digitalis/brightness.py): 1 % below 10 %, 5 % above,
+    and never under 1 %.
+    """
     step = 1.0 if cur < 10 or (want == "down" and cur <= 10.5) else 5.0
     return max(1.0, min(100.0, round(cur + step if want == "up" else cur - step)))
 
 
+def claim_saved() -> float | None:
+    """Take the level that the idle dim saved, or None if there is none.
+
+    A key and hypridle's restore both want it (lib/digitalis/brightness.py), and only the first gets
+    it, by renaming the file. A key pressed while the screen is dimmed steps from this level, and
+    the restore then finds nothing. Otherwise the panel and the card end at different levels.
+    """
+    saved = RUN / "brightness.saved"
+    mine = saved.with_name(f"{saved.name}.{os.getpid()}")
+    try:
+        os.rename(saved, mine)
+    except OSError:
+        return None
+    try:
+        return float(mine.read_text())
+    except (OSError, ValueError):
+        return None
+    finally:
+        mine.unlink(missing_ok=True)
+
+
+def woken_now() -> None:
+    """Say that there is input, so that an idle dim that began before now stops.
+
+    lib/digitalis/brightness.py reads the time, in seconds of CLOCK_BOOTTIME.
+    """
+    try:
+        (RUN / "brightness.woke").write_text(f"{time.clock_gettime(time.CLOCK_BOOTTIME):.3f}")
+    except OSError:
+        pass
+
+
+def screen_name(out: dict) -> str:
+    """Return a screen's model, or its port if the model is missing or only a number (0x…)."""
+    model = str(out.get("model") or "").strip()
+    return model if model and not model.startswith("0x") else str(out.get("name", ""))
+
+
 def caps_lock() -> bool | None:
-    """Is caps lock on, on any keyboard (each has its own lock, and the key just pressed may be on
-    an external one)? The keyboards' own LEDs say, and Hyprland for a keyboard without one; None
-    if neither can be read."""
+    """Return whether caps lock is on, on any keyboard, or None if that can't be read.
+
+    Each keyboard has a lock of its own. Their LEDs tell, and Hyprland for one without an LED.
+    """
     known = False
     for led in Path("/sys/class/leds").glob("*::capslock"):
         try:
@@ -130,7 +148,7 @@ def caps_lock() -> bool | None:
         except (OSError, ValueError):
             pass
     try:
-        return any(k.get("capsLock") for k in json.loads(hypr("j/devices"))["keyboards"])
+        return any(k.get("capsLock") for k in json.loads(hypr.request("j/devices", 0.5))["keyboards"])
     except (OSError, ValueError, KeyError):
         return False if known else None
 
@@ -144,20 +162,35 @@ class Osd(Gtk.Application):
         self.hide_id = 0
         self.tick_id = 0
         self.anim: tuple | None = None       # (start time, from, to, seconds)
-        self.shown = False                   # on screen and not on its way out
+        self.shown = False                   # visible, and not fading out
         self.warming = False
         self.kind = ""
         self.frac = 0.0
         self.off = False
         self.col: dict = {}
+        self.mono = FALLBACK_FONTS["mono"]
         self.bus: Gio.DBusConnection | None = None
-        self.brt_goal: float | None = None   # a level logind is still setting: the next step goes from there
-        self.brt_lock = None                 # RUN/brightness.lock, held while it does (the CLI steps under it too)
+        # The level that logind still sets. The next step goes from there.
+        self.brt_goal: float | None = None
+        # RUN/brightness.lock, held meanwhile. The CLI takes it for its steps too.
+        self.brt_lock = None
+        # A press that waits for the lock, and how often it was tried.
+        self.brt_want = ""
+        self.brt_tries = 0
+        self.brt_retry_id = 0
+        self.disp_sel: str | None = None    # the selected choice (None: no second screen)
+        self.disp_cur: str | None = None    # what the screens show, or were last set to
+        self.disp_apply_id = 0
+        # The presses since Hyprland was asked for the screens, or None if it wasn't.
+        self.disp_asked: list[str] | None = None
+        self.disp_outs: list | None = None          # its last answer
         self.connect("activate", self.build)
 
     # setup --------------------------------------------------------------------
     def build(self, _app) -> None:
         self.hold()
+        _env.steady_icons()
+        _env.steady_theme()                  # osd.css has all the colours
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_USER)
         self.load_style()
@@ -165,13 +198,15 @@ class Osd(Gtk.Application):
         win.add_css_class("osd-win")
         win.set_decorated(False)
         win.set_resizable(False)
+        # Switching its screen off (Super+P) closes the surface. Keep the window for another screen.
+        win.set_hide_on_close(True)
         if LayerShell and LayerShell.is_supported():
             LayerShell.init_for_window(win)
             LayerShell.set_namespace(win, NS)
             LayerShell.set_layer(win, LayerShell.Layer.OVERLAY)
             LayerShell.set_anchor(win, LayerShell.Edge.BOTTOM, True)
             LayerShell.set_margin(win, LayerShell.Edge.BOTTOM, BOTTOM - SHADOW)
-            LayerShell.set_exclusive_zone(win, -1)           # where it is, whatever else holds an edge
+            LayerShell.set_exclusive_zone(win, -1)           # ignores the space that the bar reserves
             LayerShell.set_keyboard_mode(win, LayerShell.KeyboardMode.NONE)
         win.connect("map", lambda w: w.get_surface().set_input_region(cairo.Region()))
         if TRACE:
@@ -179,14 +214,23 @@ class Osd(Gtk.Application):
             win.connect("realize", lambda w: w.get_frame_clock().connect("after-paint", self.trace_frame))
 
         card = self.card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["osd"])
-        card.set_size_request(CARD_W, -1)    # one width for every kind: the card doesn't jump between them
+        card.set_size_request(CARD_W, -1)    # one width for every kind, so that the card doesn't jump
+        # The height is whole device pixels (common/pixels.py). The surface is that and the room for
+        # the shadow, measured from the bottom, so the card's bottom edge is sharp too.
+        card.set_layout_manager(pixels.Whole(orientation=Gtk.Orientation.VERTICAL))
         for side in ("top", "bottom", "start", "end"):
             getattr(card, f"set_margin_{side}")(SHADOW)
-        head = Gtk.CenterBox(css_classes=["osd-head"])
+        # Not a CenterBox: that asks for twice its wider side, and MICROPHONE would widen the card.
+        head = Gtk.Box(css_classes=["osd-head"])
         self.tab = Gtk.Label(label="VOLUME", css_classes=["osd-tab"])
         self.value = Gtk.Label(label="", css_classes=["osd-value"], xalign=1.0)
-        head.set_start_widget(self.tab)
-        head.set_end_widget(self.value)
+        # For Super+P: the screen that the figure is of, cut short so that the card keeps its width.
+        self.model = Gtk.Label(css_classes=["osd-model"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=10, visible=False)
+        end = Gtk.Box(spacing=8, hexpand=True, halign=Gtk.Align.END)
+        end.append(self.model)
+        end.append(self.value)
+        head.append(self.tab)
+        head.append(end)
         card.append(head)
         self.body = Gtk.Box(css_classes=["osd-body"])
         self.meter = Gtk.DrawingArea()
@@ -195,16 +239,37 @@ class Osd(Gtk.Application):
         self.meter.set_draw_func(self.draw_meter)
         self.body.append(self.meter)
         card.append(self.body)
+        # The list of Super+P, in place of the meter.
+        self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["osd-list"])
+        self.rows: dict[str, tuple] = {}
+        for mode, name in DISPLAY_ROWS:
+            row = Gtk.Box(css_classes=["osd-row"])
+            pic = Gtk.DrawingArea(css_classes=["osd-pic"], valign=Gtk.Align.CENTER)
+            pic.set_content_width(PIC_W)
+            pic.set_content_height(PIC_H)
+            pic.set_draw_func(self.draw_pic, mode)
+            check = Gtk.Label(label=CHECK_GLYPH, css_classes=["osd-check"])
+            row.append(pic)
+            row.append(Gtk.Label(label=name, css_classes=["osd-row-label"], xalign=0.0, hexpand=True))
+            row.append(check)
+            self.rows[mode] = (row, pic, check)
+            self.list.append(row)
+        self.note = Gtk.Label(css_classes=["osd-note"], xalign=0.0, wrap=True, max_width_chars=33)      # 34 would widen the card
+        self.list.append(self.note)
+        self.list.set_visible(False)
+        card.append(self.list)
+        self.hint = Gtk.Label(label="Super+Alt+S sends a window here", css_classes=["osd-note", "osd-hint"], xalign=0.0, visible=False)
+        card.append(self.hint)
         win.set_child(card)
 
-        try:                                 # logind, for the brightness keys: connected ahead of the first press
+        # logind, for the brightness keys. Connect before the first press.
+        try:
             self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         except GLib.Error:
             self.bus = None
 
-        # the palette: watched, so the card follows a mode switch and the hue slider with no signal
-        self.mon = Gio.File.new_for_path(str(PALETTE.parent)).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
-        self.mon.connect("changed", self.on_palette)
+        self.mon = None
+        self.watch_palette()
 
         RUN.mkdir(parents=True, exist_ok=True, mode=0o700)
         try:
@@ -214,26 +279,28 @@ class Osd(Gtk.Application):
             pass
         if not FIFO.exists():
             os.mkfifo(FIFO, 0o600)
-        # read-write: with a writer of our own the FIFO never reports end-of-file between presses
+        # Open it for writing too, so that there is no end-of-file between two presses.
         self.fd = os.open(FIFO, os.O_RDWR | os.O_NONBLOCK)
         GLib.io_add_watch(self.fd, GLib.PRIORITY_HIGH, GLib.IOCondition.IN, self.on_line)
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, lambda: (self.load_style(), True)[1])
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (self.quit(), False)[1])
-        unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (self.quit(), False)[1])
+        resident.on_signal(signal.SIGUSR2, self.load_style, stay=True)
+        resident.on_signal(signal.SIGTERM, self.quit)
+        resident.on_signal(signal.SIGINT, self.quit)
         self.warm_up()
-        # the PID file last: the keys write to the FIFO only once it says we are here to read it
-        PIDFILE.write_text(str(os.getpid()))
+        # The PID file last: the keys write to the FIFO once it is there.
+        resident.write_pid("osd")
 
     def warm_up(self, rounds: int = 2) -> bool:
-        """Draw the card, all but transparent, and take it away again; twice. GTK brings its
-        renderer up, loads the fonts and compiles its shaders on the first frame of its first
-        window, and the first time a window comes back it builds its buffers again (~15 ms more
-        than every time after): the first key press after login would otherwise wait for both."""
-        if self.shown:
-            return False                     # a key got here first: it is warm now
+        """Draw the card, almost transparent, and hide it again. Do that twice.
+
+        Otherwise the first key after login waits for this. The first frame of the first window
+        starts the renderer, loads the fonts and compiles the shaders. A window that maps for the
+        second time builds its buffers again, which takes about 15 ms.
+        """
+        if self.shown or self.anim is not None:
+            return False                     # a key was first, so all of this is done
         self.warming = True
         self.render("vol", "100%", 1.0)
-        self.card.set_opacity(0.02)          # not 0: GTK doesn't draw a widget at 0 at all
+        self.card.set_opacity(0.02)          # GTK draws nothing at 0
         self.win.present()
         GLib.timeout_add(160, self.warm_done, rounds - 1)
         return False
@@ -247,25 +314,38 @@ class Osd(Gtk.Application):
         return False
 
     def load_style(self) -> None:
-        """osd.css with the mode's colours in front of it as named colours (@dg_bg_alt ...). Loaded
-        again only when the result differs: the hue slider rewrites the palette many times a second."""
+        """Load osd.css with the mode's colours before it as @dg_ names, such as @dg_bg_alt.
+
+        It loads only what differs, because the hue slider writes the palette many times a second.
+        """
         try:
             p = json.loads(PALETTE.read_text())
             col, fonts = p["modes"][p["mode"]], {**FALLBACK_FONTS, **p.get("fonts", {})}
             sheet = (HERE / "osd.css").read_text()
-        except (OSError, ValueError, KeyError):
-            return                           # mid-write or missing: keep what we have
+        except (OSError, ValueError, KeyError, TypeError):
+            return                           # half written, missing or damaged: keep the last one
         defs = "".join(f"@define-color dg_{k} {v};\n" for k, v in col.items()
                        if isinstance(v, str) and v.startswith("#"))
         for k in ("ui", "display", "mono"):
             sheet = sheet.replace("{{fonts.%s}}" % k, str(fonts[k]))
         text = defs + sheet
         if text != self.css_text:
-            self.css_text = text
-            self.col = col
+            self.col, self.mono = col, str(fonts["mono"])
             self.css.load_from_string(text)
+            self.css_text = text             # only now, so that a failed one is tried again
             if hasattr(self, "meter"):
                 self.meter.queue_draw()
+
+    def watch_palette(self) -> None:
+        """Watch the palette's folder. Without inotify, on_line() looks at the palette instead.
+
+        There is no second try, because GIO asks for inotify only once in a process.
+        """
+        try:
+            self.mon = Gio.File.new_for_path(str(PALETTE.parent)).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            self.mon.connect("changed", self.on_palette)
+        except GLib.Error as e:
+            print(f"osd: can't watch the palette: {e.message}", file=sys.stderr, flush=True)
 
     def on_palette(self, _mon, f, other, _event) -> None:
         if PALETTE.name in (f.get_basename(), other.get_basename() if other else ""):
@@ -278,12 +358,14 @@ class Osd(Gtk.Application):
         except BlockingIOError:
             return True
         *lines, self.buf = self.buf.split(b"\n")
+        if self.mon is None:
+            self.load_style()
         for raw in lines:
             if TRACE:
                 self.pending.append((raw.decode(errors="replace"), time.monotonic()))
             try:
                 self.command(raw.decode(errors="replace").split())
-            except Exception as e:           # a bad line must not end the indicator
+            except Exception as e:           # a bad line must not end the process
                 print(f"osd: {raw!r}: {e}", file=sys.stderr, flush=True)
         return True
 
@@ -305,8 +387,17 @@ class Osd(Gtk.Application):
             pct = self.brightness(a[1] if len(a) > 1 else "show")
             if pct is not None:
                 self.show("brt", f"{pct}%", pct / 100)
+        elif a[0] == "disp":
+            self.display_key(a[1] if len(a) > 1 else "step")
+        elif a[0] == "scratch":
+            if a[1:] != ["away"]:
+                self.show("scratch", "EMPTY", off=True, stay=DISP_STAY)
+            elif self.shown and self.kind == "scratch":
+                if self.hide_id:
+                    GLib.source_remove(self.hide_id)
+                self.leave()
         elif a[0] == "caps":
-            # the key's own press reaches us before Hyprland has flipped the lock
+            # The press arrives here before Hyprland has switched the lock.
             GLib.timeout_add(60, self.show_caps)
         elif a[0] == "quit":
             self.quit()
@@ -317,28 +408,212 @@ class Osd(Gtk.Application):
             self.show("caps", "ON" if on else "OFF", off=not on, warn=on)
         return False
 
+    # Super+P ------------------------------------------------------------------
+    def display_key(self, how: str) -> None:
+        """Handle a press of Super+P.
+
+        The first shows the card with what is on now. Each one while it is visible selects the next
+        choice, and APPLY_AFTER seconds after the last, that is applied. A thread asks Hyprland for
+        the screens: it doesn't answer while it sets a TV's mode, for a second or more, and the
+        volume keys need this thread.
+        """
+        # Look at the card now: when the answer comes, it may be hidden or show the volume.
+        on = how == "step" and self.shown and self.kind == "disp"
+        if on:
+            self.cancel_apply()                      # apply nothing while this press waits
+        if self.disp_asked is not None:              # this press comes after those that wait
+            self.disp_asked.append((how, on))
+            return
+        self.disp_asked = [(how, on)]
+
+        def ask() -> None:
+            try:
+                outs = json.loads(hypr.request("j/monitors all", 3.0))
+            except (OSError, ValueError):
+                outs = None
+            GLib.idle_add(self.displays_read, outs)
+        threading.Thread(target=ask, daemon=True).start()
+
+    def displays_read(self, outs: list | None) -> bool:
+        presses, self.disp_asked = self.disp_asked or [], None
+        if outs is None and self.disp_outs and any(on for _how, on in presses):
+            outs = self.disp_outs                    # the screens that the card showed will do
+        if outs is None:
+            # Say that there was no answer, and not that there is no second screen.
+            self.cancel_apply()
+            self.disp_sel = self.disp_cur = None
+            self.note.set_label("Hyprland didn't answer.\nSuper+P asks again.")
+            self.mark_rows()
+            self.show("disp", "—", off=True)
+            return False
+        self.disp_outs = outs
+        for how, on in presses:
+            self.display_press(how, outs, on)
+        return False
+
+    def display_press(self, how: str, outs: list, on: bool) -> None:
+        panels = [o for o in outs if o["name"].startswith(hw.PANEL_CONNECTORS)]
+        others = [o for o in outs if not o["name"].startswith(hw.PANEL_CONNECTORS)]
+        if not panels or not others:
+            self.cancel_apply()
+            self.disp_sel = self.disp_cur = None
+            text, command = self.no_second_screen(outs, panels)
+            self.note.set_label(text)
+            if command:                              # on its own line, as it is typed
+                before, after = (GLib.markup_escape_text(t) for t in text.split(command))
+                self.note.set_markup(f"{before.strip()}\n<span face='{self.mono}' foreground='{self.col.get('fg', '#f0ece9')}'>{command}</span>"
+                                     f"\n{after.strip(' ,')}")
+            self.mark_rows()
+            self.show("disp", "NONE", off=True, stay=NOTE_STAY if command else STAY)
+            return
+        on = on or how == "step" and self.shown and self.kind == "disp"
+        stepping = on and self.disp_sel is not None
+        if stepping:
+            self.disp_sel = DISPLAY_ORDER[(DISPLAY_ORDER.index(self.disp_sel) + 1) % len(DISPLAY_ORDER)]
+            self.cancel_apply()
+            self.disp_apply_id = GLib.timeout_add(int(APPLY_AFTER * 1000), self.apply_display)
+        elif not self.disp_apply_id:
+            if all(o.get("disabled") for o in panels):
+                cur = "external"
+            elif all(o.get("disabled") for o in others):
+                cur = "panel"
+            elif any(o.get("mirrorOf") not in (None, "", "none") for o in others):
+                cur = "mirror"
+            else:
+                cur = "extend"
+            self.disp_sel = self.disp_cur = cur
+        lit = [o for o in others if not o.get("disabled")]
+        self.note.set_label("")
+        self.mark_rows()
+        self.model.set_label(screen_name(lit[0]) if lit else "")
+        # The figure is the resolution of the other screen, or OFF while that is off.
+        self.show("disp", f"{lit[0]['width']} \u00d7 {lit[0]['height']}" if lit else "OFF", off=not lit,
+                  stay=APPLY_AFTER + STAY if stepping else DISP_STAY)
+
+    @staticmethod
+    def no_second_screen(outs: list, panels: list) -> tuple[str, str]:
+        """Return what to say, and the command in it, if there is one to type."""
+        live = {o["name"] for o in outs}
+        ports = [(st, *st.parent.name.split("-", 1)) for st in Path("/sys/class/drm").glob("card*-*/status")]
+        opened = {card for _st, card, port in ports if port in live}
+        for st, card, port in ports:
+            try:
+                plugged = st.read_text().strip() == "connected"
+            except OSError:
+                plugged = False
+            if plugged and not port.startswith(hw.PANEL_CONNECTORS) and port not in live:
+                if card in opened:               # its GPU is in use, so another one is no help
+                    return f"{port} has something plugged in, but Hyprland doesn't see it. Unplug it and plug it back in.", ""
+                return (f"{port} needs the other graphics card. Run digitalis gpus both, then log out and back in.",
+                        "digitalis gpus both")
+        return "No second screen plugged in" if panels else "No built-in screen here", ""
+
+    def mark_rows(self) -> None:
+        for mode, (row, pic, check) in self.rows.items():
+            row.set_visible(self.disp_sel is not None)
+            for cls, on in (("selected", mode == self.disp_sel), ("current", mode == self.disp_cur)):
+                (row.add_css_class if on else row.remove_css_class)(cls)
+            check.set_opacity(1.0 if mode == self.disp_cur else 0.0)   # not hidden, so that the labels don't move
+            pic.queue_draw()
+        self.note.set_visible(bool(self.note.get_label()))
+
+    def cancel_apply(self) -> None:
+        if self.disp_apply_id:
+            GLib.source_remove(self.disp_apply_id)
+            self.disp_apply_id = 0
+
+    def apply_display(self) -> bool:
+        self.disp_apply_id = 0
+        if self.disp_sel and self.disp_sel != self.disp_cur:
+            try:
+                subprocess.Popen([str(DIGITALIS), "display", self.disp_sel], stdin=subprocess.DEVNULL, cwd=HOME,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                                 env=_env.child_env())
+            except OSError:
+                return False
+            self.disp_cur = self.disp_sel
+            self.mark_rows()
+        return False
+
+    def draw_pic(self, _area, cr, w: int, h: int, mode: str) -> None:
+        """Draw the laptop and the other screen as a choice leaves them, each lit or dark.
+
+        For EXTEND a line joins them, and for DUPLICATE both have the same mark.
+        """
+        def colour(key: str, fallback: str) -> None:
+            c = Gdk.RGBA()
+            c.parse(self.col.get(key, fallback)) or c.parse(fallback)
+            cr.set_source_rgba(c.red, c.green, c.blue, c.alpha)
+
+        lit = "primary" if mode == self.disp_sel else "fg_dim"
+        laptop, other = (0.5, 2.5, 9.0, 6.0), (w - 12.5, 0.5, 12.0, 9.0)
+        on = {"panel": (True, False), "mirror": (True, True), "extend": (True, True), "external": (False, True)}[mode]
+        cr.set_line_width(1.0)
+        for (x, y, rw, rh), shown in zip((laptop, other), on):
+            cr.rectangle(x, y, rw, rh)
+            if shown:
+                colour(lit, "#868280")
+                cr.fill()
+            else:
+                colour("border_strong", "#4a4644")
+                cr.stroke()
+        colour(lit if on[0] else "border_strong", "#868280")      # the laptop's base
+        cr.rectangle(0, h - 2, 10, 1.5)
+        cr.fill()
+        if mode == "extend":                                       # one desktop across both
+            colour(lit, "#868280")
+            cr.rectangle(laptop[0] + laptop[2], 4.5, other[0] - laptop[0] - laptop[2], 2)
+            cr.fill()
+        elif mode == "mirror":                                     # the same picture on both
+            colour("bg_alt", "#1c1a19")
+            for x, y, rw, rh in (laptop, other):
+                cr.rectangle(x + rw / 2 - 1.5, y + rh / 2 - 1.5, 3, 3)
+            cr.fill()
+
     def brightness(self, want: str) -> int | None:
-        """Step the panel and return the new level in per cent (None: no backlight, or the step is
-        the CLI's to show). The level is set through logind, which lets a session drive its own
-        backlight without root, asynchronously: the card shows the new level at once. Steps are
-        taken one at a time with the CLI's (RUN/brightness.lock), and a key repeated before logind
-        has answered steps on from the level asked for, not from the one sysfs still reads."""
+        """Step the brightness, and return the new level in % for the card.
+
+        None means that there is no backlight, or that the CLI or a later try shows the level.
+        logind lets a session set its own backlight without root. The call doesn't wait, because the
+        firmware can be slow. So the next key steps from the level asked for (brt_goal), which sysfs
+        doesn't have yet. The lock keeps the CLI's steps apart from these.
+        """
         dev = hw.backlight()
         if not dev:
             return None
+        def level() -> float:
+            return int((dev / "brightness").read_text()) * 100.0 / mx
         try:
             mx = int((dev / "max_brightness").read_text())
-            cur = int((dev / "brightness").read_text()) * 100.0 / mx
+            cur = level()
         except (OSError, ValueError, ZeroDivisionError):
             return None
         if want not in ("up", "down"):
             return round(cur)
         if not self.bus:
-            self.cli_brightness(want)            # no system bus: the CLI sets it its own way and asks us to show it
+            self.cli_brightness(want)            # without the system bus. It shows the level itself.
             return None
-        if self.brt_goal is None and not self.take_brt_lock():
-            # the CLI is stepping this moment (the bar's scroll wheel): it shows its own level
-            return None
+        if self.brt_goal is None:
+            if not self.brt_tries:
+                woken_now()                      # stops an idle dim
+            if not self.take_brt_lock():
+                # The CLI has the lock, for a step of the bar's wheel or for an idle dim, which can
+                # take a second. Try the press again until it is free.
+                self.brt_want = want
+                self.brt_tries += 1
+                if self.brt_tries > 60:          # stuck, as when busctl hangs: give the press up
+                    self.brt_tries = 0
+                elif not self.brt_retry_id:
+                    self.brt_retry_id = GLib.timeout_add(30, self.brt_retry)
+                return None
+            self.brt_tries = 0
+            # Both under the lock. During an idle dim, start from the level before it. Claimed
+            # earlier, that would be missing for a step that has the lock, which would start dimmed.
+            woke = claim_saved()
+            try:
+                cur = level() if woke is None else woke
+            except (OSError, ValueError):
+                pass
         new = brightness_step(self.brt_goal if self.brt_goal is not None else cur, want)
         self.brt_goal = new
         self.bus.call("org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
@@ -360,21 +635,28 @@ class Osd(Gtk.Application):
                 self.brt_goal = None
                 self.drop_brt_lock()
             if unknown:
-                self.cli_brightness(want)        # no logind session to ask: the CLI's way
+                self.cli_brightness(want)        # there is no logind session
             else:
-                pct = self.brightness("show")    # refused or timed out: show what the panel is at
+                pct = self.brightness("show")    # refused or timed out: show the real level
                 if pct is not None:
                     self.show("brt", f"{pct}%", pct / 100)
             return
-        if self.brt_goal == new:                 # the last one asked for: done
+        if self.brt_goal == new:                 # the last one asked for
             self.brt_goal = None
             self.drop_brt_lock()
+
+    def brt_retry(self) -> bool:
+        self.brt_retry_id = 0
+        pct = self.brightness(self.brt_want)
+        if pct is not None:
+            self.show("brt", f"{pct}%", pct / 100)
+        return False
 
     def take_brt_lock(self) -> bool:
         try:
             f = open(RUN / "brightness.lock", "a")
         except OSError:
-            return True                          # no lock to be had: step all the same
+            return True                          # no lock to have: step without it
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
@@ -385,7 +667,7 @@ class Osd(Gtk.Application):
 
     def drop_brt_lock(self) -> None:
         if self.brt_lock is not None:
-            self.brt_lock.close()                # (closing it lets go of the lock)
+            self.brt_lock.close()                # closing releases the lock
             self.brt_lock = None
 
     @staticmethod
@@ -399,26 +681,34 @@ class Osd(Gtk.Application):
 
     # drawing --------------------------------------------------------------------
     def render(self, kind: str, value: str, frac: float | None = None, off: bool = False, warn: bool = False) -> None:
-        """off: dimmed (muted, caps lock off). warn: the figure in the warning colour (louder than
-        100 %, caps lock on: the two things here worth a second look)."""
-        names = {"vol": "VOLUME", "brt": "BRIGHTNESS", "mic": "MICROPHONE", "caps": "CAPS LOCK"}
-        self.tab.set_label(names[kind])
+        """Fill the card. `off` dims it, for muted or caps lock off.
+
+        `warn` sets the figure in the warning colour, for over 100 % and for caps lock on.
+        """
+        names = {"vol": "VOLUME", "brt": "BRIGHTNESS", "mic": "MICROPHONE", "caps": "CAPS LOCK", "disp": "DISPLAY", "scratch": "SCRATCHPAD"}
+        # OFF is the other screen's, so say that here: there is no name beside it.
+        self.tab.set_label("SECOND SCREEN" if kind == "disp" and value == "OFF" else names[kind])
         self.value.set_label(value)
-        # a figure is set in mono, a word (MUTED, ON) in the tab's caps
+        self.model.set_visible(kind == "disp" and value[:1].isdigit() and bool(self.model.get_label()))
+        # A figure is in the mono font, and a word (MUTED, ON) in the capitals of the tab.
         word = not value[:1].isdigit()
         for cls, on in (("word", word), ("off", off), ("warn", warn)):
             (self.card.add_css_class if on else self.card.remove_css_class)(cls)
         self.body.set_visible(frac is not None)
+        self.list.set_visible(kind == "disp")
+        self.hint.set_visible(kind == "scratch")
         if frac is not None:
             self.frac, self.off = max(0.0, min(1.0, frac)), off
             self.meter.queue_draw()
         if kind != self.kind:
             self.kind = kind
-            self.win.set_default_size(-1, -1)        # the card without a meter is lower: let the window follow
+            self.win.set_default_size(-1, -1)        # lower without the meter
 
     def draw_meter(self, _area, cr, _w: int, h: int) -> None:
-        """Twenty slanted segments, lit up to the level. A level inside a segment (brightness steps
-        1 % at the dark end) lights that part of it. Muted, the level stays readable, without the accent."""
+        """Draw the slanted segments, lit up to the level, also a part of one.
+
+        Muted, the level can still be read, without the accent.
+        """
         def colour(key: str, fallback: str) -> None:
             c = Gdk.RGBA()
             c.parse(self.col.get(key, fallback)) or c.parse(fallback)
@@ -433,12 +723,12 @@ class Osd(Gtk.Application):
                 cr.line_to(x, h)
                 cr.close_path()
 
-        colour("overlay", "#2b2827")
+        colour("border", "#3a3634")
         segments()
         cr.fill()
         lit = self.frac * SEGMENTS * PITCH
         if lit > 0:
-            # the lit part ends on the same slant as the segments
+            # The lit part ends at the same slant as the segments.
             cr.move_to(0, 0)
             cr.line_to(lit + CUT, 0)
             cr.line_to(lit, h)
@@ -449,14 +739,15 @@ class Osd(Gtk.Application):
             segments()
             cr.fill()
 
-    def show(self, kind: str, value: str, frac: float | None = None, off: bool = False, warn: bool = False) -> None:
+    def show(self, kind: str, value: str, frac: float | None = None, off: bool = False, warn: bool = False,
+             stay: float = STAY) -> None:
         self.warming = False
         self.render(kind, value, frac, off, warn)
         if self.hide_id:
             GLib.source_remove(self.hide_id)
-        self.hide_id = GLib.timeout_add(int(STAY * 1000), self.leave)
+        self.hide_id = GLib.timeout_add(int(stay * 1000), self.leave)
         if self.shown:
-            return                           # already up: the new value is the whole change
+            return                           # visible already
         self.shown = True
         start = self.card.get_opacity() if self.win.get_visible() and self.anim else IN_FROM
         self.card.set_opacity(start)
@@ -472,7 +763,7 @@ class Osd(Gtk.Application):
     def animate(self, a: float, b: float, seconds: float) -> None:
         self.anim = (None, a, b, seconds)
         if not self.tick_id:
-            self.tick_id = self.card.add_tick_callback(self.on_tick)
+            self.tick_id = self.card.add_tick_callback(keep(self.on_tick))
 
     def on_tick(self, _w, clock) -> bool:
         if not self.anim:
@@ -484,7 +775,7 @@ class Osd(Gtk.Application):
             t0 = now
             self.anim = (t0, a, b, seconds)
         p = min(1.0, (now - t0) / seconds)
-        e = 1 - (1 - p) ** 3 if b > a else p * p         # ease out arriving, ease in leaving
+        e = 1 - (1 - p) ** 3 if b > a else p * p         # eases out as it comes, in as it leaves
         self.card.set_opacity(a + (b - a) * e)
         if p < 1.0:
             return True
@@ -501,11 +792,7 @@ def main() -> None:
     try:
         app.run(None)
     finally:
-        try:
-            if PIDFILE.read_text().strip() == str(os.getpid()):
-                PIDFILE.unlink()
-        except OSError:
-            pass
+        resident.drop_pid("osd")
 
 
 if __name__ == "__main__":

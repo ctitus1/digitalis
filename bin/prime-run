@@ -1,15 +1,23 @@
 #!/bin/sh
-# Run a program on the NVIDIA GPU (PRIME render offload) of a hybrid laptop. Steam:
-# `prime-run gamemoderun %command%`. Without NVIDIA's driver loaded it runs the program as it is.
+# Runs a program on the NVIDIA GPU of a hybrid laptop (PRIME render offload). In Steam's launch
+# options: `prime-run gamemoderun %command%`. Without NVIDIA's driver, the program runs unchanged.
 if [ ! -d /proc/driver/nvidia ]; then
-    echo "prime-run: no NVIDIA driver loaded; running $1 on the default GPU" >&2
+    echo "prime-run: No NVIDIA driver detected. Starting $1 with the default GPU." >&2
     exec "$@"
 fi
-# our widgets keep to Mesa with these (bin/digitalis widget_env): a program started from one must not
-unset VK_DRIVER_FILES VK_ICD_FILENAMES VK_LOADER_DRIVERS_DISABLE
+# The widgets keep to Mesa with these (widget_env in lib/digitalis/gpu.py), and the session hides this
+# card from its apps with the last two (app_gpu_env there). This program must have none of them.
+unset __EGL_VENDOR_LIBRARY_DIRS VK_DRIVER_FILES VK_ICD_FILENAMES VK_LOADER_DRIVERS_DISABLE
+# The session keeps GTK 4 off Vulkan, so that its apps leave this card asleep (gpu.conf). A program
+# that is sent to the card may use Vulkan.
+[ "$GDK_DISABLE" = vulkan ] && unset GDK_DISABLE
 export __NV_PRIME_RENDER_OFFLOAD=1
 export __NV_PRIME_RENDER_OFFLOAD_PROVIDER=NVIDIA-G0
 export __GLX_VENDOR_LIBRARY_NAME=nvidia
 export __VK_LAYER_NV_optimus=NVIDIA_only
+# In Vulkan, NVIDIA's layer puts its card first. Mesa's device_select layer is above that and puts
+# the GPU of the screen back in front, so a game that takes the first device got the iGPU.
+# DRI_PRIME=1 asks that layer for the other GPU. Nothing else reads it, as Mesa's GL isn't loaded.
+export DRI_PRIME=1
 export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json
 exec "$@"

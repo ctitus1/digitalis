@@ -1,38 +1,20 @@
 #!/usr/bin/env python3
-"""digitalis-menu: every menu on one card, resident so a menu opens in a frame.
+"""digitalis-menu: the launcher, every menu, the emoji picker and the cheat sheet, on one card.
 
-What it shows (the card is widgets/menu/card.py, the styles templates/menu.css):
-  launcher   APPS (the installed apps, most used first), RUN (a command) and WINDOWS (go to one),
-             three tabs of one menu: Ctrl+Tab or a click on the tab's name in the foot
-  emoji      every emoji, by group, the last ones used first; Enter copies it (and types it when
-             wtype is installed)
-  keys       the cheat sheet (widgets/keys/keys.py), every bind live from Hyprland
-  win menu power clip
-             window options, the control menu, the power menu and the clipboard history. Their rows
-             and what a pick does are written in bin/digitalis (MENUS); that file is loaded here
-             once, so a key opens its menu without starting Python
-  anything   a menu the CLI builds and waits on itself (Ollama's models): `digitalis` sends the rows
-             and gets back the row picked
+One resident process, so that a menu opens within a frame. When idle it has no timer and no polling.
+The card is widgets/menu/card.py. The rows of the window, Digitalis, power and clipboard menus, and
+what they do, come from MENUS in lib/digitalis/menus.py, which this process loads. Others, such as
+the list of Ollama's models, `digitalis` sends as rows and waits for the pick.
 
-How it is told:
-  RUN/menu.fifo   a word a line: launcher | run | windows | emoji | keys | win | menu | power | clip |
-                  close. Asking for the menu that is open closes it. A shell writes here without
-                  starting anything, which is how the keys reach it in a few milliseconds
-                  (config/hypr/scripts/menu.sh).
-  RUN/menu.sock   a line of JSON, answered with a line of JSON:
-                  {"op": "show", "name": …, "tag": …, "rows": [{"label": …, "caps": […], …}], …}
-                      -> {"pick": index} or {"pick": null} (closed)
-                  {"op": "open", "what": "launcher"} · {"op": "close"} · {"op": "state"} · {"op": "ping"}
+What it takes on RUN/menu.fifo and RUN/menu.sock is in widgets/common/protocol.py. SIGUSR2 reads the
+colours again, SIGTERM ends it. Files: menu.only (lock), menu.pid, menu.log.
 
-Idle it does nothing: no timers, no polling; the styles are checked when a menu opens, so a mode
-switch needs no signal. One at a time (RUN/menu.only), pid in RUN/menu.pid, errors in RUN/menu.log.
-The FIFO is there, and read, before the pid file and the process name say a menu is running (menu.sh
-writes only once both do).
-
-What it starts (an app, a command, a terminal, a pick's steps), Hyprland starts (`dispatch exec`):
-with the session's environment and in the home directory, whatever shell the menu itself was
-(re)started from; only the clipboard and typing helpers are our own children.
-Signals: SIGTERM quit
+Contracts:
+- The FIFO is open before the PID file and the process name exist: config/hypr/scripts/menu.sh
+  writes only once it finds both.
+- Hyprland starts what a row starts (execute), so an app gets the session's environment and not
+  that of the shell the menu was restarted from.
+- No menu opens over the password prompt. See widgets/common/modal.py.
 """
 from __future__ import annotations
 
@@ -45,7 +27,6 @@ import os
 import shlex
 import shutil
 import signal
-import socket
 import stat
 import subprocess
 import sys
@@ -57,30 +38,34 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(1, str(HERE.parent / "keys"))
 import card  # noqa: E402
-from card import Gio, GLib, Gtk, Item, Menu, hypr, unix_signal  # noqa: E402
+from card import Gio, GLib, Gtk, Item, Menu  # noqa: E402
+from common import hypr, modal, resident, xpopup  # card.py has put widgets/ on the path
 
-# what we were started with for our own drawing (bin/digitalis widget_env) is ours alone: a
-# program started from here must not inherit our driver choice (common/env.py)
+# What starts from here must not inherit the driver settings that this widget draws with
+# (widget_env in lib/digitalis/gpu.py). Use CLEAN_ENV.
 from common import env as _env  # noqa: E402
 
 RUN = _env.runtime_dir()
 SOCK, FIFO = RUN / "menu.sock", RUN / "menu.fifo"
 STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "digitalis" / "menu.json"
-TERMINAL = os.environ.get("DIGITALIS_TERMINAL", "ghostty")     # keep in step with bin/digitalis (terminal())
+TERMINAL = os.environ.get("DIGITALIS_TERMINAL", "ghostty")     # as in lib/digitalis/proc.py
 CLI = HERE.parents[1] / "bin" / "digitalis"
 MODES = ("APPS", "RUN", "WINDOWS")
 OPEN = {"launcher": 0, "apps": 0, "run": 1, "windows": 2}
-THAW_CLASS = "digitalis-thaw"           # widgets/thaw's 10 ms window: not one to go to
+# The class of the window that widgets/thaw opens for 10 ms. Leave it out of the list.
+THAW_CLASS = "digitalis-thaw"
 
 CLEAN_ENV = _env.child_env()
-LAUNCH_HINTS = (("ENTER", "OPEN"), ("CTRL TAB", "NEXT TAB"), ("ESC", "CLOSE"))
+LAUNCH_HINTS = (("ENTER", "OPEN"), ("CTRL+TAB", "NEXT TAB"), ("ESC", "CLOSE"))
 EMOJI_GROUPS = ("Smileys", "People", "Components", "Animals and nature", "Food and drink", "Travel and places",
                 "Activities", "Objects", "Symbols", "Flags")
 
 
 def load_state() -> dict:
-    """How often each app was opened and the emoji used last. Missing or damaged, it starts again;
-    the first time, the app counts come from rofi's history, so the launcher keeps its order."""
+    """Return how often each app was opened, and the emoji used last.
+
+    Without a usable file, the counts come from rofi's history, which keeps the order.
+    """
     st = {"apps": {}, "emoji": []}
     try:
         got = json.loads(STATE.read_text())
@@ -112,12 +97,19 @@ def save_state(st: dict) -> None:
 
 
 def execute(command: str) -> None:
-    """Start a program as a key would: by Hyprland, with the session's environment and its working
-    directory, not as our child. Without Hyprland (the IPC failing), from here, in the home
-    directory, with our environment less what is ours alone."""
+    """Have Hyprland start a program, as a shortcut would. Blocks for up to 1 s.
+
+    If Hyprland can't be reached, start it here, in the home directory with CLEAN_ENV. If it got the
+    request but didn't answer, it runs that later: don't start the program a second time.
+    """
     try:
-        if hypr(f"dispatch exec {command}").strip() == "ok":
+        said = hypr.request(f"dispatch exec {command}").strip()
+        if said in ("ok", ""):
             return
+        print("menu: exec:", said[:200], file=sys.stderr, flush=True)
+    except (TimeoutError, ConnectionResetError) as e:
+        print("menu: exec:", repr(e), file=sys.stderr, flush=True)
+        return
     except OSError as e:
         print("menu: exec:", repr(e), file=sys.stderr, flush=True)
     try:
@@ -129,7 +121,7 @@ def execute(command: str) -> None:
 
 
 def terminal() -> str | None:
-    """The session's terminal, as bin/digitalis picks it: $DIGITALIS_TERMINAL (Ghostty), else kitty."""
+    """Return the session's terminal as lib/digitalis/proc.py chooses it, or None."""
     for t in (TERMINAL, "kitty"):
         if shutil.which(t):
             return t
@@ -138,9 +130,11 @@ def terminal() -> str | None:
 
 
 def in_terminal(argv: list[str], cwd: str = "", stay: bool = False) -> str | None:
-    """The shell command that runs argv in a terminal window (both Ghostty and kitty take -e), in
-    cwd when given. stay: the window stays open after it, at a shell, so its output can be read (a
-    command run from the RUN tab; an app that is a terminal program closes with it)."""
+    """Return the shell command that runs argv in a terminal, or None without one.
+
+    stay: Leave a shell open afterwards, so that the output can be read. Without it, the window
+    closes with the program. Ghostty and kitty both take -e.
+    """
     term = terminal()
     if term is None:
         return None
@@ -152,7 +146,7 @@ def in_terminal(argv: list[str], cwd: str = "", stay: bool = False) -> str | Non
 
 
 def dbus_activatable(app) -> bool:
-    """Whether the entry is started over the session bus (DBusActivatable=true), as Files is."""
+    """Return whether an app is started over the session bus, as Files is."""
     try:
         return app.has_key("DBusActivatable") and app.get_boolean("DBusActivatable")
     except (AttributeError, TypeError, GLib.Error):
@@ -160,10 +154,11 @@ def dbus_activatable(app) -> bool:
 
 
 def expand_exec(cmdline: str, name: str = "", path: str = "") -> list[str]:
-    """A desktop entry's Exec line as argv, its field codes expanded the way a launch with no files
-    does (the Desktop Entry spec): %f %F %u %U %i and the deprecated ones go, %c is the app's
-    name, %k its entry's path, %% a percent sign; a code inside an argument (--file=%f) goes the
-    same way and leaves the rest of the argument."""
+    """Return a desktop entry's Exec line as argv, with the field codes expanded for no files.
+
+    By the Desktop Entry spec: %c is the app's name, %k the path of its entry, %% a percent sign.
+    The other codes are dropped, also inside an argument (--file=%f).
+    """
     out = []
     for arg in shlex.split(cmdline):
         if arg in ("%f", "%F", "%u", "%U", "%i", "%d", "%D", "%n", "%N", "%v", "%m"):
@@ -182,9 +177,11 @@ def expand_exec(cmdline: str, name: str = "", path: str = "") -> list[str]:
 
 
 def word_score(w: str, name: str, words: list, keys: list, exe: str, desc: str) -> float | None:
-    """How well one typed word fits an entry: its name first (whole, its start, a word's start,
-    anywhere), then what it is also known by (keywords, the generic name, the program), then its
-    description, then the letters in order ("frfx"). None: it doesn't."""
+    """Return how well one typed word fits an entry, or None if it doesn't.
+
+    From best to worst: the name, other terms for it (keywords, generic name, program), the
+    description, and the letters in this order ("frfx").
+    """
     if name == w:
         return 100
     if name.startswith(w):
@@ -192,7 +189,7 @@ def word_score(w: str, name: str, words: list, keys: list, exe: str, desc: str) 
     if any(p.startswith(w) for p in words):
         return 80
     if w in keys:
-        return 55                                  # "lock" is the power menu's word before it is part of "Clocks"
+        return 55                                  # "lock" is the power menu's before it is in "Clocks"
     if w in name:
         return 52
     if any(k.startswith(w) for k in keys):
@@ -220,15 +217,15 @@ class Apps:
     def __init__(self, state: dict) -> None:
         self.state = state
         self.items: list | None = None
-        self.by_class: dict = {}
-        # an app installed or removed: read them again the next time the launcher opens
+        self.by_class: dict = {}         # class of a window -> (name of the app, its icon)
+        # After an app was installed or removed, read them again when the launcher opens.
         self.monitor = Gio.AppInfoMonitor.get()
         self.monitor.connect("changed", lambda *_: setattr(self, "items", None))
 
     def load(self) -> list:
         if self.items is not None:
             return self.items
-        items, self.by_class = [], {}
+        items, self.by_class, by_exe = [], {}, {}
         for a in Gio.AppInfo.get_all():
             try:
                 name = a.get_display_name() or a.get_name() or ""
@@ -239,24 +236,41 @@ class Apps:
                 wmclass = (a.get_startup_wm_class() or "") if hasattr(a, "get_startup_wm_class") else ""
             except (TypeError, GLib.Error):
                 continue
-            for key in (app_id.removesuffix(".desktop").lower(), wmclass.lower(), exe):
-                if key and a.get_icon() is not None:
-                    self.by_class.setdefault(key, a.get_icon())
+            for key in (app_id.removesuffix(".desktop").lower(), wmclass.lower()):
+                if key and name:
+                    self.by_class.setdefault(key, (name, a.get_icon()))
+            by_exe.setdefault(exe, (name, a.get_icon()))
             if not name or not a.should_show():
                 continue
-            # a row is the icon and the name, as on any launcher; the description is only searched
+            # The row shows only icon and name. The description is there for the search.
             desc = a.get_description() or generic
-            it = Item(label=name, icon=a.get_icon() or "application-x-executable", data=a)
+            it = Item(label=name, icon=a.get_icon() or card.NO_ICON, data=a)
             low = name.lower()
             it.match = (low, low.replace("-", " ").split(), keys + generic.lower().split(), exe, desc.lower())
             it.app_id = app_id
             items.append(it)
+        # The program comes last: a browser's web apps run it too, but aren't its windows.
+        self.by_class = {**{k: v for k, v in by_exe.items() if k and v[0]}, **self.by_class}
         self.items = items
         self.sort()
         return items
 
+    def named(self, cls: str) -> tuple:
+        """Return (name, icon) of the app that a window of this class belongs to.
+
+        Without an entry, the name comes from the class: org.example.TextTool is TextTool,
+        org.example.app is Example, my-tool is My tool.
+        """
+        self.load()
+        name, icon = self.by_class.get(cls.lower(), ("", None))
+        if not name:
+            parts = [p for p in cls.split(".") if p.lower() not in ("", "app", "desktop")] or [cls]
+            name = parts[-1].replace("-", " ").replace("_", " ").strip()
+            name = name[:1].upper() + name[1:]
+        return name, icon
+
     def sort(self) -> None:
-        """With nothing typed: the apps you open most, then the rest by name."""
+        """Sort for an empty search: the apps opened most, then the others by name."""
         used = self.state["apps"]
         self.items.sort(key=lambda it: (-used.get(it.app_id, 0), it.label.lower()))
 
@@ -267,30 +281,31 @@ class Apps:
             if s is None:
                 return None
             total += s
-        # between two that fit equally, the one opened more often; never enough to pass a better fit
-        # (the closest two kinds of fit are 2 apart: the bonus stays under that)
-        return total / len(words) + min(self.state["apps"].get(it.app_id, 0), 20) * 0.09
+        # Between equal fits, prefer the app opened more often. The scores are whole numbers, and
+        # the sums for two words can differ by 1 (55 + 50, 52 + 52), so the bonus stays below 1.
+        return (total + min(self.state["apps"].get(it.app_id, 0), 20) * 0.045) / len(words)
 
-    def menu(self) -> Menu:
-        return Menu(tag="APPS", items=self.load(), name="launcher", noun=("app", "apps"), rank=self.rank,
-                    hints=LAUNCH_HINTS, modes=MODES, mode=0, rows=10.5, placeholder="Search apps",
-                    empty=("No apps found", "Nothing installed has a launcher entry"),
-                    nomatch=("No app matches", "Ctrl+Tab runs it as a command instead"))
+    def menu(self, query: str = "") -> Menu:
+        return Menu(tag="APPS", query=query, items=self.load(), name="launcher", noun=("app", "apps"), rank=self.rank,
+                    hints=LAUNCH_HINTS, modes=MODES, mode=0, rows=10.5, empty=("No apps found", "Ctrl+Tab goes to commands."),
+                    nomatch=("No app by that name", "Ctrl+Tab looks for a command instead."))
 
     def launch(self, it: Item) -> None:
         a = it.data
         used = self.state["apps"]
         used[it.app_id] = used.get(it.app_id, 0) + 1
         save_state(self.state)
-        self.sort()
+        # None: an app was installed or removed meanwhile, and the next opening reads them again.
+        if self.items is not None:
+            self.sort()
         path = a.get_filename() if hasattr(a, "get_filename") else None
         try:
-            in_terminal = bool(path) and a.get_boolean("Terminal")
+            text_mode = bool(path) and a.get_boolean("Terminal")
         except (TypeError, GLib.Error):
-            in_terminal = False
-        if in_terminal:
-            # GLib only knows a fixed list of terminals (ours isn't on it): run the entry's command
-            # in the session's own terminal, its field codes expanded, in the entry's Path=
+            text_mode = False
+        if text_mode:
+            # GLib knows only a fixed list of terminals, without Ghostty. Run the entry's command in
+            # the session's terminal, in the entry's Path=.
             try:
                 argv = expand_exec(a.get_string("Exec") or a.get_commandline() or "", it.label, path)
                 cwd = a.get_string("Path") or "" if a.has_key("Path") else ""
@@ -300,10 +315,9 @@ class Apps:
             if argv and (cmd := in_terminal(argv, cwd)):
                 execute(cmd)
         elif path and dbus_activatable(a):
-            # Started by the session bus, not by a command: ask from here. `gio launch` sends the
-            # request and exits at once, and while the bus starts the app it drops a request whose
-            # sender has gone, so Files, Settings and the rest never opened unless already running.
-            # The menu stays connected; the bus starts the app with the session's environment.
+            # The session bus starts this app, so ask it from here. `gio launch` exits at once, and
+            # the bus drops a request whose sender is gone while the app starts: Files or Settings
+            # would open only if already running. The app gets the session's environment.
             try:
                 a.launch([], None)
             except GLib.Error as e:
@@ -331,73 +345,84 @@ class Commands:
                 pass
         if stamp == self.stamp:
             return self.items
-        names = set()
+        names: dict[str, str] = {}
         for d, _ in stamp:
             try:
                 with os.scandir(d) as scan:
-                    names.update(e.name for e in scan if not e.name.startswith(".") and e.is_file() and os.access(e.path, os.X_OK))
+                    for e in scan:
+                        if not e.name.startswith(".") and e.name not in names and e.is_file() and os.access(e.path, os.X_OK):
+                            # The first in PATH, as in a shell. Not abspath(): it shortens
+                            # "link/..", which can be another folder.
+                            names[e.name] = os.path.join(os.getcwd(), e.path)
             except OSError:
                 pass
-        # letters first, case aside: sorted plainly the list opens on "3cpio", "GET" and "["
+        # Letters first and case ignored. Otherwise the list starts with "3cpio", "GET" and "[".
         self.stamp = stamp
-        self.items = [Item(label=n, data=n) for n in sorted(names, key=lambda n: (not n[:1].isalpha(), n.lower(), n))]
+        self.items = [Item(label=n, data=names[n]) for n in sorted(names, key=lambda n: (not n[:1].isalpha(), n.lower(), n))]
         return self.items
 
     @staticmethod
     def rank(it: Item, words: list) -> float | None:
-        w = words[0]                         # the program; the rest are its arguments
+        w = words[0]                         # the program; its arguments follow
         return 100 if it.text == w else 90 - len(it.text) * 0.01 if it.text.startswith(w) else 50 if w in it.text else None
 
     @staticmethod
     def typed(query: str, shown: list) -> list:
-        """What was typed runs as typed: first when it has arguments (no program is named like
-        that), last when it is the start of a name that the rows above complete."""
-        row = Item(label=query, glyph="\uf120", hint="run as typed", data=query)
+        """Add a row that runs the line as typed.
+
+        With arguments it is the only row, because no program has such a name. Otherwise it comes
+        last, unless a program has exactly this name.
+        """
+        row = Item(label=query, hint="Run as typed", data=query, counted=False)
+        row.typed = True
         if " " in query:
             return [row]
-        return shown if any(it.data == query for it in shown) else shown + [row]
+        return shown if any(it.label == query for it in shown) else shown + [row]
 
-    def menu(self) -> Menu:
-        return Menu(tag="RUN", items=self.load(), name="launcher", noun=("command", "commands"), rank=self.rank,
+    def menu(self, query: str = "") -> Menu:
+        return Menu(tag="RUN", query=query, items=self.load(), name="launcher", noun=("command", "commands"), rank=self.rank,
                     extra=self.typed, modes=MODES, mode=1, rows=10.5,
-                    placeholder="A command (Shift+Enter runs it in a terminal)",
-                    hints=(("ENTER", "RUN"), ("CTRL TAB", "NEXT TAB"), ("ESC", "CLOSE")),
-                    empty=("No commands found", "PATH is empty"))
+                    placeholder="Any command. Shift+Enter runs it in a terminal",
+                    hints=(("ENTER", "RUN"), ("CTRL+TAB", "NEXT TAB"), ("ESC", "CLOSE")),
+                    empty=("No command found", "Type the full path to a program."))
 
     @staticmethod
     def run(it: Item, query: str, shift: bool) -> None:
-        # a row completes the program's name; what was typed after it still goes along
-        args = query.split(None, 1)[1] if " " in query and it.data != query else ""
-        command = f"{it.data} {args}".strip()
+        # A line as typed goes to the shell. For a program's row, quote its path: the name can have
+        # a space ("Report Viewer") or mean something to the shell ("if", "A=B").
+        command = it.data if getattr(it, "typed", False) else shlex.quote(it.data)
         if not shift:
             execute(command)
-        # in a terminal: the whole line one argument to a shell there (its pipes and && with it),
-        # and the window kept open at a shell afterwards, so `df -h` can be read
+        # In a terminal, pass the line as one argument to a shell, with its pipes, and stay open:
+        # otherwise the output of `df -h` is gone before anyone reads it.
         elif cmd := in_terminal([command], stay=True):
             execute(cmd)
 
 
 # ── launcher: windows ──────────────────────────────────────────────────────────
-def windows_menu(apps: Apps) -> Menu:
-    apps.load()
+def windows_menu(apps: Apps, query: str = "") -> Menu:
+    got = hypr.get("clients")
     try:
-        clients = [c for c in json.loads(hypr("j/clients")) if c.get("mapped", True) and not c.get("hidden")
-                   and c.get("class") != THAW_CLASS]
-    except (OSError, ValueError):
+        clients = [c for c in got or () if c.get("mapped", True) and not c.get("hidden")
+                   and c.get("class") != THAW_CLASS and not xpopup.is_popup(c)]
+    except (AttributeError, TypeError):
         clients = []
-    clients.sort(key=lambda c: c.get("focusHistoryID", 99))          # most recently used first
+    clients.sort(key=lambda c: c.get("focusHistoryID", 99))          # last used first
     items = []
     for c in clients:
         cls = c.get("class") or c.get("initialClass") or ""
         ws = (c.get("workspace") or {}).get("name", "")
-        ws = {"scratch": "scratchpad", "dropdown": "drop-down"}.get(ws[8:], ws[8:]) if ws.startswith("special:") else f"workspace {ws}"
-        items.append(Item(label=c.get("title") or cls or "Untitled", sub=cls, hint=ws,
-                          icon=apps.by_class.get(cls.lower()) or "application-x-executable", data=c.get("address")))
-    # opened from a window, that window is the first row: start on the one before it, as Alt+Tab does
-    return Menu(tag="WINDOWS", items=items, name="launcher", noun=("window", "windows"), modes=MODES, mode=2,
-                rows=10.5, placeholder="Search windows", select=1 if len(items) > 1 else 0,
-                hints=(("ENTER", "GO TO"), ("CTRL TAB", "NEXT TAB"), ("ESC", "CLOSE")),
-                empty=("No windows open", "Ctrl+Tab goes back to the apps"))
+        ws = {"scratch": "Scratchpad", "dropdown": "Drop-down"}.get(ws[8:], ws[8:]) if ws.startswith("special:") else f"Workspace {ws}"
+        app, icon = apps.named(cls)
+        title = c.get("title") or app or "Untitled"
+        items.append(Item(label=title, sub=app if app.lower() != title.lower() else "", hint=ws, icon=icon or card.NO_ICON,
+                          text=f"{title} {app} {cls} {ws}".lower(), data=c.get("address")))
+    # The first row is the window in front. Select the one used before it, as Alt+Tab does.
+    return Menu(tag="WINDOWS", query=query, items=items, name="launcher", noun=("window", "windows"), modes=MODES, mode=2,
+                rows=10.5, select=1 if len(items) > 1 else 0,
+                hints=(("ENTER", "GO TO"), ("CTRL+TAB", "NEXT TAB"), ("ESC", "CLOSE")),
+                empty=("No windows open anywhere", "") if isinstance(got, list) else ("The windows couldn't be listed", "Hyprland didn't answer."),
+                nomatch=("No window matches", ""))
 
 
 # ── emoji ──────────────────────────────────────────────────────────────────────
@@ -407,7 +432,7 @@ class Emoji:
         self.items: list | None = None
 
     def load(self) -> list:
-        """GTK's own emoji table (the one its emoji chooser uses): nothing to install."""
+        """Return the emoji of GTK's own chooser, so that nothing has to be installed."""
         if self.items is None:
             self.items = []
             try:
@@ -417,7 +442,7 @@ class Emoji:
                 print("menu: GTK's emoji table:", repr(e), file=sys.stderr, flush=True)
                 table = []
             for codes, name, _short, words, _more, group in table:
-                # 0 and U+1F3FB mark where a skin tone may go: left out, the emoji is the plain one
+                # 0 and U+1F3FB mark the place of a skin tone. Without them it is the plain emoji.
                 ch = "".join(chr(c) for c in codes if c not in (0, 0x1F3FB))
                 it = Item(label=name[:1].upper() + name[1:], emoji=ch, data=ch,
                           section=EMOJI_GROUPS[group] if group < len(EMOJI_GROUPS) else "More",
@@ -427,10 +452,12 @@ class Emoji:
         return self.items
 
     def rank(self, it: Item, words: list) -> float | None:
-        """Every word must be in the name or its keywords (no letters-in-order guesses: with 1,900
-        rows they match everything); a name that starts with it comes before a keyword. The
-        Recent copies are left out of a search (their originals are in it), and an emoji used
-        lately wins a tie, the latest first (less than the 2 between two kinds of fit)."""
+        """Return how well an emoji fits, or None unless every word is in its name or keywords.
+
+        No match by letters in order: with 1,900 rows it finds everything. The copies under Recent
+        are left out, because their originals are found. An emoji used lately wins a tie, the last
+        one first. That bonus stays below the 2 points between two kinds of fit.
+        """
         if it.section == "Recent":
             return None
         total = 0.0
@@ -448,43 +475,69 @@ class Emoji:
         recent = []
         for ch in self.state["emoji"]:
             if ch in by_char:
-                it = Item(label=by_char[ch].label, emoji=ch, data=ch, section="Recent", text=by_char[ch].text)
+                it = Item(label=by_char[ch].label, emoji=ch, data=ch, section="Recent", text=by_char[ch].text, counted=False)
                 it.match = by_char[ch].match
                 recent.append(it)
         typing = shutil.which("wtype") is not None
         return Menu(tag="EMOJI", items=recent + every, name="emoji", noun=("emoji", "emoji"), rank=self.rank,
-                    placeholder="Search emoji", hints=(("ENTER", "TYPE" if typing else "COPY"), ("↑ ↓", "MOVE"), ("ESC", "CLOSE")),
-                    empty=("No emoji found", "GTK's emoji table didn't load"))
+                    hints=(("ENTER", "TYPE" if typing else "COPY"), ("↑ ↓", "MOVE"), ("ESC", "CLOSE")),
+                    empty=("The emoji couldn't be loaded", "menu.log has the details."),
+                    nomatch=("No emoji for that", ""))
 
     def use(self, it: Item) -> None:
         ch = it.data
         self.state["emoji"] = [ch] + [e for e in self.state["emoji"] if e != ch][:23]
         save_state(self.state)
-        home = Path.home()             # (wl-copy stays behind, holding the selection: never in a dir that may go)
+        # wl-copy stays to hold the selection, so it mustn't keep a folder in use.
+        home = Path.home()
         try:
-            subprocess.Popen(["wl-copy", "--", ch], env=CLEAN_ENV, cwd=home, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            copy = subprocess.Popen(["wl-copy", "--", ch], env=CLEAN_ENV, cwd=home, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            print("menu: wl-copy:", repr(e), file=sys.stderr, flush=True)
+            copy = None
+
+        def say() -> None:
+            # wl-copy leaves a copy of itself behind for the selection and exits at once.
+            try:
+                ok = copy is not None and copy.wait(3) == 0
+            except subprocess.TimeoutExpired:
+                ok = False
+            try:
+                subprocess.run(["notify-send", "-a", "Clipboard", "-t", "2500", "-h", "string:desktop-entry:digitalis", "-h",
+                                "string:x-canonical-private-synchronous:digitalis-emoji", f"Copied {ch}" if ok else f"{ch} wasn't copied"], env=CLEAN_ENV, cwd=home,
+                               check=False)
+            except OSError as e:
+                print("menu: notify-send:", repr(e), file=sys.stderr, flush=True)
+        try:
             if shutil.which("wtype"):
-                # once the menu is gone and the window has the keyboard back
+                # Wait until the menu is gone and the window has the keyboard again.
                 GLib.timeout_add(150, lambda: bool(subprocess.Popen(["wtype", "--", ch], env=CLEAN_ENV, cwd=home)) and False)
             else:
-                subprocess.Popen(["notify-send", "-a", "digitalis", "-t", "2500", "-h",
-                                  "string:x-canonical-private-synchronous:digitalis-emoji",
-                                  f"{ch}  copied", "Paste it with Ctrl+V"], env=CLEAN_ENV, cwd=home)
+                threading.Thread(target=say, daemon=True).start()
         except OSError as e:
             print("menu: emoji:", repr(e), file=sys.stderr, flush=True)
 
 
 # ── menus written as data (the socket's, and bin/digitalis' MENUS) ─────────────
-def menu_from(spec: dict, name: str) -> Menu:
+def menu_from(spec: dict, name: str, apps: Apps | None = None) -> Menu:
     rows = [r for r in spec.get("rows", []) if isinstance(r, dict)]
     items = [Item(label=str(r.get("label", "")), section=str(r.get("section", "")),
-                  caps=tuple(str(c) for c in r.get("caps", ())), hint=str(r.get("hint", "")),
+                  caps=tuple(str(c) for c in r.get("caps", ())), hint=str(r.get("hint", "")), hint_mode=r.get("hint_mode") is True,
                   sub=str(r.get("sub", "")), glyph=str(r.get("glyph", "")),
                   current=bool(r.get("current")), more=bool(r.get("more")), accent=str(r.get("accent", "")),
+                  mode=r.get("mode") is True, counted=r.get("counted") is not False,
+                  about=str(r.get("about", "")), under=str(r.get("under", "")),
                   text=str(r.get("text", "")).lower(), data=r.get("do")) for r in rows]
     opt = {k: spec[k] for k in ("status", "note", "lead", "placeholder") if isinstance(spec.get(k), str)}
+    if apps is not None and isinstance(spec.get("app"), str) and spec["app"]:
+        # The menu is about a window. MENUS gives its class; the apps' names are known only here.
+        app = apps.named(spec["app"])[0]
+        opt["note"] = " · ".join(dict.fromkeys(x for x in (app, opt.get("note")) if x))
     opt["status_mode"] = spec.get("status_mode") is True
+    back = spec.get("back")                  # a step ["menu", NAME, ARG, ...]
+    if isinstance(back, (list, tuple)) and len(back) > 1 and back[0] == "menu" and isinstance(back[1], str):
+        opt["back"] = list(back)
     for k in ("width", "select"):
         if isinstance(spec.get(k), int):
             opt[k] = spec[k]
@@ -499,9 +552,10 @@ def menu_from(spec: dict, name: str) -> Menu:
 
 
 def load_cli():
-    """bin/digitalis as a module, for its MENUS: the rows of the window, control, power and clipboard
-    menus are built by the same code whether a key or the command asks, and built here, in a
-    process that is already running."""
+    """Load bin/digitalis as a module, for its MENUS. A key and the command then use the same code.
+
+    Loaded here, it needs no new Python process for each menu.
+    """
     loader = importlib.machinery.SourceFileLoader("digitalis_cli", str(CLI))
     spec = importlib.util.spec_from_loader("digitalis_cli", loader)
     module = importlib.util.module_from_spec(spec)
@@ -510,27 +564,34 @@ def load_cli():
 
 
 def carry_out(steps: list) -> None:
-    """What a picked row does (bin/digitalis, "menus"), off the UI thread, once the card has gone."""
+    """Run a picked row's steps on a thread of its own, once the card is gone.
+
+    If a focuswindow step fails, drop the steps after it: its window closed meanwhile, and they
+    would act on another one.
+    """
     def start(argv: list) -> None:
-        # started by Hyprland, as a key would (execute): the session's environment, never the
-        # shell's the menu was restarted from
         execute(shlex.join(str(a) for a in argv))
 
     def work() -> None:
-        time.sleep(0.1)                  # the card's layer goes first: the window has the keyboard again
+        time.sleep(0.1)                  # until the layer is gone and the window has the keyboard
         for step in steps:
+            aims = step[:2] == ["dispatch", "focuswindow"]
             try:
                 kind, args = step[0], step[1:]
                 if kind == "dispatch":
-                    hypr(" ".join(["dispatch", *(str(a) for a in args)]))
+                    said = hypr.request(" ".join(["dispatch", *(str(a) for a in args)]))
+                    if aims and said.strip() != "ok":
+                        raise ValueError(said)
                 elif kind == "digitalis":
-                    start([sys.executable, str(CLI.with_name("dg")), *args])     # bin/dg: from the bytecode cache
+                    start([sys.executable, str(CLI.with_name("dg")), *args])     # bin/dg uses the bytecode cache
                 elif kind == "spawn":
                     start(args)
                 elif kind == "wait":
                     time.sleep(float(args[0]))
             except (OSError, ValueError, IndexError, TypeError) as e:
                 print("menu: step", step, repr(e), file=sys.stderr, flush=True)
+                if aims:
+                    return
     if steps:
         threading.Thread(target=work, daemon=True).start()
 
@@ -543,38 +604,37 @@ class App(Gtk.Application):
         self.state = load_state()
         self.apps, self.commands, self.emoji = Apps(self.state), Commands(), Emoji(self.state)
         self.keys_cache = None           # (Hyprland's answer, the menu made from it)
-        self.cli = None                  # bin/digitalis, for its MENUS
-        self.name = None                 # the menu that is up
-        self.conn = None                 # the CLI waiting for its answer
-        self.handler = None              # or what to do with a pick ourselves
-        self.keep = False                # that handler closes the card itself
-        self.linger = 0                  # the card held for a submenu that is on its way
-        self.bufs: dict = {}             # socket -> bytes read so far
-        self.building: str | None = None     # a CLI menu being built (on a thread), to show when done
+        self.cli = None                  # bin/digitalis as a module, for its MENUS
+        self.cli_stamp = None            # st_mtime_ns of that file when it was loaded
+        self.name = None                 # name of the open menu
+        self.conn = None                 # connection of the CLI that waits for a pick
+        self.handler = None              # or a function that takes the pick
+        self.keep = False                # the handler closes the card itself
+        self.linger = 0                  # timer: the card stays up for a submenu on its way
+        self.bufs: dict = {}             # socket -> [bytes read so far, its watch]
+        self.building: str | None = None     # name of the menu the builder thread works on
         self.cli_lock = threading.Lock()
-        self.jobs: list = []                 # builds for the builder thread, one at a time
+        self.jobs: list = []                 # for the builder thread, one at a time
         self.jobs_cv = threading.Condition()
         threading.Thread(target=self.builder, daemon=True, name="menus").start()
         self.connect("activate", self.build)
 
     def build(self, _app) -> None:
-        self.hold()                      # resident: no window is no reason to quit
-        self.win = card.Window(self, "digitalis-menu", self.picked, self.close, self.set_mode, plain=self.plain)
+        self.hold()                      # resident: don't quit without a window
+        _env.steady_icons()              # before the first row looks up an icon
+        _env.panel_theme()               # the colours of menu.css
+        self.win = card.Window(self, "digitalis-menu", self.picked, self.close, self.set_mode, plain=self.plain,
+                               back=self.back)
         self.win.load_css()
-        unix_signal(signal.SIGTERM, self.quit)
-        try:
-            SOCK.unlink()
-        except OSError:
-            pass
-        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
-        self.server.bind(str(SOCK))
-        self.server.listen(8)
+        resident.on_signal(signal.SIGTERM, self.quit)
+        resident.on_signal(signal.SIGUSR2, self.win.restyle, stay=True)      # a mode switch
+        self.server = resident.listen(SOCK)
         self.server.setblocking(False)
         GLib.io_add_watch(self.server.fileno(), GLib.IO_IN, self.on_connect)
-        # the FIFO, opened by main() before anyone was told we are here: what came meanwhile waits in it
+        # main() opened the FIFO before the PID file was written. What came meanwhile is in it.
         GLib.io_add_watch(self.fifo, GLib.IO_IN, self.on_fifo)
-        # the launcher's rows are made now, so the first Super tap has nothing to build; the CLI's
-        # menus are loaded on the builder thread (a 4,000-line file to run)
+        # Make the launcher's rows now, so that the first opening has nothing to build. The builder
+        # thread loads MENUS.
         GLib.idle_add(lambda: self.first is None and self.win.warm(self.apps.menu()) and False)
         self.job(self.builders)
         if self.first:
@@ -582,12 +642,13 @@ class App(Gtk.Application):
 
     # what is up -----------------------------------------------------------------
     def show(self, menu: Menu, conn=None, handler=None, keep: bool = False) -> None:
-        self.building = None             # a menu still being built would only replace this one
+        self.building = None             # it would replace this one
         if self.linger:
             GLib.source_remove(self.linger)
             self.linger = 0
         if self.conn is not None and self.conn is not conn:
-            self.answer(self.conn, {"pick": None})       # a new menu takes the card: the old one was closed
+            # A new menu takes the card, so the waiting CLI's menu counts as closed.
+            self.answer(self.conn, {"pick": None})
         self.name, self.conn, self.handler, self.keep = menu.name, conn, handler, keep
         self.win.show(menu)
 
@@ -602,22 +663,37 @@ class App(Gtk.Application):
         self.win.hide()
 
     def picked(self, it: Item, query: str, shift: bool) -> None:
+        if self.linger or self.building:
+            # A second Enter: the menu that the first one asked for is on its way.
+            return
         conn, handler = self.conn, self.handler
         if conn is not None:
             menu = self.win.card.menu
             self.conn = self.name = None
             if it.more:
-                # the CLI answers with the next menu in a moment: the card stays, inert, so the two
-                # read as one menu changing rather than one closing and another opening
-                self.win.card.set_sensitive(False)
+                # The CLI sends the next menu in a moment. Keep the card up, without taking picks,
+                # so that one menu changes into the other. Don't make it insensitive: GTK would
+                # grey the text.
                 self.linger = GLib.timeout_add(700, self.linger_over)
             else:
                 self.win.hide()
             self.answer(conn, {"pick": menu.items.index(it)})
         elif handler is not None:
-            if not self.keep:            # (a handler that may put up another menu closes the card itself)
+            if not self.keep:            # a handler that may open another menu closes it itself
                 self.close()
             handler(it, query, shift)
+
+    def back(self, step: list) -> None:
+        """Return to the menu that led to this one. See Menu.back."""
+        if not (self.linger or self.building):       # another menu is on its way
+            self.lead(step)
+
+    def lead(self, step: list) -> None:
+        """Show the menu of a step ["menu", NAME, ARG, ...] on the card as it is."""
+        if step[1] == "keys":
+            self.show_keys()
+        else:
+            self.built(*step[1:])
 
     def linger_over(self) -> bool:
         self.linger = 0
@@ -625,11 +701,16 @@ class App(Gtk.Application):
         return False
 
     def open(self, what: str) -> None:
-        """One of our own menus, by name; the one that is up closes instead."""
+        """Open a menu by its name, or close it if it is the open one.
+
+        Never over the password prompt: a password typed next would go into the menu.
+        """
         if what == "close":
             self.close()
+        elif modal.refused():
+            print(f"menu: {what}: not over the password prompt", file=sys.stderr, flush=True)
         elif what in OPEN:
-            if self.name == "launcher" and self.win.win.get_visible():
+            if self.name == "launcher" and self.win.up:
                 self.close()
             else:
                 self.set_mode(OPEN[what])
@@ -639,34 +720,43 @@ class App(Gtk.Application):
             else:
                 self.show(self.emoji.menu(), handler=lambda it, _q, _s: self.emoji.use(it))
         elif what == "keys":
-            if self.name == "keys":
+            if self.name and self.name.split("-")[0] == "keys":
                 self.close()
             else:
-                self.show(self.keys_menu(), handler=lambda it, _q, _s: keys.run_bind(it.data))
+                self.show_keys()
         elif "-" not in what and (self.cli is None or what in self.cli.MENUS):
             if (self.name and self.name.split("-")[0] == what) or (self.building and self.building.split("-")[0] == what):
-                self.close()                                       # it, or a menu it led to
+                self.close()                                       # also a menu that it led to
             else:
                 self.built(what)
         else:
             print("menu: unknown menu:", what, file=sys.stderr, flush=True)
 
     def builders(self) -> dict:
-        """bin/digitalis' MENUS, loaded once (from any thread)."""
+        """Return MENUS of bin/digitalis. Any thread may call this.
+
+        Loads the file again after a change, so that rows and actions aren't older than the CLI's.
+        If it fails to load, the previous copy stays.
+        """
         with self.cli_lock:
-            if self.cli is None:
+            try:
+                stamp = CLI.stat().st_mtime_ns
+            except OSError:
+                stamp = self.cli_stamp
+            if self.cli is None or stamp != self.cli_stamp:
                 try:
-                    self.cli = load_cli()
-                except Exception as e:  # noqa: BLE001  whatever is wrong with that file, the launcher still works
+                    self.cli, self.cli_stamp = load_cli(), stamp
+                except Exception as e:  # noqa: BLE001  the launcher has to work whatever is wrong with that file
                     print(f"menu: loading {CLI}:", repr(e), file=sys.stderr, flush=True)
-                    return {}
+                    if self.cli is None:
+                        return {}
             return self.cli.MENUS
 
     def built(self, name: str, *args) -> None:
-        """A menu from bin/digitalis' MENUS, built on a thread (a builder may run a program:
-        cliphist, notify-send, the CLI itself loading) and shown when it is ready, unless the
-        menu was closed or another taken meanwhile. A pick's steps run once the card has gone,
-        unless the first is another menu, which takes the card over as it is."""
+        """Build a menu from MENUS on the builder thread, which can take a while, and show it.
+
+        ready() drops it if the menu was closed or another one opened meanwhile.
+        """
         self.building = name
 
         def work() -> None:
@@ -687,8 +777,10 @@ class App(Gtk.Application):
             self.jobs_cv.notify()
 
     def builder(self) -> None:
-        """The one thread the CLI's menus are built on, for as long as the menu runs (a thread
-        per menu left a malloc arena behind each time, and the memory grew with every menu)."""
+        """Run the jobs one after another. The only thread for this, as long as the process runs.
+
+        With a thread for each menu, malloc kept an arena for each and the memory grew.
+        """
         while True:
             with self.jobs_cv:
                 while not self.jobs:
@@ -700,37 +792,51 @@ class App(Gtk.Application):
                 print("menu: builder:", repr(e), file=sys.stderr, flush=True)
 
     def ready(self, name: str, spec: dict | None) -> None:
-        """A built menu is here: shown, if it is still the one asked for."""
+        """Show a menu that was built, if it is still the one asked for."""
         if self.building != name:
             return
         self.building = None
-        if spec is None:                 # nothing to show (the builder has said why)
+        # None: the builder has logged why. The password prompt may have come up during the build.
+        if spec is None or modal.refused():
             self.close()
             return
 
         def pick(it: Item, _query: str, _shift: bool) -> None:
             steps = it.data or []
             if steps and steps[0][0] == "menu":
-                self.built(*steps[0][1:])
+                self.lead(steps[0])
             else:
                 self.close()
                 carry_out(steps)
-        self.show(menu_from(spec, name), handler=pick, keep=True)
+        self.show(menu_from(spec, name, self.apps), handler=pick, keep=True)
 
     def set_mode(self, i: int) -> None:
+        """Show a tab of the launcher, with what was typed in the one before."""
+        query = self.win.card.entry.get_text() if self.name == "launcher" and self.win.up else ""
         if i == 0:
-            self.show(self.apps.menu(), handler=lambda it, _q, _s: self.apps.launch(it))
+            self.show(self.apps.menu(query), handler=lambda it, _q, _s: self.apps.launch(it))
         elif i == 1:
-            self.show(self.commands.menu(), handler=self.commands.run)
+            self.show(self.commands.menu(query), handler=self.commands.run)
         else:
-            # after the menu has gone and Hyprland has given the keyboard back, or that would undo it
-            self.show(windows_menu(self.apps), handler=lambda it, _q, _s: GLib.timeout_add(
-                60, lambda: bool(hypr(f"dispatch focuswindow address:{it.data}")) and False))
+            # Wait for the menu to release the keyboard: Hyprland would undo the focus.
+            self.show(windows_menu(self.apps, query), handler=lambda it, _q, _s: GLib.timeout_add(
+                60, lambda: bool(hypr.request(f"dispatch focuswindow address:{it.data}")) and False))
+
+    def show_keys(self) -> None:
+        self.show(self.keys_menu(), handler=self.key_picked, keep=True)
+
+    def key_picked(self, it: Item, _query: str, _shift: bool) -> None:
+        """Run a shortcut picked on the cheat sheet, or show the members of its family."""
+        if family := keys.family(it):
+            self.show(family, handler=self.key_picked, keep=True)
+        else:
+            self.close()
+            keys.run_bind(it.data)
 
     def keys_menu(self) -> Menu:
-        """The cheat sheet, rebuilt only when the binds have changed."""
+        """Return the cheat sheet, made anew only if the shortcuts changed."""
         try:
-            raw = hypr("j/binds")
+            raw = hypr.request("j/binds")
         except OSError:
             raw = ""
         if self.keys_cache is None or self.keys_cache[0] != raw:
@@ -743,11 +849,11 @@ class App(Gtk.Application):
         if op == "ping":
             self.answer(conn, {"ok": True})
         elif op == "state":
-            # what is on the card, for `digitalis menus state` and the tests
-            c, up = self.win.card, self.win.win.get_visible()
+            # for `digitalis menus state` and the tests
+            c, up = self.win.card, self.win.up
             sel = c.selected()
-            self.answer(conn, {"open": up, "name": self.name, "tag": c.menu.tag if c.menu else None,
-                               "keyboard": self.win.win.is_active(), "query": c.entry.get_text(),
+            self.answer(conn, {"open": up, "name": self.name, "tag": c.menu.tag if c.menu else None, "lead": c.menu.lead if c.menu else "",
+                               "foot": c.note.get_label(), "keyboard": self.win.win.is_active(), "query": c.entry.get_text(),
                                "rows": len(c.shown), "selected": sel.label if sel else None,
                                "index": c.shown.index(sel) if sel in c.shown else None,
                                "top": [it.label for it in c.shown[:6]]} if c.menu else {"open": False})
@@ -759,11 +865,14 @@ class App(Gtk.Application):
             self.answer(conn, {"ok": True})
         elif op == "show":
             name = str(msg.get("name", ""))
-            if name and name == self.name and self.win.win.get_visible():
-                self.close()                              # the same key again closes it
+            if name and name == self.name and self.win.up:
+                self.close()                              # asked for again: close it
                 self.answer(conn, {"pick": None})
                 return
-            self.show(menu_from(msg, name), conn=conn)
+            if modal.refused():
+                self.answer(conn, {"pick": None})        # the password prompt is up, see open()
+                return
+            self.show(menu_from(msg, name, self.apps), conn=conn)
         else:
             self.answer(conn, {"error": f"unknown op {op!r}"})
 
@@ -796,7 +905,7 @@ class App(Gtk.Application):
         buf = self.bufs.get(conn)
         if buf is None:
             return False
-        # while we are in its own callback the watch is removed by returning False, not by drop()
+        # GLib removes this watch when the callback returns False, so drop() must not do it.
         tag, buf[1] = buf[1], 0
         try:
             chunk = conn.recv(1 << 16)
@@ -806,7 +915,7 @@ class App(Gtk.Application):
         except OSError:
             chunk = b""
         if not chunk:
-            # the CLI went away (killed, or it gave up): its menu goes with it
+            # The CLI exited or gave up: close its menu.
             if conn is self.conn:
                 self.conn = None
                 self.close()
@@ -843,25 +952,12 @@ class App(Gtk.Application):
         return True
 
 
-def log_errors() -> None:
-    """Started by the session there is nowhere for errors to be read: they go to RUN/menu.log."""
-    try:
-        if os.isatty(2):
-            return
-    except OSError:
-        pass
-    try:
-        fd = os.open(RUN / "menu.log", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        os.dup2(fd, 2)
-        os.close(fd)
-    except OSError:
-        pass
-
-
 def open_fifo() -> int:
-    """RUN/menu.fifo, made if it isn't there (a FIFO left by one that was killed is taken over:
-    a key that wrote to it meanwhile is read now) and opened read-write, so it never reports
-    end-of-file when a writer closes it."""
+    """Open RUN/menu.fifo and return its descriptor. Make it if it isn't there.
+
+    A FIFO left by a killed process is used again, with the words that came meanwhile. Opened for
+    reading and writing, it never reports an end when a writer closes it.
+    """
     try:
         if not stat.S_ISFIFO(FIFO.lstat().st_mode):
             FIFO.unlink()
@@ -876,32 +972,34 @@ def open_fifo() -> int:
 
 def main() -> None:
     try:
-        # two malloc arenas, not eight per core: each thread that allocates gets one of its own
-        # otherwise, and a resident process's memory grows with every thread it has ever run
+        # Two malloc arenas instead of eight for each core. Otherwise every thread that allocates
+        # gets its own, and a resident process grows with each thread it ever ran.
         ctypes.CDLL("libc.so.6").mallopt(-8, 2)          # M_ARENA_MAX
     except (OSError, AttributeError):
         pass
     RUN.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chdir(Path.home())                # never hold the directory of the shell that started us
+    os.chdir(Path.home())                # don't keep the starting shell's folder in use
     args = sys.argv[1:]
     first = args[args.index("--open") + 1] if "--open" in args and args.index("--open") + 1 < len(args) else None
     lock = os.open(RUN / "menu.only", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        if first:                        # one is running: it opens the menu
+        if first:                        # another one runs: have it open the menu
             try:
-                fd = os.open(FIFO, os.O_WRONLY | os.O_NONBLOCK)   # no reader: nothing to wait for
+                fd = os.open(FIFO, os.O_WRONLY | os.O_NONBLOCK)   # fails without a reader
                 os.write(fd, (first + "\n").encode())
                 os.close(fd)
             except OSError:
                 pass
         return
-    fifo = open_fifo()                   # before the pid and the name: menu.sh writes once they say so
-    (RUN / "menu.pid").write_text(f"{os.getpid()}\n")
-    log_errors()
+    fifo = open_fifo()                   # before the PID and the name, see the contracts above
+    # A mode switch signals this process as soon as there is a PID file (switch.py). Without a
+    # handler SIGUSR2 would end it, so ignore it until GTK has one.
+    signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+    resident.write_pid("menu")
     try:
-        # the name `ps` and /proc/PID/comm show, which is how menu.sh knows the pid is still ours
+        # The name in /proc/PID/comm, by which menu.sh knows that the PID is still this process's.
         ctypes.CDLL(None).prctl(15, b"digitalis-menu", 0, 0, 0)
     except (OSError, AttributeError):
         pass
@@ -910,15 +1008,11 @@ def main() -> None:
         app.fifo = fifo
         app.run([])
     finally:
-        for p in (RUN / "menu.pid", SOCK, FIFO):
-            try:
-                p.unlink()
-            except OSError:
-                pass
+        resident.drop_pid("menu", SOCK, FIFO)
         os.close(lock)
 
 
-import keys  # noqa: E402  (widgets/keys/keys.py: the cheat sheet's rows and what a pick does)
+import keys  # the cheat sheet
 
 if __name__ == "__main__":
     main()

@@ -1,0 +1,141 @@
+/* GTK 3 programs in the desktop's shapes and colours. The sizes are those of the panels
+   (templates/hud.css) and Rhythmbox (templates/rhythmbox.css); spacing and type stay the
+   theme's. palette/gtktheme.py puts this at the end of each mode's theme and raises each
+   selector above all of Yaru's (raised()). A rule here needs no copy of Yaru's states, and a
+   program's own sheet still comes after it. */
+
+/* ---- what is selected ---- */
+selection, entry selection, label selection, textview text selection { background-color: @digitalis_selection; background-image: none; color: @digitalis_fg; }
+row, treeview.view { transition: none; }
+row { border-radius: 0 2px 2px 0; }
+row:selected, .sidebar row:selected, placessidebar row:selected, treeview.view.sidebar:selected {
+  background-color: @digitalis_primary_soft; background-image: none; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary; }
+row:selected label, row:selected image { color: inherit; }
+/* A tree or an icon grid draws its own cells: the soft accent, without a bar for each column. */
+treeview.view:selected, treeview.view.cell:selected, iconview:selected, iconview.cell:selected {
+  background-color: @digitalis_primary_soft; background-image: none; color: @digitalis_fg; }
+flowboxchild:selected { background-color: @digitalis_primary_soft; background-image: none; color: @digitalis_fg; box-shadow: inset 0 0 0 1px @digitalis_primary; border-radius: 2px; }
+rubberband, .rubberband { background-color: alpha(@digitalis_primary, 0.15); border: 1px solid @digitalis_primary; }
+calendar:indeterminate { color: @digitalis_muted; }                                       /* (another month's days) */
+calendar:selected { background-color: @digitalis_primary_fill; color: @digitalis_on_primary; border-radius: 2px; }
+
+/* ---- buttons ---- */
+button {
+  background-color: @digitalis_overlay; background-image: none; color: @digitalis_fg; border-color: @digitalis_border;
+  border-radius: 2px; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }
+button:hover { background-color: @digitalis_active; border-color: @digitalis_primary; }
+button:active { background-color: @digitalis_surface; border-color: @digitalis_border_strong; }
+button:checked { background-color: @digitalis_primary_soft; color: @digitalis_primary_text; border-color: @digitalis_primary_border; }
+button:disabled { background-color: @digitalis_surface; color: @digitalis_muted; border-color: @digitalis_border; }
+button:checked:disabled { background-color: @digitalis_active; }
+button label, button image { color: inherit; }
+button.suggested-action:not(:disabled), button.default.suggested-action:not(:disabled) { background-color: @digitalis_primary_fill; color: @digitalis_on_primary; border-color: @digitalis_primary_fill; }
+button.suggested-action:not(:disabled):hover { background-color: @digitalis_primary_hover; border-color: @digitalis_primary_hover; }
+/* Its colour marks what can't be undone, but the default button beside it stays stronger. */
+button.destructive-action:not(:disabled) { background-color: @digitalis_error_soft; color: @digitalis_error; border-color: @digitalis_error_soft; }
+button.destructive-action:not(:disabled):hover { background-color: @digitalis_error; color: @digitalis_on_primary; border-color: @digitalis_error; }
+button.flat, button.sidebar-button, headerbar button, .titlebar button, toolbar button, searchbar button, actionbar button { background-color: transparent; border-color: transparent; }
+button.flat:hover, button.sidebar-button:hover, headerbar button:hover, .titlebar button:hover, toolbar button:hover, searchbar button:hover, actionbar button:hover { background-color: @digitalis_active; border-color: @digitalis_border; }
+button.flat:active, button.sidebar-button:active, headerbar button:active, .titlebar button:active, toolbar button:active { background-color: @digitalis_surface; border-color: @digitalis_border_strong; }
+button.flat:checked, button.sidebar-button:checked, headerbar button:checked, .titlebar button:checked, toolbar button:checked { background-color: @digitalis_primary_soft; border-color: @digitalis_primary_border; color: @digitalis_primary_text; }
+button.flat:disabled, button.sidebar-button:disabled, headerbar button:disabled, .titlebar button:disabled, toolbar button:disabled { background-color: transparent; border-color: transparent; color: @digitalis_muted; }
+headerbar button.suggested-action:not(:disabled) { background-color: @digitalis_primary_fill; color: @digitalis_on_primary; border-color: @digitalis_primary_fill; }
+headerbar button.suggested-action:not(:disabled):hover { background-color: @digitalis_primary_hover; }
+headerbar button.destructive-action:not(:disabled) { background-color: @digitalis_error_soft; color: @digitalis_error; }
+button.titlebutton { border-radius: 100%; }
+button.titlebutton, button.titlebutton:hover { border-color: transparent; }
+.linked:not(.vertical) > button:not(:first-child), .linked:not(.vertical) > entry:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.linked:not(.vertical) > button:not(:last-child), .linked:not(.vertical) > entry:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.linked.vertical > button:not(:first-child), .linked.vertical > entry:not(:first-child) { border-top-left-radius: 0; border-top-right-radius: 0; }
+.linked.vertical > button:not(:last-child), .linked.vertical > entry:not(:last-child) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+combobox:not(:last-child) > box > button.combo { border-radius: 2px; }
+treeview.view header button, treeview.view header button:hover { background-color: @digitalis_bg_alt; color: @digitalis_fg_dim; border-color: @digitalis_border; border-radius: 0; }
+treeview.view header button:hover { color: @digitalis_fg; }
+button.link, button.link:hover, button.link:active { background-color: transparent; border-color: transparent; color: @digitalis_primary_text; }
+link, *:link { color: @digitalis_primary_text; }
+
+/* ---- fields ---- */
+entry, spinbutton:not(.vertical) { background-color: @digitalis_surface; background-image: none; color: @digitalis_fg; border-color: @digitalis_border_strong; border-radius: 2px; box-shadow: none; caret-color: @digitalis_primary; }
+entry:focus, spinbutton:focus:not(.vertical) { border-color: @digitalis_primary; box-shadow: none; }
+entry:disabled, spinbutton:disabled:not(.vertical) { background-color: @digitalis_bg_alt; color: @digitalis_muted; border-color: @digitalis_border; }
+entry.error { color: @digitalis_error; border-color: @digitalis_error; }
+entry.warning { color: @digitalis_warn; border-color: @digitalis_warn; }
+entry image { color: @digitalis_fg_dim; }
+entry progress, spinbutton:not(.vertical) progress { border-color: @digitalis_primary; }     /* (a line under the text) */
+entry.flat, spinbutton:not(.vertical) entry, combobox entry.flat { background-color: transparent; border-color: transparent; }
+spinbutton:not(.vertical) button { background-color: transparent; border-color: @digitalis_border; border-radius: 0; }
+spinbutton:not(.vertical) button:hover { background-color: @digitalis_active; }
+
+/* ---- checks and switches ---- */
+check, radio { background-color: @digitalis_surface; background-image: none; border: 1px solid @digitalis_border_strong; box-shadow: none; color: transparent; -gtk-icon-shadow: none; }
+check { border-radius: 2px; }
+radio { border-radius: 100%; }
+check:hover, radio:hover { border-color: @digitalis_fg_dim; }
+check:checked, radio:checked, check:indeterminate, radio:indeterminate { background-color: @digitalis_primary_fill; border-color: @digitalis_primary_fill; color: @digitalis_on_primary; }
+check:disabled, radio:disabled { background-color: @digitalis_bg_alt; border-color: @digitalis_border; }
+check:checked:disabled, radio:checked:disabled, check:indeterminate:disabled { background-color: @digitalis_muted; border-color: @digitalis_muted; color: @digitalis_bg; }
+switch { background-color: @digitalis_overlay; background-image: none; border: 1px solid @digitalis_border_strong; border-radius: 2px; box-shadow: none; min-width: 36px; padding: 1px; }
+switch slider { background-color: @digitalis_fg; background-image: none; border: none; border-radius: 1px; box-shadow: none; min-width: 16px; min-height: 16px; margin: 0; }
+switch:checked { background-color: @digitalis_primary_fill; border-color: @digitalis_primary_fill; }
+switch:checked slider { background-color: @digitalis_on_primary; }
+switch:disabled { background-color: @digitalis_bg_alt; border-color: @digitalis_border; }
+switch:disabled slider { background-color: @digitalis_muted; }
+switch:checked:disabled { background-color: @digitalis_muted; border-color: @digitalis_muted; }
+switch:checked:disabled slider { background-color: @digitalis_fg_dim; }
+
+/* ---- sliders and meters: 4 px on a `border` trough, the accent for what is live ---- */
+scale trough, progressbar trough, levelbar trough { background-color: @digitalis_border; background-image: none; border: none; border-radius: 0; box-shadow: none; padding: 0; }
+scale trough { min-width: 4px; min-height: 4px; }
+scale trough highlight, progressbar progress { background-color: @digitalis_primary; background-image: none; border: none; border-radius: 0; box-shadow: none; margin: 0; }
+progressbar.horizontal trough, progressbar.horizontal progress { min-height: 4px; }
+progressbar.vertical trough, progressbar.vertical progress { min-width: 4px; }
+scale slider { background-color: @digitalis_fg; background-image: none; min-width: 12px; min-height: 12px; margin: -4px; border: none; border-radius: 2px; box-shadow: none; }
+scale slider:hover, scale slider:active { background-color: @digitalis_primary_text; }
+scale:disabled trough highlight { background-color: @digitalis_muted; }
+scale:disabled slider { background-color: @digitalis_fg_dim; }
+levelbar.horizontal block { min-height: 4px; }
+levelbar.vertical block { min-width: 4px; }
+levelbar block { background-image: none; border: none; border-radius: 0; box-shadow: none; }
+levelbar block.filled, levelbar block.low, levelbar block.high, levelbar block.full { background-color: @digitalis_primary; }
+levelbar block.empty { background-color: transparent; }
+/* A tree's progress cell has its figure inside, so the bar must leave the text at least 3:1. */
+treeview.view.progressbar, treeview.view.progressbar:selected { background-color: @digitalis_primary_border; background-image: none; border: none; border-radius: 0; box-shadow: none; color: @digitalis_fg; }
+treeview.view.trough, treeview.view.trough:selected { background-color: @digitalis_border; background-image: none; border: none; border-radius: 0; box-shadow: none; }
+scrollbar slider { border-radius: 1px; }
+
+/* ---- cards ---- */
+popover.background, tooltip, tooltip.background, .app-notification, .osd.floating-bar { border-radius: 3px; border: 1px solid @digitalis_border_strong; background-image: none; }
+popover.background { background-color: @digitalis_overlay; color: @digitalis_fg; box-shadow: none; }
+popover.background list, popover.background .view { background-color: transparent; }
+popover.background separator { background-color: @digitalis_border; }
+tooltip.background { background-color: @digitalis_surface; }
+.app-notification { background-color: @digitalis_overlay; color: @digitalis_fg; box-shadow: 0 14px 34px alpha(black, 0.5); }
+modelbutton.flat { background-color: transparent; background-image: none; border: none; border-radius: 0 2px 2px 0; transition: none; color: @digitalis_fg; }
+modelbutton.flat:hover, modelbutton.flat:selected { background-color: @digitalis_primary_soft; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary; }
+modelbutton.flat:disabled { color: @digitalis_muted; }
+frame > border, scrolledwindow.frame { border-color: @digitalis_border; }
+
+/* An information bar is graphite. Its left edge has the colour of its kind. */
+infobar > revealer > box { background-color: @digitalis_surface; background-image: none; color: @digitalis_fg; border: none; box-shadow: inset 2px 0 @digitalis_primary, inset 0 -1px @digitalis_border; text-shadow: none; }
+infobar.warning > revealer > box { box-shadow: inset 2px 0 @digitalis_warn, inset 0 -1px @digitalis_border; }
+infobar.error > revealer > box { box-shadow: inset 2px 0 @digitalis_error, inset 0 -1px @digitalis_border; }
+infobar label { color: @digitalis_fg; text-shadow: none; }
+
+/* ---- tabs: the open one in the accent's text over a 2 px line ---- */
+notebook, notebook > stack:not(:only-child) { border-color: @digitalis_border; }
+notebook > header { background-color: @digitalis_bg_alt; background-image: none; border-color: @digitalis_border; }
+notebook > header tab { background-color: transparent; background-image: none; color: @digitalis_fg_dim; border-radius: 0; box-shadow: none; }
+notebook > header tab:hover { color: @digitalis_fg; }
+notebook > header.top tab:hover { box-shadow: inset 0 -2px @digitalis_border_strong; }
+notebook > header tab:checked { color: @digitalis_primary_text; }
+notebook > header.top tab:checked { box-shadow: inset 0 -2px @digitalis_primary; }
+notebook > header.bottom tab:checked { box-shadow: inset 0 2px @digitalis_primary; }
+notebook > header.left tab:checked { box-shadow: inset -2px 0 @digitalis_primary; }
+notebook > header.right tab:checked { box-shadow: inset 2px 0 @digitalis_primary; }
+
+/* ---- the keyboard's place: 1 px (GTK 3 draws it only where the focus is) ---- */
+button, row, tab, check, radio, switch, scale, modelbutton, treeview.view, iconview, expander, flowboxchild {
+  outline: 1px solid @digitalis_border_focus; outline-offset: -2px; -gtk-outline-radius: 1px; }
+row:selected, treeview.view:selected, iconview:selected, button:checked { outline-color: @digitalis_primary_text; }
+button.suggested-action, switch:checked { outline-color: @digitalis_fg; outline-offset: 1px; }
+button.destructive-action { outline-color: @digitalis_error; }

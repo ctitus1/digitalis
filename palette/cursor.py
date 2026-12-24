@@ -31,21 +31,29 @@ from array import array
 from pathlib import Path
 
 SRC = Path("/usr/share/icons/Bibata-Modern-Classic")
-# ~/.icons, not ~/.local/share/icons: libXcursor (X11 and XWayland apps) only searches
-# ~/.icons:/usr/share/icons:/usr/share/pixmaps unless XCURSOR_PATH says otherwise
+# In ~/.icons, because libXcursor (X11 and XWayland) searches only ~/.icons, /usr/share/icons and
+# /usr/share/pixmaps, unless XCURSOR_PATH is set.
 ICONS = Path(os.environ.get("DIGITALIS_CURSOR_DIR", Path.home() / ".icons"))
 STABLE = "Digitalis-Cursor"
-SIZES = {16, 20, 22, 24, 28, 32, 40, 48, 56, 64}   # 24 px at scale 1 to 2.5; Bibata's 72-96 dropped
-VERSION = 4                                         # bump when the recolouring changes: new hashes
-# cached themes kept, by when each was last shown (~11 MB each): the five modes, IRIDIUM's greys and
-# a custom hue or two. At 6 a custom hue pushed out a mode, which then took 0.3 s to build again
-KEEP = 8
+SIZES = {16, 20, 22, 24, 28, 32, 40, 48, 56, 64}   # 24 px at scale 1 to 2.5
+# Raise it when the recolouring, ALIASES or HYPR_NAMES change. It is part of the hash in the name.
+VERSION = 5
+# How many themes to keep, by when each was last shown, beside those of the built-in modes, which
+# the caller pins. One takes about 11 MB, and about 0.3 s to build.
+KEEP = 4
 IMAGE = 0xFFFD0002
-# The resize cursors are Bibata's fans, one family: fan and bar along an edge (top_side, ...; the
-# cursor-shape names n/s/e/w-resize link to them), fan and bracket at a corner (top_left_corner,
-# ...; nw/ne/sw/se-resize). widgets/zones/edges.py asks for them wherever an edge or corner drag
-# is ours, Hyprland on a border of its own. (The edges were the plain arrow here for a while,
-# when a press on an edge still resized from a corner.)
+# Names that apps ask for and Bibata lacks. An X11 app in a container (Steam's) has no other theme
+# to fall back on, and shows X's own font cursor. Pictorial glyphs of X (boat, gumby) stay X's.
+ALIASES = {
+    "14fef782d02440884392942c11205230": "sb_h_double_arrow",       # Bibata's link is a digit short
+    "all-resize": "move", "based_arrow_down": "sb_down_arrow", "based_arrow_up": "sb_up_arrow", "clock": "wait",
+    "dnd-no-drop": "dnd_no_drop", "half-busy": "left_ptr_watch", "hand": "hand2", "iron_cross": "cross",
+    "size-bdiag": "fd_double_arrow", "size-fdiag": "bd_double_arrow", "sizing": "bd_double_arrow",
+    "up_arrow": "sb_up_arrow", "wayland_cursor": "wayland-cursor",
+}
+# The resize cursors are Bibata's fans: fan and bar at an edge (top_side; n-resize links to it), fan
+# and bracket at a corner (top_left_corner; nw-resize links to it). widgets/zones/edges.py uses them
+# where Digitalis resizes a window, and Hyprland uses them on its own borders.
 
 
 def _rgb(h: str) -> tuple[int, int, int]:
@@ -78,8 +86,9 @@ class Recolour:
     def __init__(self, body: str, edge: str, lo: str, hi: str):
         self.body, self.edge = _rgb(body), _rgb(edge)
         self.lo, self.hi = _rgb(lo), _rgb(hi)
-        # per channel (r, g, b): F[a] = body*a/255 (rounded), G[v] = |edge-body|*v/255 (floored).
-        # body*(a-v) + edge*v == F[a] +/- G[v]; with v <= a no byte lane leaves 0..255.
+        # For each channel (r, g, b): F[a] = body * a / 255 (rounded), G[v] = |edge - body| * v /
+        # 255 (floored). body * (a - v) + edge * v == F[a] +/- G[v]. With v <= a, no byte leaves 0
+        # to 255.
         self.lanes = []
         for bc, ec in zip(self.body, self.edge):
             f = bytes(round(bc * a / 255) for a in range(256))
@@ -88,11 +97,14 @@ class Recolour:
         self.memo: dict[int, int] = {0: 0}
 
     def grey(self, px: bytes, n: int) -> bytes | None:
-        """Fast path for a grey premultiplied image (b == g == r <= a); None if it isn't one."""
+        """Recolour a grey premultiplied image (b == g == r <= a) fast.
+
+        Return None for any other.
+        """
         b, g, r, a = px[0::4], px[1::4], px[2::4], px[3::4]
         if not (b == g == r):
             return None
-        # premultiplied check in 16-bit lanes: each lane a + 256 - v keeps bit 8 set iff v <= a
+        # Is it premultiplied? In 16-bit lanes, a + 256 - v keeps bit 8 only if v <= a.
         wa, wv = bytearray(2 * n), bytearray(2 * n)
         wa[0::2], wv[0::2] = a, r
         k = int.from_bytes(b"\x00\x01" * n, "little")
@@ -115,7 +127,7 @@ class Recolour:
         lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
         out = [bc + (ec - bc) * lum for bc, ec in zip(self.body, self.edge)]
         chroma = (max(r, g, b) - min(r, g, b)) / 255
-        if chroma > 0.02:                       # a spinner quarter: a shade of the accent by its hue
+        if chroma > 0.02:                       # a spinner's quarter: a shade by its hue
             h = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)[0]
             shade = [lc + (hc - lc) * h for lc, hc in zip(self.lo, self.hi)]
             w = min(1.0, chroma / 0.35)
@@ -137,15 +149,17 @@ class Recolour:
         return out.tobytes()
 
 
-# Bibata fills each corner's fan with a colour of its own (blue, red, green, yellow) where every
-# other shape is black: taken for spinner quarters they came out in shades of the accent, and a
-# corner looked like no relation of the edge beside it. They are body and outline like the rest.
+# Bibata fills the corners' fans with blue, red, green and yellow, where every other shape is black.
+# They are body and outline like the rest, not quarters of a spinner.
 FLAT = {"top_left_corner", "top_right_corner", "bottom_left_corner", "bottom_right_corner"}
 
 
 def flat(px: bytes, rc: "Recolour") -> bytes:
-    """A shape drawn in one colour with a white outline: that colour becomes the body, white the
-    outline, and the pixels between (anti-aliasing) mix the two by how far they are towards white."""
+    """Recolour a shape drawn in one colour with a white outline.
+
+    The colour becomes the body and white the outline. A pixel between them mixes the two by how
+    near it is to white.
+    """
     arr = array("I")
     arr.frombytes(px)
     if sys.byteorder != "little":
@@ -202,7 +216,7 @@ def recolour_file(src: Path, rc: Recolour, sizes: set = SIZES) -> bytes:
 
 
 def build(body: str, edge: str, lo: str, hi: str) -> str:
-    """Write the theme for these colours unless it is cached; returns its name."""
+    """Write the theme for these colours if it isn't cached. Return its name."""
     name = theme_name(body, edge, lo, hi)
     dest = ICONS / name
     if built(name):
@@ -219,7 +233,7 @@ def build(body: str, edge: str, lo: str, hi: str) -> str:
                 links.append((f.name, os.readlink(f)))
             elif f.is_file():
                 (tmp / "cursors" / f.name).write_bytes(recolour_file(f, rc))
-        for nm, target in links:              # aliases: same relative links as Bibata's
+        for nm, target in [*links, *ALIASES.items()]:       # Bibata's relative links, then ALIASES
             if nm != target and "/" not in target and (tmp / "cursors" / target).exists() \
                     and not (tmp / "cursors" / nm).exists():
                 os.symlink(target, tmp / "cursors" / nm)
@@ -227,11 +241,11 @@ def build(body: str, edge: str, lo: str, hi: str) -> str:
             f"[Icon Theme]\nName={STABLE}\nComment=Bibata Modern Classic in the Digitalis colours "
             f"(body {body}, edge {edge}); generated by palette/cursor.py\nInherits={SRC.name}\n")
         (tmp / ".complete").write_text(f"{time.time()}\n")
-        if dest.exists() and not built(name):  # a half-made leftover of that name: replace it
+        if dest.exists() and not built(name):  # a half-made one: replace it
             shutil.rmtree(dest, ignore_errors=True)
         try:
             tmp.rename(dest)
-        except OSError:                         # built meanwhile by another run: keep that one
+        except OSError:                         # another run built it: keep that one
             shutil.rmtree(tmp, ignore_errors=True)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -239,11 +253,43 @@ def build(body: str, edge: str, lo: str, hi: str) -> str:
     return name
 
 
+# Every name that Hyprland asks a theme for: those of the cursor-shape protocol, which apps use, and
+# those for its own borders and corners.
+HYPR_NAMES = """default context-menu help pointer progress wait cell crosshair text vertical-text alias copy move no-drop
+not-allowed grab grabbing e-resize n-resize ne-resize nw-resize s-resize se-resize sw-resize w-resize ew-resize ns-resize
+nesw-resize nwse-resize col-resize row-resize all-scroll zoom-in zoom-out dnd-ask all-resize
+left_ptr top_side bottom_side left_side right_side top_left_corner top_right_corner bottom_left_corner bottom_right_corner
+fleur""".split()
+HYPR = "hyprland"
 
-LIVE = ("left_ptr", "hand2", "xterm")       # in view while the custom slider moves: arrow, hand, text
-# every size the full theme has. Hyprland asks for 24 px times the scale rounded up (48 px at 1.25)
-# and takes the nearest there is: with only 24-32 px here the cursor shrank by a third for as long
-# as the slider moved, and jumped back when the full theme came
+
+def for_hyprland(name: str) -> str:
+    """Return the theme's name for Hyprland: a folder in it with only what Hyprland asks for.
+
+    Hyprland reads every file of a theme and of those it inherits, on the thread that draws the
+    screen. The 290 files of a whole theme with Bibata's take 36 ms, these 45 take 7 ms. Apps keep
+    the whole theme. If the folder can't be made, this returns the whole theme's name.
+    """
+    inside = ICONS / name / HYPR
+    if not (inside / "cursors").is_dir():
+        tmp = ICONS / name / f".{HYPR}.{os.getpid()}"
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            (tmp / "cursors").mkdir(parents=True)
+            for n in HYPR_NAMES:
+                if (ICONS / name / "cursors" / n).exists():
+                    os.symlink(f"../../cursors/{n}", tmp / "cursors" / n)
+            tmp.rename(inside)
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not (inside / "cursors").is_dir():             # another run made it
+                return name
+    return f"{name}/{HYPR}"
+
+
+LIVE = ("left_ptr", "hand2", "xterm")       # while the hue slider moves: arrow, hand, text
+# All sizes of the full theme. Hyprland takes the size nearest to 24 px times the scale, rounded up.
+# With fewer sizes here, the cursor would shrink while the slider moves.
 LIVE_SIZES = SIZES
 
 
@@ -251,11 +297,13 @@ _live_links: list[tuple[str, str]] | None = None
 
 
 def build_live(body: str, edge: str, lo: str, hi: str) -> str:
-    """The custom slider's cursor, while it moves: only the arrow, hand and text shapes (~2 ms, not
-    the full theme's ~300 ms; any other shape shows as the arrow). It inherits nothing: Hyprland
-    loads a theme and all it inherits on the compositor's thread, 50 ms with the full theme behind
-    it against 7 ms alone, and the full theme replaces it when the slider settles. Written to one
-    of two names in turn: Hyprland keeps a theme it has loaded by name."""
+    """Write the cursor for the hue slider while it moves, and return its name.
+
+    It has only the arrow, hand and text shapes, which takes about 2 ms and not 300. Any other shape
+    shows as the arrow. It inherits nothing: with the full theme behind it, Hyprland takes 50 ms to
+    load it on its main thread, and 7 ms without. Two names take turns, because Hyprland keeps a
+    theme that it has loaded by name.
+    """
     global _live_links
     mark = ICONS / f".{STABLE}-live"
     try:
@@ -269,7 +317,7 @@ def build_live(body: str, edge: str, lo: str, hi: str) -> str:
     rc = Recolour(body, edge, lo, hi)
     for f in LIVE:
         (dest / "cursors" / f).write_bytes(recolour_file(SRC / "cursors" / f, rc, LIVE_SIZES))
-    if _live_links is None:                         # their aliases (default, arrow, pointer, text, ...)
+    if _live_links is None:                         # their aliases: default, arrow, pointer, text
         _live_links = [(f.name, os.readlink(f)) for f in (SRC / "cursors").iterdir()
                        if f.is_symlink() and os.readlink(f) in LIVE]
     for alias, target in _live_links:
@@ -279,17 +327,20 @@ def build_live(body: str, edge: str, lo: str, hi: str) -> str:
     return name
 
 
-def link_current(name: str) -> None:
-    """Point the stable name (what apps started later read from XCURSOR_THEME) at this theme."""
+def link_current(name: str, pinned=()) -> None:
+    """Point the stable name, which later apps read from XCURSOR_THEME, at this theme, then prune.
+
+    pinned names themes that are kept, however long ago they were shown.
+    """
     try:
-        os.utime(ICONS / name)                  # shown now: prune keeps the most recently shown
+        os.utime(ICONS / name)                  # prune keeps those shown last
     except OSError:
         pass
     link = ICONS / STABLE
     if link.is_symlink() and os.readlink(link) == name:
         return
     if link.exists() and not link.is_symlink():
-        return                                  # someone's real theme of that name: leave it
+        return                                  # a real theme of that name: leave it
     tmp = ICONS / f".{STABLE}.{os.getpid()}"
     try:
         tmp.unlink()
@@ -297,14 +348,17 @@ def link_current(name: str) -> None:
         pass
     os.symlink(name, tmp)
     tmp.replace(link)
-    prune(keep=name)
+    prune(keep=name, pinned=pinned)
 
 
-def prune(keep: str) -> None:
-    """Keep `keep` and the KEEP-1 themes shown most recently before it; remove the rest, and what a
-    build killed half-way left behind (.Digitalis-Cursor-<hash>.<pid>, its process gone)."""
+def prune(keep: str, pinned=()) -> None:
+    """Remove all themes but `keep`, the `pinned` ones and the KEEP - 1 shown last before it.
+
+    Also remove what a killed build left (.Digitalis-Cursor-<hash>.<pid>). The built-in modes are
+    pinned, because a switch to a mode without its theme shows the old cursor until it is built.
+    """
     olds = sorted((d for d in ICONS.glob(f"{STABLE}-*") if d.is_dir() and not d.is_symlink() and d.name != keep
-                   and not d.name.startswith(f"{STABLE}-live")),
+                   and d.name not in pinned and not d.name.startswith(f"{STABLE}-live")),
                   key=lambda d: d.stat().st_mtime, reverse=True)
     for d in olds[KEEP - 1:]:
         shutil.rmtree(d, ignore_errors=True)

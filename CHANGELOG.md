@@ -3,6 +3,141 @@
 All notable changes to Digitalis. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.2.0] - 2026-12-24
+
+**Updating from 0.1.0**
+
+Run `git pull` in your Digitalis folder, then run `install/install.sh --dry-run`.
+Check the preview and run `install/install.sh` to add the new packages and links.
+[Log out and back in](docs/start/install.md#update) to start the updated desktop.
+
+If you skipped optional packages, add `--no-extras` to both installer commands.
+The installer now stops if `XDG_CONFIG_HOME` points anywhere other than `~/.config`.
+
+### Added
+
+- Three new wallpapers, which makes seven:
+  - **LiDAR · Descent**: a snowboarder on a mountain drawn in contour lines.
+  - **Circuit · Signal**: an endless circuit board, with the music running down its wires and through its chips.
+  - **Field · Solar Wind**: the Earth's magnetic field in a wind of particles.
+- Press `Super+Alt+W` to open the [wallpaper manager](docs/reference/wallpapers.md).
+  Drop in videos or 3D models, then hold `P` on a tile to see the wallpaper.
+  A file you add alone becomes the wallpaper once it's ready, if you stay on it.
+- Apply [effects](docs/reference/effects.md) to videos and models and adjust how strongly each effect responds to music.
+- Choose from 4 [cameras](docs/reference/wallpapers.md#cameras) for 3D models, including animated glTF files.
+  **Cinema** moves between 7 shots.
+- Stack up to 4 [layers](docs/reference/effects.md#layers) over scenes, videos or models.
+- Mix scenes, videos and models in a playlist.
+  With **Change on the beat** enabled, each scheduled change can wait up to 2 seconds for a kick drum.
+- Choose **UNDO** within 8 seconds to restore a library entry removed in the manager.
+  Closing the manager or removing another entry makes the removal permanent.
+- Use the [wallpaper commands](docs/reference/commands.md#wallpaper) to import files, run playlists and measure playback performance.
+- Press `Super+P` to choose what a [second screen](docs/guides/second-screen.md) shows.
+  Digitalis remembers the arrangement when you reconnect.
+- Set the second screen's resolution, refresh rate and scale with [`digitalis display`](docs/reference/commands.md#screens).
+- Move a window into the drop-down terminal with `` Super+Alt+` ``.
+- Add [your own reading and panel](docs/guides/extend.md) to the bar or extra controls to **MEDIA**.
+- Add [your own actions](docs/guides/extend.md#a-row-in-the-digitalis-menu) to the Digitalis menu.
+- `digitalis docs` opens these pages in your browser, in any mode's colour, with a search, and works offline.
+  Add words to search for them, as in `digitalis docs second screen`.
+- [`digitalis doctor`](docs/guides/troubleshooting.md#part-of-the-desktop-stops-working) says what is wrong with the desktop and which command repairs it.
+- In zsh, `Tab` completes `digitalis`: commands, modes, effects, layers, and your own videos, models and playlists.
+- `digitalis help --json` prints the commands for scripts, with what each one changes.
+- [Your first day](docs/start/first-day.md) has six things to try after the first login, and [At a glance](docs/start/features.md) lists everything else.
+- A [guide](docs/README.md) for each thing people ask for, from joining a network to playing on the fast graphics card, and
+  [one page for when something is wrong](docs/guides/troubleshooting.md).
+- `digitalis bar restart` starts the bar afresh, and `quick`, `hud`, `overview` and `zones` take `start`, `restart` and `stop` alike.
+- Rhythmbox follows the desktop mode and gains a volume slider beside the playback controls with [Alternative Toolbar](docs/guides/music.md#volume-slider).
+
+### Changed
+
+- **LiDAR · Descent** takes the place of Track · Powder. Where a setting or a playlist names the old one, the new one shows.
+- **Rain · Spectrum** is the wallpaper a new installation starts with, and the first in every list.
+  A wallpaper you have already chosen stays.
+- **LiDAR · City** is a new city: buildings with floors and lit windows, trees, signs, crossings, traffic and people, all of laser points.
+  They go up as the scan reaches them, its lines run across the walls, and the car is drawn in lines.
+- **LiDAR · Highway** is a new night drive: hills in scan lines, bends, bridges and tunnels, traffic with trails of light, and signs in the rain's letters.
+  Music lifts the land and lights the road, and the car drives faster.
+- **Rain · Equaliser** has 20 bars of letters, bass on the left. They stand on a wet floor that mirrors them, and their peaks fall as drops.
+  Without music, a slow swell passes along them.
+- **Rain · Spectrum** has a second, distant layer of rain, and sharper letters.
+- The falling text is in the colour of the mode all the way down, as it already was on the boot, login and lock screens. Its trails were grey.
+- `digitalis help` shows ten commands to start with, `digitalis help all` the rest and `digitalis help WORD` one of them.
+- A command, mode, scene, effect or game that is nearly right gets a suggestion.
+  So does what the desktop calls it: `digitalis mode` names `theme`.
+- The start-up check ends with what needs a look, such as the battery, and says that any key skips it.
+  The first three starts also name three shortcuts.
+- Notifications from Digitalis are headed by what they are about.
+- The Digitalis menu is nine rows that say what each thing is set to.
+  The choices are one level down, and typing still finds them from the first; Backspace goes back.
+- The cheat sheet has one row for each thing you can do, with all its keys: 72 rows for 120 shortcuts.
+  A row for several keys opens them by name, such as *Go to workspace 7* or *Swap with the window above*.
+- The System panel leaves out rows that have nothing to say, such as who uses a graphics card that is asleep.
+- The [reference](docs/README.md) is one page for each part, with what there is and its numbers, and why it's built that way at the end.
+  Its tables of shortcuts, commands, effects, settings and files come from the code.
+- Before you log out, restart or shut down, the Power menu names the apps that are open.
+- The Display panel shows the wallpaper scenes as pictures, in the mode's colour.
+- The Power panel starts with the battery and the time left, and keeps the lock and sleep times in one group.
+- `install.sh --dry-run` prints one complete list of what the installer would do.
+- The capture toolbar finds a newly installed `grim` or `wf-recorder` without a restart.
+- **BAT** shows a bolt while charging and a plug when plugged in and full or held at a charge limit.
+  The Power panel, the system console and the lock screen use the same marks.
+- [**CLAUDE**](docs/guides/claude.md) shows its last reading at login, asks Claude Code for a new one, then keeps it up to date.
+  Older readings show their age.
+- Readings on the bar are evenly spaced, and small changes in their figures no longer move their neighbours.
+- Move a window to a numbered workspace with `Super+Alt+1` through `Super+Alt+0` (previously `Super+Shift+1` through `Super+Shift+0`).
+  `0` selects workspace 10.
+- Use `Super+Alt+P` to keep a window's own size in its tile or fill the tile.
+  This action moved from `Super+P`.
+- New installations open both graphics cards by default.
+  A saved `igpu` setting still disables ports on the second graphics card (the discrete GPU).
+  To use those ports, run `digitalis gpus both`, then log out and back in.
+- When Mesa draws the desktop and the discrete GPU is NVIDIA, Digitalis edits installed games' launch options while Steam is closed.
+  It adds `prime-run` before `%command%` and keeps existing arguments.
+  To [opt out per game](docs/guides/games.md#keep-a-game-off-the-nvidia-card), run `digitalis games gpu off GAME`.
+- If a tray app or player stays open after `Super+Q` or `Alt+F4` closes its last window, Digitalis asks it to quit.
+  Use the [scratchpad](docs/guides/find-things.md#keep-a-terminal-or-a-window-at-hand) to keep playback going.
+- Scenes now have family names such as **LiDAR · City** and **Rain · Equaliser**.
+  Existing scene commands and saved choices still work.
+- `Super+Shift+W` cycles through the 5 scenes, then the last available video, model and playlist.
+- In full view, scenes target 60 fps when plugged in and 30 fps on battery, even in silence.
+- Files, Text Editor and Calculator now follow mode switches while open.
+  Custom hues use the nearest GNOME accent.
+- Press `Super+L` to lock the screen even when a virtual machine or remote desktop handles other shortcuts.
+- **Sleep** and the idle timer now wait for Hyprland to confirm the lock before requesting sleep.
+  [Closing the lid](docs/reference/lock.md#sleep) can still put the computer to sleep unlocked.
+- Locking stops a recording and drops a screenshot that isn't saved yet, but doesn't wait for either.
+- The bar asks for confirmation before disconnecting Wi-Fi, disconnecting a Bluetooth device or unloading an Ollama model.
+
+### Fixed
+
+- In the overview, a terminal that got bigger on another workspace is no longer half black.
+- The Digitalis lock screen discards unfinished password checks across sleep, so an earlier answer can't unlock the computer on waking.
+- If the lock screen stops responding, Digitalis tries a plain password screen before falling back to hyprlock.
+- GameMode leaves performance mode on if you turned it on yourself.
+- After you move the Digitalis folder, installing again repairs the links and keeps your backups intact.
+  The uninstaller also works when you start it through a symbolic link.
+- `Super+Q` quits a Flatpak app that stays in the tray without a window.
+- `digitalis wall layers` and `wall effect` refuse a layer that doesn't exist or doesn't fit a video or model, where they used to leave it out without a word.
+- An app folder that Digitalis can't write to no longer stops the installation or a mode switch.
+- A damaged `games.json` no longer returns games to the discrete GPU without warning.
+- The uninstaller restores your Claude Code status line and keeps a copy of `prime-run` while Steam games name it.
+- Steam's menus open without resize edges, so the pointer keeps its normal shape around them.
+- A program that connects to a widget and says nothing no longer holds up the shortcuts for the overview, tiling and capture.
+- If the menus fail to start, `menu.log` keeps the reason.
+- A part of the desktop that crashes is back after a second. It took up to half a minute.
+- A shortcut pressed while its program is still starting is no longer lost.
+- Every cursor name that apps, web pages and toolkits ask for has its own shape in the Digitalis theme, old X11 names included.
+- Steam stops drawing while its window is on another workspace or behind a fullscreen game.
+
+### Removed
+
+- The overview no longer uses `Shift+1` through `Shift+0` to move windows, so you can type those characters in a search.
+  Use `Alt+1` through `Alt+0` to move the highlighted window without following it.
+  Use `Alt+S` to send it to the scratchpad.
+
 ## [0.1.0] - 2026-12-12
 
 First public release, for Ubuntu 26.04 LTS and its Hyprland 0.53.
@@ -13,8 +148,8 @@ First public release, for Ubuntu 26.04 LTS and its Hyprland 0.53.
   built in OKLCH with every text pair checked for contrast (`palette/`).
 - Live wallpapers (LiDAR, Highway, Rain, Soundbar, Powder), played by the music.
 - A bar with panels for every readout, a system console, an overview, menus and a launcher, a cheat
-  sheet, a capture overlay for screenshots and recordings, an OSD, drag zones and edge resizing.
-- Lock screen and polkit prompt in the desktop's style, with hyprlock as the fallback.
+  sheet, a capture overlay for screenshots and recordings, a volume and brightness card, drag zones and edge resizing.
+- Lock screen and administrator password prompt in the desktop's style, with hyprlock as the fallback.
 - Boot splash, GRUB and login screen themes (opt-in: `install/install.sh --with-boot`).
 - Keyboard lighting for MSI MysticLight laptops (experimental).
 - `install/install.sh` (with `--dry-run`) and `install/uninstall.sh`, which takes out what the

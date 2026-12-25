@@ -617,7 +617,7 @@ def test_a_mesh_baked_again_for_a_model_that_went() -> None:
     try:
         import mesh
     except ImportError as e:
-        print(f"  a mesh baked again: skipped ({e})")
+        print(f"  skipped: a mesh baked again: {e}")
         return
     wrap, popen = L.wrap, subprocess.Popen
     for replaced in (True, False):

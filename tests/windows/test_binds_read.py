@@ -10,7 +10,7 @@ from common import binds as named  # noqa: E402  (facts has put widgets/ on the 
 
 
 def chord(bind: dict) -> str:
-    s = named.stroke({m for bit, m in named.MODS if bind["modmask"] & bit}, bind["key"])
+    s = named.pressed(bind)
     return "+".join([*s.mods, named.name(s.key).text])
 
 

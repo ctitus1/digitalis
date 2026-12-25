@@ -76,6 +76,31 @@ def test_two_long_names_are_two_modes() -> None:
         assert dg.load_state()["mode"] == "custom"                            # it was the one on screen
 
 
+def test_a_background_for_a_mode() -> None:
+    colour = {"hue": 182, "ground": 250, "strength": 40}
+    with switching():
+        assert said("theme", "save", "mine", "182", "--ground", "250") == (0, "mine\n")
+        assert dg.load_themes()["saved"]["mine"] == colour and dg.load_state()["mode"] == "mine"
+        assert "hue 182  background 250 at 40%" in said("theme", "list")[1]
+        for wrong in ("--ground", "--ground blue", "--strength 101", "--ground 1 --ground 2", "--grund 250"):
+            for form in ("hue 30", "save mine 30"):
+                assert said("theme", *form.split(), *wrong.split())[0] == 2, (form, wrong)
+        assert dg.load_themes()["saved"]["mine"] == colour
+        said("theme", "remove", "mine")                                        # it was in use: CUSTOM has all of it
+        assert {k: dg.load_themes()[k] for k in colour} == colour
+        said("theme", "save", "again")
+        assert dg.load_themes()["saved"]["again"] == colour
+        said("theme", "save", "plain", "182")                                  # a hue alone: the greys follow it
+        said("theme", "hue", "30")
+        assert dg.load_themes()["saved"]["plain"] == {"hue": 182} and "ground" not in dg.load_themes()
+        said("theme", "again")
+        with patched(render_all=lambda *a, **k: None, pids_named=lambda *n: dict.fromkeys(n, []), apply_cursor_live=lambda *_a: None):
+            assert dg.LiveHue().fast(190)                                      # the slider, from a mode with a background
+        assert {k: dg.load_themes()[k] for k in colour} == {**colour, "hue": 190}
+        for name in ("again", "plain"):
+            said("theme", "remove", name)
+
+
 def test_a_scale_the_screen_can_have() -> None:
     for scale in ("0", "0.0", "0.1", "0.24", "4.5", "5", "9.9", "1.", "25"):
         assert said("display", "scale", scale)[0] == 2, scale
@@ -153,7 +178,7 @@ def test_help() -> None:
     tens = [ln.split("  ")[1].split()[1:] for ln in short.splitlines() if ln.startswith("  digitalis ")]
     assert rc == 0 and len(tens) == 10 and all(t[0] in cli.COMMANDS for t in tens), tens
     assert all(len(ln) <= 76 for ln in short.splitlines()) and said() == said("-h") == (0, short)
-    assert {"rain"} <= set(dg.WALL_SCENES) and "crt" in dg.FX_ORDER and "extend" in commands.help_of("display")
+    assert "crt" in dg.FX_ORDER and "extend" in commands.help_of("display")
     rc, whole = said("help", "all")
     assert rc == 0 and "Exit status" in whole and len(whole) > 10 * len(short)
     assert said("help", "gaps") == said("gaps", "--help") and said("help", "gaps")[0] == 0

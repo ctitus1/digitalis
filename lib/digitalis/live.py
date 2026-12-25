@@ -17,13 +17,14 @@ import threading
 import time
 
 from .base import RUN, Fail
-from .proc import pids_named, sh, signal_pids, tell
+from .proc import elsewhere, pids_named, sh, signal_pids, tell
 from .hypr import hypr_ipc, in_hyprland
-from .state import DRIFT_MODE, fragment_lock, load_state, load_themes, save_themes, state_change, theme_lock
+from .state import DRIFT_MODE, fragment_lock, load_state, load_themes, save_themes, set_custom, state_change, theme_lock
 from .palette import bar_mode, load_palette, palette_builder
 from .looks import apply_cursor_live, gtk_looks, gtk_tool, interface_confirm, interface_now, interface_set
+from .own import Entry, entries
 from .render import PREVIEW_SRCS, render_all, write_held
-from .switch import THEMED_APPS, WIDGETS_THEMED, apply_mode, btop_reloads, hypr_colour_keywords, perf_keywords, reload_apps
+from .switch import WIDGETS_THEMED, apply_mode, btop_reloads, hypr_colour_keywords, perf_keywords, reload_apps, themed_apps
 
 from common.protocol import BAR_MODE
 
@@ -38,14 +39,6 @@ ADW_LIVE_S = 0.3          # between two changes of libadwaita's accent (adw_star
 GTK_LIVE_DEG = 10
 GTK_LIVE_S = 0.8
 GTK_LIVE_REST_S = 0.15
-# The templates that a running program reads again when signalled, with the process that does. While
-# the hue moves, only these are written, and only if that program runs. The others wait for the next
-# full switch: IRIDIUM would write 230 KB a second all day.
-LIVE_FILES = {"ghostty": "ghostty", "ghostty-pace.css": "ghostty", "ghostty-trail.glsl": "ghostty",
-              "kitty.conf": "kitty", "nvim-digitalis.lua": "nvim", "mako": "mako", "btop.theme": "btop",
-              "cava": "cava", "claude-theme.json": "claude"}
-
-
 MAKO_CARDS_S = 5.0        # between reloads of mako with a card up: each remakes it
 
 
@@ -58,6 +51,16 @@ def mako_cards() -> int:
            "ListNotifications", capture=True, timeout=1)
     m = re.match(r"aa\{sv\} (\d+)", r.stdout) if r and r.returncode == 0 else None
     return int(m.group(1)) if m else 1
+
+
+def follows_live(e: Entry) -> bool:
+    """Return whether a file is written for each step of a hue, while its program runs.
+
+    That is what a program watches or is signalled to read. The rest waits for the next full switch:
+    IRIDIUM would write 230 KB a second all day. So does a program that a command tells, except
+    mako, whose reloads are held back here.
+    """
+    return bool(e.app and e.reload) and (isinstance(e.reload, str) or "mako" in e.srcs)
 
 
 class LiveHue:
@@ -89,8 +92,8 @@ class LiveHue:
     def procs(self) -> dict[str, list[int]]:
         now = time.monotonic()
         if now - self.pids_at > 2:
-            self.pids, self.pids_at = pids_named(*THEMED_APPS, "mako", "claude"), now
-            self.btop = bool(self.pids["btop"]) and btop_reloads()
+            self.pids, self.pids_at = pids_named(*themed_apps()), now
+            self.btop = bool(self.pids.get("btop")) and btop_reloads()
         return self.pids
 
     def _ours(self) -> bool:
@@ -112,8 +115,12 @@ class LiveHue:
             if not mine or not self._ours():
                 return False
             th = load_themes(sure=True)
-            if th[self.key] != hue:
-                th[self.key] = hue
+            before = dict(th)
+            # From a mode of your own, the slider goes on with that mode's background.
+            if self.key == "hue" and (left := th["saved"].get(load_state(sure=True)["mode"])):
+                set_custom(th, left)
+            th[self.key] = hue
+            if th != before:
                 save_themes(th)
             with state_change() as st:
                 switched = st["mode"] != self.mode
@@ -122,6 +129,10 @@ class LiveHue:
             held: list = []
             ctx: dict = {}
             render_all(self.mode, quiet=True, only=PREVIEW_SRCS, live=True, held=held, ctx_out=ctx)
+            if elsewhere():
+                write_held(held)
+                self.fast_hue = hue
+                return True
             m = load_palette(sure=True)["mode"][self.mode]
             # The tab's words don't depend on the hue, and each change makes Waybar run a command.
             if switched:
@@ -158,13 +169,13 @@ class LiveHue:
         with theme_lock(wait=False) as mine:
             if not mine or not self._ours():
                 return False
-            if self.mode != DRIFT_MODE and load_state()["mode"] != self.mode:
-                # A mode was picked after the slider's last step. Leave the terminals in it.
+            if elsewhere() or self.mode != DRIFT_MODE and load_state()["mode"] != self.mode:
+                # Or a mode was picked after the slider's last step. Leave the terminals in it.
                 self.apps_hue, self.apps_at = hue, time.monotonic()
                 return True
             pids = self.procs()
             adw = self.adw_start()
-            only = {src for src, proc in LIVE_FILES.items() if pids.get(proc)}
+            only = {src for e in entries()[0] if follows_live(e) and pids.get(e.app) for src in e.srcs}
             # The wallpaper manager looks at its sheet each second, and draws its pictures in the
             # same accent.
             if (RUN / "wall-manager.pid").exists():
@@ -177,7 +188,7 @@ class LiveHue:
             # A reload makes mako fade its cards in again. With a card on the screen, reload only
             # every MAKO_CARDS_S.
             now = time.monotonic()
-            if pids["mako"] and (now - self.mako_at >= MAKO_CARDS_S or not mako_cards()):
+            if pids.get("mako") and (now - self.mako_at >= MAKO_CARDS_S or not mako_cards()):
                 sh("makoctl", "reload")
                 self.mako_at = now
             self.apps_hue, self.apps_at = hue, time.monotonic()

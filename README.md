@@ -8,7 +8,7 @@ Digitalis sets up Hyprland with a bar, menus, a window overview, a lock screen a
 you choose between the two when you log in.
 
 [Install](#-install) · [Requirements](#-requirements) · [Your first day](docs/start/first-day.md) · [All features](docs/start/features.md) ·
-[Docs](docs/README.md) · [v0.2.1](CHANGELOG.md)
+[Docs](docs/README.md) · [v0.3.0](CHANGELOG.md)
 
 <p align="center">
   <a href="https://github.com/ctitus1/digitalis/releases/download/v0.2.1/digitalis-film-1080p.mp4"><img src="docs/images/film.webp" alt="Watch the film: a laptop with an orange keyboard, its own wireframe turning on the screen" width="100%"></a>
@@ -23,8 +23,8 @@ you choose between the two when you log in.
 **Super+T** goes to the next mode: the bar, window borders, wallpaper, icons, terminals, Neovim and btop take its colour. Text already in the terminal
 changes too, unless a program printed it in a fixed 24-bit colour.
 
-There are <!--n:modes-->6<!--/n--> built-in modes: SODIUM is orange, RADIUM green, ARGON violet, NEON blue and LITHIUM pink. IRIDIUM cycles through
-the whole spectrum every 2 minutes.
+There are <!--n:modes-->6<!--/n--> built-in modes: <!--n:mode_colours-->SODIUM is orange, RADIUM green, ARGON purple, NEON blue and LITHIUM pink<!--/n-->. IRIDIUM cycles through the whole spectrum every 2 minutes.
+You can [mix your own](docs/guides/colour.md#mix-a-colour-of-your-own) from an accent and a background.
 
 <p align="center">
   <img src="docs/images/hue.avif" alt="The pointer drags a hue slider in the DISPLAY panel. The bar, an editor and a terminal take each colour it passes" width="100%">
@@ -170,9 +170,10 @@ the keyboard's flash memory. The picture is a drawing that uses the colours the 
 
 ## ◢ INSTALL
 
-These two commands download Digitalis and list every change the installer would make, without making any.
+This gets Git, which a new Ubuntu doesn't have, downloads Digitalis, and lists every change the installer would make, without making any.
 
 ```sh
+sudo apt install git
 git clone https://github.com/ctitus1/digitalis ~/digitalis
 ~/digitalis/install/install.sh --dry-run
 ```

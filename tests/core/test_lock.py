@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/lock.py lib/digitalis/guard.py config/hypr/scripts/
 """`digitalis lock` and `digitalis sleep`: a lock comes up whatever fails.
 
 Only then the machine sleeps. The lock screens are stand-ins that write down that they ran. Nothing

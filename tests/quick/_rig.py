@@ -41,12 +41,15 @@ def world(bus: bool = False, display: bool = True) -> Path:
         if need and shutil.which(exe) is None:
             print(f"skipped: no {exe}")
             raise SystemExit(0)
+    fonts = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "fonts"
     root = Path(tempfile.mkdtemp(prefix="dg-quick-"))
     atexit.register(shutil.rmtree, root, True)
     for k, d in (("XDG_CONFIG_HOME", "conf"), ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"),
                  ("XDG_RUNTIME_DIR", "run")):
         (root / d).mkdir(mode=0o700)
         os.environ[k] = str(root / d)
+    (root / "data/fonts").mkdir()                    # widths are measured with the installed ones
+    (root / "data/fonts/real").symlink_to(fonts)
     for k in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "AT_SPI_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS"):
         os.environ.pop(k, None)
     os.environ.update(DIGITALIS_REPO=str(REPO), DIGITALIS_NO_HOVER="1", GTK_A11Y="none", NO_AT_BRIDGE="1",

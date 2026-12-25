@@ -79,14 +79,21 @@ check("no ripple, no light", fx.layer("keys", 5.0, 0.03) == [(0.0, 0.0, 0.0)] * 
 
 # the speed slider moved ten minutes in, a key's ripple still out: effect time goes on from where it
 # is. It was reckoned anew from the start, and a ripple born minutes in its future ended the
-# lighting
+# lighting.
+#
+# The clock moves only here, or the time that writing the settings takes would be a jump.
+clock = [100.0]
+real_clock = kbd.time.monotonic
+kbd.time = type("time", (), {**vars(kbd.time), "monotonic": staticmethod(lambda: clock[0])})
 for to in (0, 25, 50, 100):
     speed(50)
     fx = kbd.Effects("flow+keys")
     fx.colors(600.0)
+    clock[0] += 0.01
     fx.press("p3")
     before = fx.colors(600.01, 0.01)
     speed(to)
+    clock[0] += 0.001
     fx.reload()
     try:
         after = fx.colors(600.011, 0.001)
@@ -100,9 +107,6 @@ for to in (0, 25, 50, 100):
 
 # a key pressed with the board at rest (the last frame up to a second old), and the slider moved
 # right after
-clock = [100.0]
-real_clock = kbd.time.monotonic
-kbd.time = type("time", (), {**vars(kbd.time), "monotonic": staticmethod(lambda: clock[0])})
 speed(100)
 fx = kbd.Effects("keys")
 fx.colors(50.0)

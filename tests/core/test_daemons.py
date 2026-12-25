@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/residents.py lib/digitalis/proc.py lib/digitalis/services.py lib/digitalis/menus.py
 """Starting the resident processes, telling them from other programs, and asking the menus.
 
 The only processes started are short sleeps of this test.
@@ -7,6 +8,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import pwd
 import shutil
 import signal
 import socket
@@ -32,9 +34,29 @@ def test_a_name_of_any_bytes() -> None:
                          stdout=subprocess.PIPE)
     p.stdout.readline()
     try:
-        code = f"from digitalis.proc import pids_named; import os; assert os.getpid() in pids_named({os.path.basename(sys.executable)!r}).popitem()[1]"
+        code = f"from digitalis import proc; proc.elsewhere = lambda: False; from digitalis.proc import pids_named; import os; assert os.getpid() in pids_named({os.path.basename(sys.executable)!r}).popitem()[1]"
         got = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(dg.REPO / "lib")}, capture_output=True, text=True)
         assert got.returncode == 0, got.stderr
+    finally:
+        p.kill()
+        p.wait()
+
+
+def test_a_try_in_another_home_finds_nobody() -> None:
+    """The programs of the real desktop have the same names, and a try mustn't signal them."""
+    script = root / "tried.py"
+    script.write_text("open('/proc/self/comm', 'w').write('tried-app'); print(1, flush=True); import time; time.sleep(60)")
+    p = subprocess.Popen([sys.executable, str(script), "--ready"], stdout=subprocess.PIPE)
+    p.stdout.readline()
+    code = ("from digitalis import proc\n"
+            "print(proc.elsewhere(), len(proc.pids_named('tried-app')['tried-app']), len(proc.script_pids('tried', '--ready')))")
+    home, run_dir = pwd.getpwuid(os.getuid()).pw_dir, f"/run/user/{os.getuid()}"
+    boxed = os.stat("/proc/self/ns/pid").st_ino != dg.HOST_PIDS
+    try:
+        for h, r, tried in ((home, run_dir, False), (str(root / "home"), run_dir, True), (home, str(root / "run"), os.path.isdir(run_dir))):
+            env = {**os.environ, "PYTHONPATH": str(dg.REPO / "lib"), "HOME": h, "XDG_RUNTIME_DIR": r}
+            got = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+            assert got.stdout.split() == (["True", "0", "0"] if tried and not boxed else ["False", "1", "1"]), (h, r, got)
     finally:
         p.kill()
         p.wait()
@@ -52,7 +74,7 @@ def test_not_one_in_a_box() -> None:
         return
     script = root / "boxed.py"
     script.write_text("import time; open('/proc/self/comm', 'w').write('boxed-app'); print(1, flush=True); time.sleep(60)")
-    code = ("from digitalis.proc import pids_named, script_pids\n"
+    code = ("from digitalis import proc\nfrom digitalis.proc import pids_named, script_pids\nproc.elsewhere = lambda: False\n"
             "print(len(script_pids('boxed', '--ready')), len(pids_named('boxed-app')['boxed-app']))")
     for box, count in (([], "1 1"), (["/usr/bin/bwrap", "--unshare-pid", "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc"], "0 1")):
         p = subprocess.Popen([*box, sys.executable, str(script), "--ready"], stdout=subprocess.PIPE)
@@ -165,6 +187,22 @@ def test_a_key_right_after_a_start() -> None:
         path.unlink()
         dg.cmd_quick(["audio"])                      # nobody there, and nobody coming
         assert len(starts) == 1
+
+        # The watch starts it between the look and the start: the key still gets through.
+        def watch_was_first(*_cmd, **_k) -> bool:
+            threads.append(threading.Thread(target=listen))
+            threads[0].start()
+            return False
+        threads: list[threading.Thread] = []
+        dg.start_daemon = watch_was_first
+        heard.clear()
+        real_starting, dg.starting = dg.starting, lambda _name: bool(threads)
+        try:
+            dg.cmd_quick(["audio"])
+        finally:
+            dg.starting = real_starting
+        threads[0].join()
+        assert heard == [b"toggle audio"], heard
     finally:
         dg.start_daemon = real
         for name in ("quick.sock", "quick.lock", "quick.off"):

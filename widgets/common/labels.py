@@ -7,6 +7,8 @@ all of them.
 from __future__ import annotations
 
 import math
+import os
+import re
 import sys
 import threading
 from collections import namedtuple
@@ -62,6 +64,12 @@ WALL_WORDS = {"effect": "look", "fx": "look", "effects": "looks", "videos": "fee
 SCENE_IDS = tuple(s[0] for s in SCENES)
 WALL_IDS = (*SCENE_IDS, "feed", "mesh", "reel")
 WALLS = tuple((i, f"{f}{SEP}{v}") for i, f, v in SCENES)          # (id, name)
+# The words after `digitalis wall` that are commands. With the names above, they are what a scene of
+# the user's own can't be called.
+WALL_COMMANDS = ("on", "off", "start", "stop", "toggle", "cycle", "restart", "scene", "list", "manage", "add", "scan", "retry", "thumbs",
+                 "rename", "remove", "rm", "layers", "status", "setup", "bench", "check", "look", "rig", *WALL_WORDS)
+# The user's own effects, layers and scenes, one file each (widgets/wall/lookmeta.py).
+OWN_LOOKS = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "digitalis" / "wall" / "looks"
 # The cameras of a model, and the ways that a playlist goes to its next item.
 RIGS = (("still", "Still"), ("orbit", "Orbit"), ("drift", "Drift"), ("cinema", "Cinema"))
 TRANSITIONS = (("cut", "Cut"), ("fade", "Fade"), ("slant", "Slant"), ("glitch", "Glitch"))
@@ -107,24 +115,76 @@ KBD_ABOUT = {
 }
 
 
+_HEAD = re.compile(r"^[ \t]*//!\s*(look|role)[ \t]+(\S+)", re.M)
+
+
+def look_head(path: Path) -> tuple[str, str]:
+    """Return an effect file's (ID, role) from two lines of its header, however broken the rest is."""
+    try:
+        said = dict(_HEAD.findall(path.read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        said = {}
+    return said.get("look", path.stem.lower()).strip("'\""), said.get("role", "base").strip("'\"")
+
+
+def own_scene_ids() -> tuple[str, ...]:
+    """Return the IDs of the user's own scenes, also of one with a mistake in it.
+
+    Every key press checks the saved wallpaper with this, so it doesn't load lookmeta (10 ms).
+    """
+    try:
+        files = sorted(OWN_LOOKS.glob("*.glsl"))
+    except OSError:
+        return ()
+    ids = (sid for sid, role in map(look_head, files) if role == "scene")
+    return tuple(dict.fromkeys(i for i in ids if not taken(i)))
+
+
+def taken(sid: str) -> bool:
+    """Return whether a scene of the user's own can't have this ID, because `digitalis wall` has it."""
+    return sid in WALL_IDS or sid in WALL_ALIASES or sid in WALL_RETIRED or sid in WALL_COMMANDS
+
+
+def scene_ids(broken: bool = True) -> tuple[str, ...]:
+    """Return every scene in the order of Super+Shift+W: the built-in ones, then the user's.
+
+    With `broken` False, those whose header has a mistake are left out: stepping through goes past them.
+    """
+    return (*SCENE_IDS, *(sid for sid in own_scene_ids() if broken or not own_scene(sid).error))
+
+
+def scenes() -> tuple[tuple[str, str, str], ...]:
+    """Return SCENES and the user's own. Those have no family, only a name."""
+    return (*SCENES, *((sid, "", scene_name(sid)) for sid in own_scene_ids()))
+
+
+def own_scene(sid: str):
+    """Return the header of a scene of the user's own (lookmeta.LookMeta), or None."""
+    return lookmeta().scenes().get(sid) if sid in own_scene_ids() else None
+
+
 def wall_id(word: str) -> str:
     """Return the ID for a typed or saved word (an ID or an alias, in any case), or ""."""
     w = str(word).strip().lower()
     w = WALL_RETIRED.get(w) or WALL_ALIASES.get(w, w)
-    return w if w in WALL_IDS else ""
+    return w if w in WALL_IDS or w in own_scene_ids() else ""
 
 
 def scene_name(sid: str, caps: bool = False) -> str:
     """Return 'Rain · Spectrum' for 'rain', and an unknown ID as it is."""
-    name = dict(WALLS).get(sid, sid)
+    name = dict(WALLS).get(sid) or getattr(own_scene(sid), "name", sid)
     return name.upper() if caps else name
+
+
+def scene_about(sid: str) -> str:
+    return SCENE_ABOUT[sid] if sid in SCENE_ABOUT else getattr(own_scene(sid), "about", "")
 
 
 _meta = None                                  # widgets/wall/lookmeta.py, loaded at the first use
 _meta_lock = threading.Lock()
 
 
-def _lookmeta():
+def lookmeta():
     """Return the module that reads the files of the effects, widgets/wall/lookmeta.py.
 
     The wallpaper and its manager have it loaded already. Others load it by its path. Never write
@@ -155,7 +215,7 @@ def look_name(look: str, layer: bool = False) -> str:
     if not layer and key in ("cycle", "shuffle"):
         return key.capitalize()
     try:
-        meta = _lookmeta()
+        meta = lookmeta()
         found = meta.layers() if layer else meta.looks()
         if (m := found.get(key)) and m.name and not m.error:
             return m.name
@@ -226,6 +286,10 @@ def state_item(st: dict) -> dict:
         item["layers"] = [x for x in ids if isinstance(x, str)]
         if isinstance(over, dict) and isinstance(over.get("params"), dict):
             item["params"] = over["params"]
+    # A scene of the user's own has settings too, under its ID as a layer's are.
+    own = st.get("wall_scenes")
+    if isinstance(own, dict) and isinstance(own.get(w), dict):
+        item["params"] = {**item.get("params", {}), w: own[w]}
     return item
 
 

@@ -321,7 +321,7 @@ def cmd_lock(_: list[str]) -> None:
             elif now is False or now is None and not in_hyprland():    # nobody to ask
                 free_keys()                        # not at every end: Super+L may have been pressed again
                 notify("The screen is not locked" if now is False else "The screen may not be locked",
-                       "Don't leave it yet. Press Super+L again. If it still won't lock, save your work and log out."
+                       "Don't leave it yet. Lock it again. If it still won't lock, save your work and log out."
                        + ("\nlock.log has the details." if log is not None else ""),
                        urgency="critical", tag="digitalis-lock", subject="Lock screen")
                 return
@@ -523,10 +523,10 @@ def cmd_sleep(_: list[str]) -> None:
 
 def not_asleep(why: str) -> None:
     notify("The computer is still awake",
-           "The lock couldn't be confirmed, so it didn't sleep.\nBefore you leave, press Super+L and see that it locks.",
+           "The lock couldn't be confirmed, so it didn't sleep.\nBefore you leave, lock it and see that it does.",
            urgency="critical", tag="digitalis-lock", subject="Lock screen")
     raise Fail("The computer is still awake, because the lock couldn't be confirmed.\n"
-               f"  Before you leave, press Super+L and see that it locks.\n  Reason: {why}\n  Log: {RUN / 'lock.log'}")
+               f"  Before you leave, lock it and see that it does.\n  Reason: {why}\n  Log: {RUN / 'lock.log'}")
 
 
 def ask_sleep() -> None:

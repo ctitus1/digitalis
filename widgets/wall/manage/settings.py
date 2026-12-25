@@ -32,7 +32,7 @@ class Settings:
         """
         cur = labels.state_item(self.st)
         if kind == "scene":                         # all scenes share their layers
-            scenes = labels.state_item({"wall": key, "wall_layers": self.st.get("wall_layers")})
+            scenes = labels.state_item({"wall": key, "wall_layers": self.st.get("wall_layers"), "wall_scenes": self.st.get("wall_scenes")})
             item = {"kind": "scene", "scene": key}
             if L.layers("scene"):
                 item |= {"layers": list(scenes.get("layers") or []), "params": dict(scenes.get("params") or {})}
@@ -89,7 +89,7 @@ class Settings:
         kind = TAB_KIND[tab]
         e = self.entry(kind, key)
         return (tab, key, e.get("state"), e.get("stage"), round(float(e.get("p") or 0), 2), e.get("name"),
-                tuple((k, r["name"], r.get("token")) for k, r in self.lib.get("reels", {}).items()), self.made(kind, key))
+                tuple((k, r["name"], r.get("token")) for k, r in self.lib.get("reels", {}).items()), self.made(kind, key), self.own_sig, *self.own_faults.values())
 
     def build_settings(self) -> None:
         """Rebuild the settings pane for the selection, and show the effects for the same import.
@@ -222,10 +222,18 @@ class Settings:
             self.insp.append(view)
             self.hero_view = view
             self.pics.get(str(p), 1, view.set_strip, tint=True, lift=True)       # as on its tile
-        self.insp.append(lbl(labels.SCENE_ABOUT.get(sid, ""), "wm-about", wrap=True))
+        if about := labels.scene_about(sid):
+            self.insp.append(lbl(about, "wm-about", wrap=True))
+        if (mine := labels.own_scene(sid)) is not None:
+            if err := self.wrong(mine):
+                self.insp.append(lbl(f"It can't be drawn. {err}", "wm-meta bad", wrap=True))
+                self.details([str(mine.path)])
+                return
+            self.section("Settings", self.cost(mine), reset=self.reset_button(sid, mine.name, mine))
+            self.param_rows(mine)
         self.layers_block("scene")
         aliases = [a for a, i in labels.WALL_ALIASES.items() if i == sid]
-        self.details([f"digitalis wall {sid}" + (f"  (also {', '.join(aliases)})" if aliases else "")])
+        self.details([f"digitalis wall {sid}" + (f"  (also {', '.join(aliases)})" if aliases else ""), *([str(mine.path)] if mine else [])])
         self.acts()
 
     def inspect_media(self, kind: str, key: str) -> None:
@@ -394,7 +402,7 @@ class Settings:
         name = getattr(meta, "name", "") or meta.id
         self.section(name, self.cost(meta), reset=self.reset_button(meta.id, name, meta))
         self.insp.get_last_child().add_css_class("first")
-        err = getattr(meta, "error", "")
+        err = self.wrong(meta)
         about = f"This effect's file can't be used: {err}" if err else getattr(meta, "about", "")
         if about:
             self.insp.append(lbl(about, "wm-meta bad" if err else "wm-about", wrap=True))
@@ -544,7 +552,7 @@ class Settings:
             return
         base = self.base_of(self.edit)
         on = [x for x in self.edit.get("layers") or [] if x in lay]
-        fits = {lid: m for lid, m in lay.items() if not getattr(m, "error", "") and L.stackable(m, base, kind)}
+        fits = {lid: m for lid, m in lay.items() if not self.wrong(m) and L.stackable(m, base, kind)}
         on = [x for x in on if x in fits]           # others aren't drawn, so they don't count
         most = L.max_layers()
         self.section(labels.LAYERS, f"{len(on)} of {most}" if on else "over the scene" if kind == "scene" else "over the effect")

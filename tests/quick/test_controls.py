@@ -155,7 +155,9 @@ def test_the_limits() -> None:
 
 
 def test_where_a_model_is_and_the_keyboards_place() -> None:
+    os.environ["OLLAMA_HOST"] = "127.0.0.1:9"          # the panel has its models only where there is an Ollama
     p = ai.AI(App())
+    del os.environ["OLLAMA_HOST"]
     win = ai.Gtk.Window(child=p.box)
     p.has_claude = False
     d = {"up": True, "count": 3, "loaded": [{"name": n, "size_vram": v} for n, v in (("a", 2**30), ("b", 0), ("c", None))]}

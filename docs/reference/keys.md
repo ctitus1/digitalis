@@ -22,13 +22,13 @@ Further down are the [mouse and touchpad](#mouse-and-touchpad), and the keys tha
 | `Super+B` | Web browser |
 | `Super+Tab` | Overview: every window on this workspace |
 | `Super+V` | Clipboard history |
-| `Super+.` | Emoji |
+| `Super+.` or `Super+Shift+E` | Emoji |
 | `Super+A` | Sound panel |
 | `Super+D` | System console |
 | `Super+M` | Window options |
 | `Super+Z` | Bar over a fullscreen window |
 | `Ctrl+Shift+Esc` | Task manager (btop) |
-| `Super+/` | This cheat sheet |
+| `Super+/` or `Super+F1` | This cheat sheet |
 | `Super+N` | Clear all notifications |
 | `Super+Shift+N` | Bring back the last notification |
 <!-- /facts -->
@@ -68,7 +68,7 @@ performance mode the effect waits until that ends.
 | `Super+Shift+Left`, `Right`, `Up`, `Down` | Snap to a half: same arrow again to maximise |
 | `Super+Alt+Left`, `Right`, `Up`, `Down` | Swap with the window that way |
 | `Super+Ctrl+Left`, `Right`, `Up`, `Down` | Resize the window |
-| `Super+=` | Even out the tiles |
+| `Super+=` or `Super+Ctrl+E` | Even out the tiles |
 | `Super+J` | Flip the split: side by side or stacked |
 | `Alt+Tab` | Next window |
 | `Alt+Shift+Tab` | Previous window |
@@ -154,6 +154,18 @@ are for the built-in screen.
 | `Previous` | Previous track |
 | `Stop` | Stop playback |
 <!-- /facts -->
+
+## Without the key
+
+Every shortcut has a command that does the same, for a menu row, a script or another key. In `~/digitalis`, this names it, with the line that takes the
+key off and the other keys for the same thing:
+
+```sh
+python3 tools/docs json keys super+t
+```
+
+Most are commands of [`digitalis`](commands.md). The two for notifications are `makoctl dismiss --all`, which clears them, and `makoctl restore`, which
+brings the last one back. Only dragging windows about needs the mouse.
 
 ## Mouse and touchpad
 

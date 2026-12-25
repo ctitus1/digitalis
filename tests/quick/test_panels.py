@@ -10,7 +10,7 @@ from _rig import App, panels, run, spin, world
 world()
 audio, display, ui, base, hover = (panels(m) for m in ("audio", "display", "ui", "base", "hover"))
 from common import labels  # noqa: E402
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
 
 
 def test_the_reason_in_words() -> None:
@@ -54,6 +54,33 @@ def test_a_colour_without_a_name() -> None:
     p.name_entry.set_text("teal")
     p.save()
     assert len(ran) == 1
+
+
+def test_a_background_of_its_own_is_kept() -> None:
+    """The card names it, and SAVE takes it along. Without one, there is no row for it."""
+    p = display.Display(App())
+    display.THEMES.parent.mkdir(parents=True, exist_ok=True)
+    ran, real = [], (display.bg, display.run, display.state)
+    display.bg, display.run = lambda fn, done=None: fn(), lambda *cmd: ran.append(cmd[1:]) or (True, "")
+    try:
+        for entry, said in (({"hue": 182, "ground": 250, "strength": 70}, ("--ground", "250", "--strength", "70")), ({"hue": 182}, ())):
+            display.THEMES.write_text(json.dumps({"saved": {"lagoon": entry}}))
+            display.state = lambda: {**real[2](), "mode": "lagoon"}
+            p.refresh()
+            assert p.ground_row.get_visible() == bool(said)
+            p.name_entry.set_text("mine")
+            p.save()
+            assert ran.pop() == ("theme", "save", "mine", "182", *said)
+    finally:
+        display.bg, display.run, display.state = real
+        display.THEMES.unlink()
+
+
+def test_each_option_has_one_button() -> None:
+    for n in range(1, 11):
+        seg = ui.Seg([(str(i), str(i)) for i in range(n)], print, per_row=3)
+        rows = [[b.get_child().get_label() for b in strip] for strip in seg]
+        assert sum(rows, []) == list(seg.btns) == [str(i) for i in range(n)] and all(len(r) <= 3 for r in rows), rows
 
 
 def test_the_scenes_are_pictures() -> None:
@@ -129,6 +156,23 @@ def test_a_card_that_closed_unheard() -> None:
         h.read_covers()
         h.look_around(0.0)
         assert not h.covered["eDP-1"] and not h.covers_due
+    finally:
+        hover.hypr = kept
+
+
+def test_a_card_closing_while_the_panels_start() -> None:
+    """What the first list has was there before, so it doesn't close a panel. What comes later does."""
+    closed, app, up = [], App(), [{"namespace": "digitalis-menu"}]
+    app.close = lambda: closed.append(True)
+    h = hover.Hover(app)
+    kept, hover.hypr = hover.hypr, lambda _what: json.dumps({"eDP-1": {"levels": {"3": up}}})
+    try:
+        for there, want in ((True, 0), (False, 0), (True, 1)):
+            up[:] = [{"namespace": "digitalis-menu"}] if there else []
+            h.read_covers()
+            while GLib.MainContext.default().iteration(False):
+                pass
+            assert len(closed) == want, (there, closed)
     finally:
         hover.hypr = kept
 

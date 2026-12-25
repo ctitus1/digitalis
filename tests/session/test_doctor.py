@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/doctor.py lib/digitalis/services.py lib/digitalis/residents.py tools/dev
 """`digitalis doctor` on a desktop that is well, then with eleven faults made one after another. Each time it names that
 one alone, and its command repairs it. In between, `tools/dev reload` loads the changed file."""
 import fcntl
@@ -24,6 +25,8 @@ for f in tomllib.loads((tree / "templates/manifest.toml").read_text())["file"]:
         path.symlink_to(tree / f["to"])
 script(SAY / "bin/dpkg-query", '#!/bin/sh\nshift 2\nfor p; do grep -qx "$p" /run/box/gone 2>/dev/null || echo "installed $p"; done\n')
 script(SAY / "bin/sudo", '#!/bin/sh\necho "$*" >> /run/box/sudo\nrm /run/box/gone\n')
+# The box's own copies of some files would be edits of the checkout, which the doctor mentions (tests/core/test_doctor.py).
+script(SAY / "bin/git", "#!/bin/sh\nexit 1\n")
 # Someone who opens the file at that line and puts it right.
 script(SAY / "bin/nano", '#!/bin/sh\necho "$1" >> /run/box/nano\nfor f; do :; done\ncp "/run/box/right/$(basename "$f")" "$f"\n')
 (SAY / "right").mkdir()

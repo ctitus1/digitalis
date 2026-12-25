@@ -605,8 +605,7 @@ class Snap(Gtk.Application):
     def open(self, kind: str, area: str) -> None:
         t0 = time.perf_counter()
         if not self.layer:
-            notify("The capture toolbar can't open here", "Shift+Print Screen still takes the whole screen, "
-                   "and Super+Print Screen the window.", urgency="critical")
+            notify("The capture toolbar can't open here", "The keys for the whole screen and for the window still work.", urgency="critical")
             return
         look_for(self.tools)
         if not self.tools.get("grim"):
@@ -1315,7 +1314,7 @@ class Snap(Gtk.Application):
             # that.
             if not aw.get("address") or (not shown and aw["address"] not in
                                          {w["addr"] for w in visible_windows(hj("clients") or [], mons)}):
-                notify("No window to capture", f"{'Press Esc, click one' if shown else 'Click one'}, then press Super+Print Screen.")
+                notify("No window to capture", f"{'Press Esc, click one' if shown else 'Click one'}, then try again.")
                 return
             name = next((m["name"] for m in mons if m.get("id") == aw.get("monitor")), None)
             f = next((f for f in frames if f.name == name), frames[0])
@@ -1335,7 +1334,7 @@ class Snap(Gtk.Application):
             x, y = max(0, round((ax - f.x) * k)), max(0, round((ay - f.y) * k))
             w, h = min(f.pw, round((ax + aw_ - f.x) * k)) - x, min(f.ph, round((ay + ah - f.y) * k)) - y
             if w < 2 or h < 2:
-                notify("That window is off the screen", "Bring it into view, then press Super+Print Screen.")
+                notify("That window is off the screen", "Bring it into view, then try again.")
                 return
         if shot != self.shots:
             return                               # a later request replaces this one

@@ -68,6 +68,8 @@ wf-recorder
 # everyday desktop: a video player (GNOME's default for video files), and wtype so the emoji
 # picker (Super+.) types the emoji as well as copying it
 showtime
+# H.264 for it and for other players: Ubuntu comes without, and recordings (widgets/snap) are H.264
+gstreamer1.0-libav
 wtype
 # digitalis widgets (GL wallpaper, system console, polkit agent, lock screen). The typelibs are
 # listed one by one: the layer-shell ones depend on nothing, and on a desktop without GNOME Shell

@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 
@@ -43,8 +44,8 @@ def menu_tell(word: str) -> bool:
         os.close(fd)
 
 
-def service(name: str, verb: str = "start", args: tuple[str, ...] | None = None) -> None:
-    """Start, stop or restart a program of services.py.
+def service(name: str, verb: str = "start", args: tuple[str, ...] | None = None) -> bool | None:
+    """Start, stop or restart a program of services.py. False: it ran already, or another call is starting it.
 
     A start does nothing if it runs. After a stop, the session's watch leaves it stopped until a
     start. A program with a start function of its own can only be started here, without `args`. A
@@ -63,8 +64,18 @@ def service(name: str, verb: str = "start", args: tuple[str, ...] | None = None)
     if verb in ("stop", "restart") and not stop_all(name, s.stop_wait) and (pid := starting_pid(name, 5.0)):
         stop_proc(pid, s.stop_wait)
     if verb != "stop":
-        start_daemon(name, sys.executable, str(REPO / s.script), *(s.args if args is None else args),
-                     env=widget_env() if s.draws else None, log=RUN / f"{name}.log")
+        return start_daemon(name, sys.executable, str(REPO / s.script), *(s.args if args is None else args),
+                            env=widget_env() if s.draws else None, log=RUN / f"{name}.log")
+    return None
+
+
+def tell_or_start(name: str, tell_it: Callable[[], bool], args: tuple[str, ...]) -> None:
+    """Tell a program what a key asks for, or start it with `args`, which do the same.
+
+    The session's watch can start it in between. It then has none of `args`, so tell it after all.
+    """
+    if not once_started(name, tell_it) and service(name, "start", args) is False:
+        once_started(name, tell_it)
 
 
 VERBS = ("start", "restart", "stop")
@@ -92,8 +103,8 @@ def cmd_overview(args: list[str]) -> None:
         service("overview", want)
     elif want == "close":
         send_word("overview", want)
-    elif not once_started("overview", lambda: send_word("overview", want)):
-        service("overview", "start", ("--show",))
+    else:
+        tell_or_start("overview", lambda: send_word("overview", want), ("--show",))
 
 
 QUICK_PANELS = (*PANEL_NAMES, "local")       # local: the user's own, ~/.config/digitalis/quick.local.py
@@ -114,8 +125,8 @@ def cmd_quick(args: list[str]) -> None:
         quick_close()
     elif want == "hush":
         send_word("quick", f"hush {args[1] if len(args) > 1 else ''}")
-    elif not once_started("quick", lambda: send_word("quick", f"toggle {want}")):
-        service("quick", "start", ("--open", want))
+    else:
+        tell_or_start("quick", lambda: send_word("quick", f"toggle {want}"), ("--open", want))
 
 
 def cmd_hud(args: list[str]) -> None:
@@ -124,8 +135,32 @@ def cmd_hud(args: list[str]) -> None:
         usage("hud")
     if args:
         service("hud", args[0])
-    elif not once_started("hud", lambda: tell("hud", signal.SIGUSR1)):
-        service("hud", "start", ())
+    else:
+        tell_or_start("hud", lambda: tell("hud", signal.SIGUSR1), ())
+
+
+# How long `digitalis modal release` waits for a program to let go. A layer does so with its next
+# frame, and that took up to 0.9 s on a busy computer.
+LET_GO_S = 2.0
+
+
+def holders_since(asked: int) -> list[int]:
+    """Return the processes that have held the keyboard since before `asked`, on the monotonic clock in ns.
+
+    The name of a record has the process's start time, because a PID is used again. A record that is
+    newer belongs to a menu that has just opened.
+    """
+    held = []
+    for f in (RUN / "modal.d").glob("[0-9]*"):
+        with contextlib.suppress(ValueError, OSError, IndexError):
+            pid, _, start = f.name.partition(".")
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            if int(pid) == os.getpid() or stat[stat.rindex(")") + 2:].split()[19] != start:
+                continue
+            since = (f.read_text().splitlines()[1:] or ["0"])[0].split()[0]
+            if int(since) < asked and not gone(int(pid)):
+                held.append(int(pid))
+    return held
 
 
 def cmd_modal(args: list[str]) -> None:
@@ -141,9 +176,7 @@ def cmd_modal(args: list[str]) -> None:
     if want == "release":
         # 1. Ask every holder to release the keyboard: a notice in modal.d, then each program's own
         #    word, for one that doesn't follow the notices.
-        # 2. End a process that still holds it after 0.5 s, with SIGKILL if its main loop hangs.
-        #    The name of a record has the process's start time, because a PID is used again. A
-        #    record that is newer than the notice belongs to a menu that has just opened.
+        # 2. End a process that still holds it after LET_GO_S, with SIGKILL if its main loop hangs.
         asked = time.monotonic_ns()                  # the clock of the records
         with contextlib.suppress(OSError):
             notice = RUN / "modal.d" / ".release"
@@ -152,17 +185,11 @@ def cmd_modal(args: list[str]) -> None:
         menu_tell("close")
         quick_close()
         sh(str(CONF / "hypr" / "scripts" / "dg.sh"), "overview", "close", timeout=2)
-        time.sleep(0.5)
-        for f in (RUN / "modal.d").glob("[0-9]*"):
-            with contextlib.suppress(ValueError, OSError, IndexError):
-                pid, _, start = f.name.partition(".")
-                stat = Path(f"/proc/{pid}/stat").read_text()
-                if int(pid) == os.getpid() or stat[stat.rindex(")") + 2:].split()[19] != start:
-                    continue
-                since = (f.read_text().splitlines()[1:] or ["0"])[0].split()[0]
-                if int(since) < asked and not gone(int(pid)):
-                    print(f"digitalis: Process {pid} didn't let go of the keyboard, so it's being stopped.", file=sys.stderr)
-                    stop_proc(int(pid), timeout=1.0)
+        while (held := holders_since(asked)) and time.monotonic_ns() - asked < LET_GO_S * 1e9:
+            time.sleep(0.05)
+        for pid in held:
+            print(f"digitalis: Process {pid} didn't let go of the keyboard, so it's being stopped.", file=sys.stderr)
+            stop_proc(pid, timeout=1.0)
         sh(sys.executable, str(script), "sync", timeout=5)
         return
     if want in ("status", "sync"):
@@ -353,8 +380,8 @@ def cmd_shot(args: list[str]) -> None:
         service("snap", "stop" if want == "quit" else want)
     elif want == "stop":
         send_word("snap", msgs[want])
-    elif not once_started("snap", lambda: send_word("snap", msgs[want])):
-        service("snap", "start", ("--do", msgs[want]))
+    else:
+        tell_or_start("snap", lambda: send_word("snap", msgs[want]), ("--do", msgs[want]))
 
 
 def quick_close() -> None:

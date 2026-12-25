@@ -47,6 +47,15 @@ def test_a_holder_hears_after_a_drop(modal, f: Fake) -> None:
             c.sendall(b"workspacev2>>2,2\n")
         assert until(lambda front=front: front.moved), f"not heard (while nobody listened: {meanwhile})"
         c.close()
+    # an Escape right after the submap is on must find it listening: it connects before its thread runs
+    class Slow(modal._Front):
+        start = lambda self: None
+    slow = Slow(None)
+    f.ev.settimeout(1)
+    c = f.ev.accept()[0]
+    f.ev.settimeout(None)
+    slow.ev.close()
+    c.close()
     # a hold that ends takes its connection along, and makes no other
     front = modal._Front(None)
     c = f.ev.accept()[0]
@@ -209,6 +218,9 @@ def main() -> None:
         d = Path(t) / "hypr" / "sig"
         d.mkdir(parents=True)
         os.environ.update(XDG_RUNTIME_DIR=t, HYPRLAND_INSTANCE_SIGNATURE="sig")
+        # First here, as in every widget. Two threads that import it at once can get half of it, and a
+        # hold then connects once more, in the place of the next test's.
+        from gi.repository import GLib  # noqa: F401
         from common import modal
         f = Fake(d)
         f.ev.settimeout(3)

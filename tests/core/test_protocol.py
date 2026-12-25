@@ -83,7 +83,7 @@ def test_requests_are_what_the_programs_take() -> None:
 def test_the_bar_s_signals_have_one_number() -> None:
     names = {k: v for k, v in vars(protocol).items() if k.startswith("BAR_")}
     asked = {int(n) for n in re.findall(r'"signal": (\d+)', (REPO / "templates/waybar-config.jsonc").read_text())}
-    assert asked == set(names.values()) == {s.signal for s in protocol.SIGNALS if isinstance(s.signal, int)}
+    assert asked | {protocol.BAR_OWN} == set(names.values()) == {s.signal for s in protocol.SIGNALS if isinstance(s.signal, int)}
     for f in [*(REPO / "lib/digitalis").glob("*.py"), *(REPO / "widgets").rglob("*.py")]:
         assert not re.search(r"SIGRTMIN ?\+ ?\d", f.read_text()) or f.name == "protocol.py", f
 

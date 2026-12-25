@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# long, covers: docs/develop/recipes.md lib/digitalis/ widgets/ templates/ config/hypr/ tools/
 """Every recipe of docs/develop/recipes.md, made in a copy of the repository: the pages fill, the checks pass and the new thing works."""
 from __future__ import annotations
 

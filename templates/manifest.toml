@@ -3,6 +3,12 @@
 # Any other target is a whole generated file. The first overwrite of a file that isn't Digitalis's
 # leaves a .pre-digitalis backup
 # (every template carries DIGITALIS in its first lines: that is how ours are told apart).
+# app and reload: how a running program learns of a change. app is its process, as ps -e shows it. reload is
+#   "watches"               it reads the file again by itself. A switch writes the file in the moment the screen changes
+#   "SIGUSR1"               it gets this signal, SIGUSR2 or SIGHUP
+#   ["makoctl", "reload"]   a command
+#   Without reload it reads the file as it starts. While a hue moves, only the files of an app that runs are written.
+# A person's own entries, in the same format, go in ~/.config/digitalis/templates/manifest.toml (docs/guides/theme-an-app.md).
 # about: what the file is for, in docs/reference/files.md (python3 tools/docs write fills the page).
 # btop's own btop.conf is not rendered: apply_btop in lib/digitalis/looks.py patches two lines in it.
 
@@ -18,19 +24,26 @@ about = "Colours of hyprlock, the last fallback of the lock screen"
 src = "waybar-colors.css"
 out = "@current/waybar.css"
 about = "Colours of the bar"
+reload = "watches"
 [[t]]
 src = "ghostty"
 out = "~/.config/ghostty/config"
 about = "Ghostty: colours, font, padding and keys"
+app = "ghostty"
+reload = "SIGUSR2"
 [[t]]
 src = "ghostty-trail.glsl"
 out = "@current/ghostty-trail.glsl"
 about = "The trail behind Ghostty's cursor"
+app = "ghostty"
+reload = "SIGUSR2"
 [[t]]
 # the focused terminal's frame pacing while the smear runs; the ghostty-smear include loads it
 src = "ghostty-pace.css"
 out = "@current/ghostty-pace.css"
 about = "How often the terminal in front is drawn while the trail is on"
+app = "ghostty"
+reload = "SIGUSR2"
 [[t]]
 # the "default" cursor theme, for apps that are told no theme's name (Steam's runtime)
 src = "cursor-default.theme"
@@ -41,10 +54,14 @@ about = "The pointer, for apps that aren't told one by name, such as Steam"
 src = "claude-theme.json"
 out = "~/.claude/themes/digitalis.json"
 about = "Claude Code: spinner, prompts and suggestions. It picks up a change as it runs"
+app = "claude"
+reload = "watches"
 [[t]]
 src = "kitty.conf"
 out = "~/.config/kitty/kitty.conf"
 about = "kitty: colours, font, padding and keys"
+app = "kitty"
+reload = "SIGUSR1"
 [[t]]
 src = "hud.css"
 out = "@current/hud.css"
@@ -81,6 +98,8 @@ about = "The screen effect Glitch"
 src = "mako"
 out = "~/.config/mako/config"
 about = "Notifications"
+app = "mako"
+reload = ["makoctl", "reload"]
 [[t]]
 src = "starship.toml"
 out = "~/.config/starship.toml"
@@ -96,10 +115,14 @@ with = { prompt_palette = "digitalis_slots" }       # `with`: tokens for this on
 src = "btop.theme"
 out = "~/.config/btop/themes/digitalis.theme"
 about = "btop's colours"
+app = "btop"
+reload = "SIGUSR2"
 [[t]]
 src = "cava"
 out = "~/.config/cava/config"
 about = "cava, the visualiser in a terminal"
+app = "cava"
+reload = "SIGUSR2"
 [[t]]
 src = "mangohud.conf"
 out = "~/.config/MangoHud/MangoHud.conf"
@@ -156,6 +179,7 @@ about = "Its dot, for the one picked of several"
 src = "qt6ct-colors.conf"
 out = "~/.config/qt6ct/colors/digitalis.conf"
 about = "The colours of Qt apps"
+reload = "watches"
 [[t]]
 src = "fastfetch.jsonc"
 out = "~/.config/fastfetch/config.jsonc"
@@ -172,6 +196,8 @@ with = { c_primary = "5;23", c_fill = "5;17", c_text = "5;18", c_hi = "5;21", c_
 src = "nvim-digitalis.lua"
 out = "~/.config/nvim/colors/digitalis.lua"
 about = "Neovim's colours"
+app = "nvim"
+reload = "SIGUSR1"
 [[t]]
 # loads the colours above when Neovim starts, unless your own config has picked a colorscheme
 src = "nvim-plugin.lua"
@@ -185,6 +211,7 @@ about = "The session's environment"
 src = "waybar-style.css"
 out = "~/.config/waybar/style.css"
 about = "The bar's shapes and spacing"
+reload = "watches"
 
 [[t]]
 src = "waybar-config.jsonc"
@@ -194,6 +221,7 @@ about = "What stands on the bar, and what a click does"
 src = "qt6ct.conf"
 out = "~/.config/qt6ct/qt6ct.conf"
 about = "Qt's style, icons and fonts"
+reload = "watches"
 [[t]]
 src = "hypr-plugins.conf"
 out = "@current/plugins.conf"
@@ -207,6 +235,7 @@ about = "The capture toolbar"
 src = "terminator"
 out = "~/.config/terminator/config"
 about = "Terminator's colours. Its keys stay its own"
+app = "terminator"          # told over D-Bus (terminator_reload in lib/digitalis/switch.py)
 [[t]]
 # Rhythmbox: a plugin lays this sheet over the GTK theme. Rhythmbox enables the plugin the first
 # time it sees it. The sheet only names the theme's colours, so a running Rhythmbox follows the
@@ -214,6 +243,7 @@ about = "Terminator's colours. Its keys stay its own"
 src = "rhythmbox.css"
 out = "@current/rhythmbox.css"
 about = "Rhythmbox, over its GTK theme"
+reload = "watches"
 [[t]]
 src = "rhythmbox-plugin.py"
 out = "~/.local/share/rhythmbox/plugins/digitalis/digitalis.py"
@@ -542,6 +572,11 @@ by = "install/install.sh"
 about = "How the lock screen checks your password"
 [[file]]
 place = "system"
+path = "/etc/sysctl.d/60-digitalis-inotify.conf"
+by = "install/install.sh"
+about = "How many inotify instances each user may have, if there were few"
+[[file]]
+place = "system"
 path = "/etc/udev/rules.d/70-digitalis-mysticlight.rules"
 by = "install/keyboard.sh"
 about = "Access to the keyboard's lighting"
@@ -690,7 +725,7 @@ about = "For each screen's bar: tabs, media buttons, brightness and hidden readi
 [[file]]
 place = "runtime"
 path = "@run/local.json"
-by = "lib/digitalis/bar.py"
+by = "widgets/bar/own.sh"
 about = "A reading of your own on the bar"
 [[file]]
 place = "runtime"
@@ -712,6 +747,16 @@ place = "runtime"
 path = "@run/rendered"
 by = "lib/digitalis/render.py"
 about = "Its time says when the templates were last read"
+[[file]]
+place = "runtime"
+path = "@run/own-commands.json"
+by = "lib/digitalis/own.py"
+about = "Your commands that failed when the colours last changed, for `digitalis doctor`"
+[[file]]
+place = "runtime"
+path = "@run/own-bar.held"
+by = "lib/digitalis/own_parts.py"
+about = "There while the bar runs without your changes to it, because it ended twice with them"
 [[file]]
 place = "runtime"
 path = "@run/theme.queue"

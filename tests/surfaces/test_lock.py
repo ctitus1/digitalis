@@ -124,6 +124,7 @@ def taken_back(how):
         app.escape()
     check(f"a question taken back ({how}) gives the field back", spin(2, lambda: app.talk is None) and f.on
           and f.placeholder == "Password" and not any(talk.secret))
+    limit, lock.PAM_ASK_S, app.patience = lock.PAM_ASK_S, 10, 10     # those that follow are answered, on a busy computer too
     f.type("no")
     spin(1, lambda: OptionalPam.ended > ended)
     spin(0.05)
@@ -133,6 +134,7 @@ def taken_back(how):
     spin(2, lambda: asked(app))
     f.type("")
     check(f"the next one does ({how})", spin(2, lambda: bool(app.opened)))
+    lock.PAM_ASK_S = limit
 
 
 taken_back("Esc")

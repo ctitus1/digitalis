@@ -1,3 +1,4 @@
+# long, covers: templates/mako lib/digitalis/base.py
 """Digitalis's notifications in mako.
 
 mako knows them by the hint that they send (desktop-entry), and their heading is what they are
@@ -58,7 +59,6 @@ def drawn(name: str, colour: str) -> bool:
     return ok
 
 
-subprocess.run(["makoctl", "reload"], check=False)       # at the first login mako starts before its config exists
 notify("Battery at 20%", subject="Battery", tag="digitalis-battery")
 check("ours has the accent on its edge", until(lambda: cards() == ["Battery at 20%"], 2) and drawn("ours", "primary"))
 check("and goes after 2.4 s", until(lambda: not cards(), 4))

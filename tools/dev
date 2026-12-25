@@ -1,23 +1,42 @@
 #!/usr/bin/env python3
-"""See a change: away from the running desktop with shot and run, in it with reload.
+"""See a change: in a sealed session, away from the running desktop, with try, shot, box and run. In the desktop with reload.
 
-    tools/dev shot WHAT... [-o FILE|FOLDER] [--mode MODE] [--screen WxH[@SCALE]] [--set SETTING=VALUE]
-    tools/dev run WIDGET [ARG...]
-    tools/dev reload [NAME...]
+    tools/dev try [--keys KEY,KEY...]           your own files (local.conf and the rest), with shortcuts pressed. What each did
+    tools/dev shot WHAT...                      a picture of a widget, a notification, an effect or a scene
+    tools/dev box COMMAND [ARG...]              any command or script in a session of its own, with its output and files
+    tools/dev run WIDGET [ARG...]               one widget of this checkout with its log, until Ctrl+C
+    tools/dev width "TEMP 100°"                 the pixels that a reading takes on the bar
+    tools/dev reload [NAME...]                  after a merge: restart what still runs older code
 
-shot takes a picture of each WHAT in a sealed session with made-up readings (tests/session/shot.py).
-WHAT is `bar`, or a command of digitalis with a colon for each space:
-    quick:audio  menu  launcher  power  clip  emoji  keys  win  llm  hud  overview  shot  wall:rain  wall:manage
-    effect:NAME is a wallpaper effect or layer, drawn without a session on a model and on a video, or the one it's for.
-    Pictures go to ~/.cache/digitalis/shots unless -o says otherwise. --set gaps=false starts with that setting.
+try    --keys super+t,super+shift+n   presses them one after the other. A word that is no key is typed: super+escape,reboot
+       It takes the own files of the home it runs in (docs/reference/files.md), the files they name, and ~/.config/APP of an
+       app in your templates' manifest. It starts in the mode you use, and says which windows opened or what changed, which
+       row of a menu is lit, what a key you took did before, and where each template went. It ends with 1 if something is
+       wrong: a line that can't be read, a key that does two things, a program that failed. try.png shows the end.
+shot   bar  quick:audio  menu  launcher  power  clip  emoji  keys  win  llm  hud  overview  shot  wall:rain  wall:manage:
+       a command of digitalis with a colon for each space, with made-up readings.
+       bar --hover TEMP               with the panel that opens under the pointer
+       bar --widths 1920,1536,1366    a picture for each width, and which readings are left, yours too
+       power --keys reboot,Return     a card one level down
+       keys --own --keys notes        the rows of the cheat sheet with that word, when it is longer than the screen
+       notify  notify:critical        cards on the whole screen. --time 15 says when each went, up to 15 s
+       effect:NAME[+LAYER...]         a wallpaper effect or layer, on a model and on a video, or the one it's for
+       scene:rain[+LAYER...]          a scene. --time 30 is its 30th second, here and for an effect.
+                                      --time 1,10,30 --mode sodium,neon makes one sheet: a row for each mode
+       --set gaps=false is a setting of state.json. --set KEY=VALUE or LAYER.KEY=VALUE is one of the effect or layer.
+       --own takes your own files along, as try does. Pictures are NAME-MODE.png in ~/.cache/digitalis/shots, or see -o.
+box    COMMAND runs in the folder you're in, which it can only read, and writes to $OUT (-o FOLDER, ~/.cache/digitalis/box).
+       hyprctl, grim and digitalis reach the sealed session. A FILE.py can use the rig wherever it lies:
+       from _rig import Session; s = Session(); s.keys.press("super+t")     (tests/session/README.md)
+       --own takes your own files along. A script can't ask for them itself, as the session is up before it starts.
+run    WIDGET is hud, or a path such as widgets/hud/hud.py. It prints the environment for grim, hyprctl and digitalis in
+       another terminal. The readings are this machine's own: never publish a picture from there, nor from try.
+reload is for the running desktop. It restarts what runs older code than its files, or each NAME (`digitalis doctor --json`
+       has them), renders the templates again if they changed, and waits until all of it answers. It leaves alone what is
+       open or recording, the lock and the keyboard's lighting, and does nothing while the screen is locked.
 
-run starts one widget (hud, or a path such as widgets/hud/hud.py) in a compositor of its own (tests/windows/nest.py), with its
-log in this terminal, until Ctrl+C. It prints the environment for grim, hyprctl and digitalis in another terminal.
-The readings are this machine's own: never publish a picture from there.
-
-reload is for the running desktop, after a merge. It restarts what still runs older code than its files, or each NAME
-(`digitalis doctor --json` has the names), renders the templates again if they changed, and waits until all of it answers.
-It leaves alone what is open or recording, the lock and the keyboard's lighting, and does nothing while the screen is locked.
+try, shot, box and run take --screen 1366x768[@SCALE]. try, shot and box take --set,
+and --mode with a built-in mode or one you saved with `digitalis theme save`.
 """
 from __future__ import annotations
 
@@ -34,20 +53,39 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(REPO / "widgets/wall"), str(REPO / "widgets"), str(REPO / "lib")]
 CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis"
-SHOWN = ("bar", "quick", "menu", "launcher", "power", "clip", "emoji", "keys", "win", "llm", "hud", "overview", "shot", "wall", "effect")
+SHOWN = ("bar", "quick", "menu", "launcher", "power", "clip", "emoji", "keys", "win", "llm", "hud", "overview", "shot", "wall", "effect", "scene", "notify")
 NEVER = {"kbd": "it writes to the keyboard's controller", "lock": "use widgets/lock/lock.py --preview",
          "auth": "use tests/surfaces/test_auth.py"}
 UNTOUCHED = {"kbd": "it writes to the keyboard's controller", "lock": "it ends when you unlock"}
+STAY_MAX_S = 60         # a session for pictures ends after 240
 RELOAD_S = 30           # the capture toolbar may take 15 to stop
 TELL = ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "DIGITALIS_REPO")
 
 
-def chosen(pairs: list[str]) -> dict:
-    """Return the settings of --set as state.json has them. Exit if there is no such setting or value."""
-    sys.path.insert(0, str(REPO / "widgets"))
-    from common.settings import BY_KEY, checked
-    out = {}
+def own_modes() -> dict[str, dict]:
+    """Return the modes that the person saved, each with its colour."""
+    from common.settings import json_object, own_colour
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    saved = json_object(config / "digitalis/themes.json").get("saved")
+    return {name: colour for name, one in saved.items() if (colour := own_colour(one))} if isinstance(saved, dict) else {}
+
+
+def start_state(a: argparse.Namespace, pairs: list[str]) -> dict:
+    """Return the start of state.json: --mode and the settings of --set. Exit if there is no such mode, setting or value."""
+    from common import labels
+    from common.settings import BY_KEY, checked, json_object
+    own, config = own_modes(), Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    name = {m.id: m.aliases[0] for m in labels.MODES}
+    if not a.mode:                               # with the person's own files, the mode that they use
+        a.mode = json_object(config / "digitalis/state.json").get("mode") if a.own else None
+        a.mode = a.mode if a.mode in (*name, *own, "custom") else labels.MODES[0].id
+    a.mode = name.get(a.mode, a.mode.lower())
+    out = {"mode": labels.MODE_ALIASES.get(a.mode, a.mode)}
+    if out["mode"] not in (*labels.BUILTIN_MODES, *own, *(["custom"] if a.own else [])):
+        sys.exit(f"tools/dev: There's no mode called {a.mode!r}. There are {', '.join([*(m.aliases[0] for m in labels.MODES), *own])}.")
+    a.saved = {a.mode: own[a.mode]} if out["mode"] in own else {}
     for pair in pairs:
         key, _, text = pair.partition("=")
         if key not in BY_KEY:
@@ -62,78 +100,219 @@ def chosen(pairs: list[str]) -> dict:
     return out
 
 
-def draw_effects(names: list[str], a: argparse.Namespace, folder: Path) -> list[Path]:
-    """Draw wallpaper effects and layers with wall.py, without a window. Return the pictures, in `folder`.
+def drawings(whats: list[str], a: argparse.Namespace) -> tuple[list[dict], list[str]]:
+    """Return a job for wall.py for each effect:NAME and scene:NAME, and the pairs of --set that set nothing in one.
 
     A model's variant and a video's can be two files with one ID, so an effect for both gets two pictures.
     """
-    sys.path[:0] = [str(REPO / "widgets/wall"), str(REPO / "widgets")]
     import lookmeta
-    from common import hw, labels
-    if not (display := os.environ.get("WAYLAND_DISPLAY")):
-        sys.exit("tools/dev: An effect is drawn with a Wayland display's OpenGL, and there is no display here.")
-    own = folder / "none"                        # nobody's own effects, library or colours
-    env = hw.igpu_env({k: v for k, v in os.environ.items() if k != "DIGITALIS_REPO"}) | {
-        "WAYLAND_DISPLAY": str(Path(os.environ["XDG_RUNTIME_DIR"]) / display),
-        **{f"XDG_{k}": str(folder / k.lower()) for k in ("CONFIG_HOME", "CACHE_HOME", "DATA_HOME", "STATE_HOME", "RUNTIME_DIR")}}
-    (folder / "runtime_dir").mkdir(mode=0o700)
+    from common import labels
+    own = None if a.own else Path("/nonexistent")                         # nobody's own effects
     pixels, _, scale = a.screen.partition("@")
-    items = {"mesh": {"kind": "mesh", "model": "teapot", "path": str(folder / "teapot.dgmesh"), "look": "ink", "rig": "still"},
-             "feed": {"kind": "feed", "path": str(folder / "clip.mp4"), "look": "grade"}}
-    jobs = []
-    for name in names:
-        found = {kind: (lookmeta.looks(kind, own) | lookmeta.layers(kind, own)).get(name) for kind in items}
-        if not any(found.values()):
-            sys.exit(f"tools/dev: There's no effect called {name!r}.\n  python3 tools/docs json effects shows them all.")
-        if broken := next((m.error for m in found.values() if m and m.error), ""):
-            sys.exit(f"tools/dev: The header of {name} is broken: {broken}")
-        for kind, meta in found.items():
-            if meta:
-                item = items[kind] | ({"layers": [name]} if meta.role == "layer" else {"look": name})
-                out = folder / f"effect-{name}-{'model' if kind == 'mesh' else 'video'}.png"
-                jobs.append({"item": item, "out": str(out), "size": pixels, "px": float(scale or 1), "mode": labels.MODE_ALIASES.get(a.mode, a.mode),
-                             "time": 1.0, "warm": 45})
-    subprocess.run([sys.executable, "-I", str(REPO / "widgets/wall/meshbake.py"), "--builtin", "teapot", items["mesh"]["path"]], check=True, capture_output=True)
-    if any(job["item"]["kind"] == "feed" for job in jobs):
-        # A slow move over the picture of a scene.
-        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-loop", "1", "-t", "4", "-r", "30", "-i", str(REPO / "widgets/wall/stills/lidar.webp"),
-                        "-vf", "scale=1280:800,crop=1152:720:32*t:0", "-threads", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", items["feed"]["path"]], check=True)
-    (folder / "jobs.json").write_text(json.dumps(jobs))
-    done = subprocess.run([sys.executable, str(REPO / "widgets/wall/wall.py"), "--render-batch", str(folder / "jobs.json"), "--no-audio", "--no-tag"],
-                          env=env, capture_output=True, text=True)
-    errors = [r["error"] for line in done.stdout.splitlines() if line.startswith("{") and (r := json.loads(line)).get("error")]
-    if done.returncode or errors:
-        print(*(errors or [done.stdout]), done.stderr, sep="\n", file=sys.stderr)
-    return [Path(job["out"]) for job in jobs]
+    items = {"mesh": {"kind": "mesh", "model": "teapot", "path": "MODEL", "look": "ink", "rig": "still"},
+             "feed": {"kind": "feed", "path": "VIDEO", "look": "grade"}}
+    jobs, used = [], set()
+    for what in whats:
+        kind, _, names = what.partition(":")
+        first, *layers = [w for w in names.lower().split("+") if w] or [""]
+        if kind == "scene":
+            scene, ids = labels.wall_id(first), labels.scene_ids() if a.own else labels.SCENE_IDS
+            if scene not in ids:
+                sys.exit(f"tools/dev: There's no scene called {first!r}. There are {', '.join(ids)}."
+                         + ("" if a.own else "\n  --own takes your own ones along."))
+            found = {"scene": lookmeta.scene_base(scene)}
+        else:
+            found = {src: (lookmeta.looks(src, own) | lookmeta.layers(src, own)).get(first) for src in items}
+            if not any(found.values()) and not a.own and any(first in lookmeta.looks(src) | lookmeta.layers(src) for src in items):
+                sys.exit(f"tools/dev: {first!r} is an effect of your own. Add --own to have your own files in the picture.")
+            if not any(found.values()):
+                if not a.own and first in {m.id for m in lookmeta.own()}:
+                    sys.exit(f"tools/dev: {first!r} is a file of your own, so it takes --own.")
+                sys.exit(f"tools/dev: There's no effect called {first!r}.\n  python3 tools/docs json effects shows them all.")
+        for src, meta in found.items():
+            if not meta:
+                continue
+            if meta.error:
+                sys.exit(f"tools/dev: The header of {first} is broken: {lookmeta.fault(meta)}")
+            over, base = lookmeta.layers(src, own), {"kind": "scene", "scene": meta.id} if src == "scene" else items[src]
+            stack = [first, *layers] if meta.role == "layer" else layers
+            for layer in stack:
+                if layer not in over and layer in lookmeta.layers(src):
+                    sys.exit(f"tools/dev: {layer!r} is a layer of your own. Add --own to have your own files in the picture.")
+                if layer not in over or over[layer].error or meta.role != "layer" and not lookmeta.stackable(over[layer], meta, src):
+                    sys.exit(f"tools/dev: {layer!r} is no layer that goes over {first}. The layers for a {src} are {', '.join(over)}.")
+            look = {} if src == "scene" else {"look": base["look"] if meta.role == "layer" else first}
+            params: dict[str, dict] = {}
+            for pair in a.set:
+                key, _, text = pair.partition("=")
+                group, _, key = key.rpartition(".")
+                spec = over.get(group) if group else meta
+                if (group and group not in stack) or spec is None or not (p := spec.param(key)):
+                    continue
+                try:
+                    params.setdefault(spec.id, {})[key] = lookmeta.read(p, text)
+                except ValueError as e:
+                    sys.exit(f"tools/dev: {e}")
+                used.add(pair)
+            # The picture builds up for a while: a swarm starts scattered, and the LiDAR scenes show the last 4 s of the music.
+            moment = a.time if a.time is not None else 24.0 if src == "scene" else 2.5
+            warm = min(130 if src == "scene" else 45, int(moment * 30))
+            name = f"{kind}-{'+'.join([first, *layers])}" + ({"mesh": "-model", "feed": "-video"}.get(src, ""))
+            jobs.append({"name": f"{name}-{a.mode}", "item": base | look | ({"layers": stack} if stack else {}) | ({"params": params} if params else {}),
+                         "size": pixels, "px": float(scale or 1), "mode": labels.MODE_ALIASES.get(a.mode, a.mode), "time": moment - warm / 30, "warm": warm} | ({"scene": meta.id, "fake_audio": "song"} if src == "scene" else {}))
+    return jobs, [pair for pair in a.set if pair not in used]
+
+
+def takes(jobs: list[dict]) -> str:
+    """Return the settings of what is drawn, for the message that there's no such one."""
+    import lookmeta
+    out = {}
+    for item in (job["item"] for job in jobs):
+        src = item["kind"]
+        if spec := lookmeta.scenes().get(item.get("scene")):
+            out |= {p.name: lookmeta.takes(p) for p in spec.params}
+        for name, prefix in [(item.get("look", ""), ""), *((x, f"{x}.") for x in item.get("layers", ()))]:
+            if spec := (lookmeta.looks(src) | lookmeta.layers(src)).get(name):
+                out |= {f"{prefix}{p.name}": lookmeta.takes(p) for p in spec.params}
+    return "".join(f"\n  {k} takes {v}" for k, v in out.items())
+
+
+def session(script: str, ask: dict, **how) -> subprocess.CompletedProcess:
+    """Run a script of tests/session with what it's asked, away from the variables of the running desktop."""
+    env = {k: v for k, v in os.environ.items() if k not in ("DIGITALIS_REPO", "BOX_KEEP")} | {"BOX_WANTED": "1"} | how.pop("env", {})
+    return subprocess.run([sys.executable, str(REPO / "tests/session" / script), json.dumps(ask)], env=env, **how)
+
+
+def sheet(files: list[Path], columns: int, to: Path) -> Path:
+    """Join pictures of one size in rows, and shrink them so that a row is at most 3840 px wide."""
+    from PIL import Image
+    first = Image.open(files[0])
+    w = min(first.width, 3840 // columns)
+    h = first.height * w // first.width
+    out = Image.new("RGB", (w * columns, h * (len(files) // columns)))
+    for i, f in enumerate(files):
+        out.paste(Image.open(f).convert("RGB").resize((w, h)), (i % columns * w, i // columns * h))
+    out.save(to)
+    return to
 
 
 def shot(a: argparse.Namespace) -> int:
     for what in a.what:
         if what.partition(":")[0] not in SHOWN:
             sys.exit(f"tools/dev: no picture of {what!r}. Choose from {', '.join(SHOWN)}.")
-    state = chosen(a.set)
+        if what.startswith("notify") and what not in ("notify", "notify:normal", "notify:critical"):
+            sys.exit("tools/dev: A notification is notify or notify:critical.")
+    widgets = [what for what in a.what if what.partition(":")[0] not in ("effect", "scene")]
+    if (a.hover or a.widths) and "bar" not in widgets:
+        sys.exit("tools/dev: --hover and --widths are for the bar.")
+    try:
+        widths = [int(w) for w in a.widths.split(",") if w]
+    except ValueError:
+        sys.exit("tools/dev: --widths takes pixels, such as 1920,1536,1366.")
+    drawn, modes = [what for what in a.what if what not in widgets], (a.mode or "").split(",")
+    try:
+        times = [float(t) for t in a.time.split(",")] if a.time else [None]
+    except ValueError:
+        sys.exit("tools/dev: --time takes seconds, such as 30, or 1,10,30 for a sheet.")
+    many = len(modes) * len(times) > 1
+    if many and (widgets or len(drawn) != 1):
+        sys.exit("tools/dev: Several modes or times make one sheet, of one scene or effect.")
+    jobs, saved = [], {}
+    for a.mode in modes:
+        start_state(a, [])                       # an unknown mode ends it here
+        saved |= a.saved
+        for a.time in times:
+            more, left = drawings(drawn, a)
+            jobs += [job | ({"name": f"{job['name']}-{a.time or 0:g}s"} if many else {}) for job in more]
+    a.saved = saved
+    if many and len(jobs) != len(modes) * len(times):
+        sys.exit(f"tools/dev: {drawn[0]} has a picture on a model and one on a video, so it takes one mode and one time.")
+    if left and jobs and not widgets:
+        sys.exit(f"tools/dev: Nothing drawn here has the setting {left[0].partition('=')[0]!r}.{takes(jobs)}")
+    state = start_state(a, left)
+    if any(what.startswith("wall") for what in widgets):
+        state.setdefault("wall_on", True)        # the rig has it off, as it's a second of the start
+    if a.time and any(what.startswith("notify") for what in widgets) and a.time > STAY_MAX_S:
+        sys.exit(f"tools/dev: --time takes at most {STAY_MAX_S} with notify.")
     to = a.output or CACHE / "shots"
-    one_file = len(a.what) == 1 and to.suffix == ".png"
-    effects = [what.partition(":")[2] for what in a.what if what.startswith("effect")]
-    widgets = [what for what in a.what if not what.startswith("effect")]
-    folder = to.parent if one_file else to       # an effect can have two pictures
-    folder.mkdir(parents=True, exist_ok=True)
-    CACHE.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="shot.", dir=CACHE) as d:
-        failed, pictures = False, draw_effects(effects, a, Path(d)) if effects else []
-        if widgets:
-            ask = json.dumps({"what": widgets, "state": {"mode": a.mode, **state}, "screen": a.screen})
-            env = {k: v for k, v in os.environ.items() if k != "DIGITALIS_REPO"} | {"BOX_KEEP": f"{d}/box"}
-            done = subprocess.run([sys.executable, str(REPO / "tests/session/shot.py"), ask], env=env, capture_output=True, text=True)
-            pictures += [Path(d, "box/say", f"{what.replace(':', '-')}.png") for what in widgets]
-            if failed := done.returncode != 0:
-                print(done.stdout + done.stderr, file=sys.stderr)
-        for picture in pictures:
-            if picture.exists():
-                print(shutil.copyfile(picture, to if one_file and len(pictures) == 1 else folder / picture.name))
-        if missing := [p.stem for p in pictures if not p.exists()]:
-            print(f"No picture of {', '.join(missing)}.", file=sys.stderr)
-    return 1 if failed or missing else 0
+    more = "".join("-" + "".join(c for c in w.lower() if c.isalnum()) for w in keys(a.keys) if w != "Return")[:40]
+    names = {what: what.replace(":", "-") + (f"-{a.hover.lower()}" if a.hover and what == "bar" else "" if what.startswith(("bar", "notify")) else more) + f"-{a.mode}"
+             for what in widgets}
+    with tempfile.TemporaryDirectory(prefix="shot.", dir=folder(CACHE)) as d:
+        done = session("shot.py", {"what": widgets, "names": names, "state": state, "screen": a.screen, "own": a.own, "saved": a.saved, "jobs": jobs,
+                                   "keys": keys(a.keys), "hover": a.hover, "widths": widths, "stay": a.time or 0},
+                       env={"BOX_KEEP": f"{d}/box"}, capture_output=True, text=True)
+        say = Path(d, "box/say")
+        wanted = [f"{names[what]}-{w}" if w else names[what] for what in widgets for w in (widths if what == "bar" and widths else [0])]
+        wanted += [job["name"] for job in jobs]
+        one_file = (many or len(wanted) == 1) and to.suffix == ".png"
+        folder(to.parent if one_file else to)
+        if (say / "notes").exists():
+            print((say / "notes").read_text(), end="")
+        missing = [name for name in wanted if not (say / f"{name}.png").exists()]
+        if many and not missing:
+            name = f"{drawn[0].replace(':', '-')}-sheet.png"
+            print(f"rows: {', '.join(m or a.mode for m in modes)}. Columns: {', '.join('the usual moment' if t is None else f'{t:g} s' for t in times)}")
+            print(sheet([say / f"{n}.png" for n in wanted], len(times), to if to.suffix == ".png" else folder(to) / name))
+        for name in wanted if not many else ():
+            if name not in missing:
+                print(shutil.copyfile(say / f"{name}.png", to if one_file else to / f"{name}.png"))
+        if done.returncode or missing:
+            print(done.stdout + done.stderr, *([f"No picture of {', '.join(missing)}."] if missing else []), file=sys.stderr)
+    return 1 if done.returncode or missing else 0
+
+
+def keys(text: str) -> list[str]:
+    return [w for w in text.split(",") if w]
+
+
+def folder(path: Path) -> Path:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        sys.exit(f"tools/dev: {path} can't be the folder for this: {e.strerror}.")
+    return path
+
+
+def attempt(a: argparse.Namespace) -> int:
+    """Do `try`."""
+    a.own = True
+    state = start_state(a, a.set)
+    out = folder((a.output or CACHE / "try").absolute())
+    (out / "try.png").unlink(missing_ok=True)
+    print(f"mode: {a.mode}", flush=True)
+    code = session("box.py", {"keys": keys(a.keys), "own": True, "state": state, "screen": a.screen, "out": str(out)}).returncode
+    if (out / "try.png").exists():
+        print(out / "try.png")
+    return code
+
+
+def box(a: argparse.Namespace) -> int:
+    sys.path.insert(0, str(REPO / "tests/session"))
+    from _rig import in_box
+    state, out, shown = start_state(a, a.set), folder((a.output or CACHE / "box").absolute()), {}
+
+    def inside(path: Path) -> str:
+        there, show = in_box(path)
+        if show:
+            shown[str(path.absolute())] = str(there)
+        return str(there)
+    here = inside(Path.cwd())
+    # A path that is in the folder you're in is found there as it is.
+    command = [inside(Path(w)) if (w.startswith(("/", "~", "..")) or i == 0 and "/" in w) and Path(w).exists() else w for i, w in enumerate(a.command)]
+    if a.command[0].endswith(".py"):
+        command = ["python3", *command]
+    elif len(command) == 1:
+        command = ["sh", "-c", a.command[0]]
+    return session("box.py", {"run": command, "cwd": here, "shown": shown, "own": a.own, "saved": a.saved, "state": state, "screen": a.screen, "out": str(out),
+                              "seconds": a.seconds}).returncode
+
+
+def width(a: argparse.Namespace) -> int:
+    from digitalis.bar_text import reading_width
+    for text in a.text:
+        print(f"{text}: {round(reading_width(text))} px")
+    return 0
 
 
 def run(a: argparse.Namespace) -> int:
@@ -229,14 +408,34 @@ def reload(a: argparse.Namespace) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="tools/dev", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    does = ap.add_subparsers(required=True, metavar="shot | run | reload")
-    p = does.add_parser("shot")
-    p.add_argument("what", nargs="+", metavar="WHAT")
-    p.add_argument("-o", "--output", type=Path)
-    p.add_argument("--mode", default="sodium")
-    p.add_argument("--screen", default="1920x1080@1", metavar="WxH[@SCALE]")
-    p.add_argument("--set", action="append", default=[], metavar="SETTING=VALUE")
-    p.set_defaults(do=shot)
+    does = ap.add_subparsers(required=True, metavar="try | shot | box | run | width | reload")
+
+    def sealed(name: str, do, about: str) -> argparse.ArgumentParser:
+        p = does.add_parser(name, description=f"{about} tools/dev --help has examples.")
+        p.add_argument("-o", "--output", type=Path, metavar="FOLDER", help=f"where the files go, instead of ~/.cache/digitalis/{'shots' if name == 'shot' else name}")
+        p.add_argument("--mode", help="a built-in mode or one you saved. Without it: sodium, or with your own files the mode you use")
+        p.add_argument("--screen", default="1920x1080@1", metavar="WxH[@SCALE]", help="the size and scale of the screen, such as 1366x768 or 2560x1600@1.25")
+        p.add_argument("--set", action="append", default=[], metavar="SETTING=VALUE",
+                       help="a setting of state.json, such as gaps=false" + (", or of the effect or layer, such as cell=6 or rings.react=1" if name == "shot" else "")
+                       + ". Once for each")
+        p.set_defaults(do=do, own=False)
+        return p
+    p = sealed("try", attempt, "Start a sealed session with your own files, press keys, and say what each did and what is wrong.")
+    p.add_argument("--keys", default="", metavar="KEY,KEY...", help="pressed one after the other, such as super+t. A word that is no key is typed")
+    p = sealed("shot", shot, "Take pictures in a sealed session, with made-up readings.")
+    p.add_argument("what", nargs="+", metavar="WHAT", help="bar, notify, effect:NAME, scene:NAME, or a command of digitalis with a colon for each space, such as quick:audio")
+    p.add_argument("--keys", default="", metavar="KEY,KEY...", help="pressed or typed once it is open: a card one level down, or a search")
+    p.add_argument("--hover", default="", metavar="READING", help="bar: rest the pointer on this reading, such as TEMP, and show what opens")
+    p.add_argument("--widths", default="", metavar="PX,PX...", help="bar: a picture for each width of the screen, and which readings are left")
+    p.add_argument("--time", default="", metavar="SECONDS", help="scene or effect: the moment to draw, or several, as in 1,10,30, for one sheet. notify: wait this long, and say when each card went")
+    p.add_argument("--own", action="store_true", help="with your own files, as try has them")
+    p = sealed("box", box, "Run a command or a script in a sealed session, and get its output, its exit code and the files it wrote to $OUT.")
+    p.add_argument("--own", action="store_true", help="with your own files, as try has them")
+    p.add_argument("--seconds", type=int, default=90, help="end it after this long")
+    p.add_argument("command", nargs=argparse.REMAINDER, metavar="COMMAND", help="a line for sh, a program with its arguments, or FILE.py")
+    p = does.add_parser("width")
+    p.add_argument("text", nargs="+", metavar="READING")
+    p.set_defaults(do=width)
     p = does.add_parser("run")
     p.add_argument("--screen", default="1920x1080@1", metavar="WxH[@SCALE]")
     p.add_argument("widget")
@@ -246,6 +445,8 @@ def main() -> int:
     p.add_argument("names", nargs="*", metavar="NAME")
     p.set_defaults(do=reload)
     a = ap.parse_args()
+    if a.do is box and not a.command:
+        ap.error("box needs a command")
     return a.do(a)
 
 

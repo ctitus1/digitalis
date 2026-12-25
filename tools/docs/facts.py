@@ -33,6 +33,9 @@ class Key(NamedTuple):
     argument: str
     everywhere: bool        # also while a menu or a panel has the keyboard
     line: int
+    unbind: str             # the line for local.conf that takes it off
+    command: str            # what does the same in a terminal, or from another key
+    also: tuple[str, ...]   # the other shortcuts for it
 
 
 class Param(NamedTuple):
@@ -202,9 +205,25 @@ def capital(s: str) -> str:
 def keys() -> list[Key]:
     """Shortcuts with a description, from config/hypr/binds.conf"""
     from common import binds
-    return [Key("+".join([*b.stroke.mods, binds.name(b.stroke.key).text]), b.stroke, capital(b.action), capital(b.section),
-                b.dispatcher, b.argument, "u" in b.flags, b.line)
-            for b in binds.read(text("config/hypr/binds.conf"))]
+    known = dict(re.findall(r"^\$(\w+)\s*=\s*([^#\n]*?)\s*(?:#.*)?$", text("config/hypr/hyprland.conf"), re.M))
+    lines = {b.line: b for b in binds.lines(REPO / "config/hypr/binds.conf", dict(known))}
+    there = [("+".join([*b.stroke.mods, binds.name(b.stroke.key).text]), b) for b in binds.read(text("config/hypr/binds.conf"))]
+    does = lambda b: (b.action, b.dispatcher, b.argument)
+    return [Key(chord, b.stroke, capital(b.action), capital(b.section), b.dispatcher, b.argument, "u" in b.flags, b.line,
+                f"unbind = {lines[b.line].written}", in_a_terminal(b.dispatcher, b.argument, known),
+                tuple(dict.fromkeys(c for c, o in there if does(o) == does(b) and c != chord)))
+            for chord, b in there]
+
+
+def in_a_terminal(dispatcher: str, argument: str, known: dict[str, str]) -> str:
+    """Return the command that does what a shortcut does, or "" for a drag of the mouse."""
+    if dispatcher in ("movewindow", "resizewindow"):
+        return ""
+    if dispatcher != "exec":
+        return f"hyprctl dispatch {dispatcher} {argument}".rstrip()
+    for name in sorted(known, key=len, reverse=True) * 2:               # one can name another: $launcher is $menus launcher
+        argument = argument.replace(f"${name}", known[name])
+    return re.sub(r"~/\.config/hypr/scripts/(?:dg|menu)\.sh|~/\.local/bin/digitalis", "digitalis", argument)
 
 
 @cache
@@ -323,12 +342,14 @@ def options() -> list[Option]:
 @cache
 def numbers() -> dict[str, str]:
     """Return what a sentence can have by name besides the count of a fact: versions, minutes until the idle timers act, and the like."""
-    from common.labels import LEVELS
+    from common.labels import LEVELS, MODES
     from digitalis.idle import timers
     from digitalis.state import IDLE_DEFAULT
     minutes = {f"idle_{k}": f"{s // 60}" for k, s in timers(IDLE_DEFAULT).items()}
     low, critical = map(str, LEVELS["battery"])
-    return {v.name.lower(): v.version for v in versions()} | minutes | {"battery_low": low, "battery_critical": critical}
+    *first, last = (f"{m.name} {'is ' * (not i)}{m.id}" for i, m in enumerate(MODES[:-1]))      # IRIDIUM has every colour
+    return {v.name.lower(): v.version for v in versions()} | minutes | {
+        "battery_low": low, "battery_critical": critical, "mode_colours": f"{', '.join(first)} and {last}"}
 
 
 @cache
@@ -505,11 +526,13 @@ def callers() -> dict[str, set[str]]:
 
 @cache
 def told() -> list[Told]:
-    """Programs that a mode switch signals, from lib/digitalis/switch.py"""
+    """Programs that a mode switch signals, from templates/manifest.toml and lib/digitalis/switch.py"""
     from common import protocol
-    from digitalis import switch
+    from digitalis import own, switch
+    entries = [own.entry(t) for t in tomllib.loads(text("templates/manifest.toml"))["t"]]
     sent = re.findall(r'signal_pids\(pids\["([\w-]+)"\], signal\.(SIG\w+)(?: \+ (BAR_\w+))?\)', text("lib/digitalis/switch.py"))
-    apps = [Told(name, f"{signal}+{getattr(protocol, bar)}" if bar else signal, False) for name, signal, bar in sent]
+    apps = [Told(name, signal.name, False) for name, signal in own.signals_of(entries)]
+    apps += [Told(name, f"{signal}+{getattr(protocol, bar)}" if bar else signal, False) for name, signal, bar in sent]
     return apps + [Told(name, "SIGUSR2", True) for name in switch.WIDGETS_THEMED]
 
 
@@ -605,6 +628,9 @@ def matching(name: str, part: str) -> list:
 
     It can be a section, an id, a chord or an area.
     """
+    if name == "keys" and (found := [k for k in keys() if part.lower().replace(" ", "") in (k.chord.lower(), "+".join([*k.stroke.mods, k.stroke.key]).lower())]):
+        return found
+
     def has(value) -> bool:
         return any(map(has, value)) if isinstance(value, tuple) else str(value).lower() == part.lower()
     return [r for r in FACTS[name]() if any(map(has, r))]

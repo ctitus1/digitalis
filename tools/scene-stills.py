@@ -4,9 +4,9 @@
 They are in widgets/wall/stills/ (640 x 400, committed). The wallpaper itself draws each scene,
 without a window or a corner tag, while a test spectrum plays. They are grey, because the manager
 draws them in the mode's accent (widgets/wall/manage/pictures.py). Run this again when a scene
-changes. It needs a display and a GPU.
+changes. It needs a display and a GPU, which the sealed session has:
 
-    python3 tools/scene-stills.py [OUT_FOLDER]
+    tools/dev box -o widgets/wall/stills 'python3 tools/scene-stills.py $OUT'
 """
 from __future__ import annotations
 

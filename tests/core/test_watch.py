@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/watch.py lib/digitalis/services.py
 """The session's watch (`digitalis idle watch`) and what it keeps running.
 
 Records replace everything that it starts: no process is started or signalled.

@@ -5,14 +5,18 @@ What each row says at the moment, and what a typed word finds.
 from __future__ import annotations
 
 import contextlib
+import io
+import json
+import sys
 import time
 
 from _sandbox import digitalis, run, sandbox
 
 root = sandbox()
 dg = digitalis()
+from common import labels  # noqa: E402
 dg.load_palette = lambda: {"mode": {m: {"label": n, "glyph": "◢", "primary_text": "#fff"} for m, n in zip(
-    (*dg.BUILTIN_MODES, "custom", "night"), ("SODIUM", "RADIUM", "ARGON", "NEON", "LITHIUM", "IRIDIUM", "CUSTOM", "NIGHT"), strict=True)}}
+    (*dg.BUILTIN_MODES, "custom", "night"), (*labels.MODE_NAMES.values(), "CUSTOM", "NIGHT"), strict=True)}}
 
 
 @contextlib.contextmanager
@@ -125,6 +129,81 @@ def test_the_question_names_what_is_open() -> None:
         dg.ipc.get = real
 
 
+def own(text: str) -> tuple[list[dict], list[tuple[int, str, str]]]:
+    dg.LOCAL_MENU.parent.mkdir(parents=True, exist_ok=True)
+    dg.LOCAL_MENU.write_text(text)
+    return dg.own_rows()
+
+
+def test_rows_of_ones_own() -> None:
+    end = ["digitalis", "session", "end", "reboot", "--", "pkexec", "efibootmgr", "--bootnext", "0001"]
+    rows, wrong = own(json.dumps([
+        {"label": "Restart into Windows", "menu": "power", "words": "dual boot", "do": [end]}, {"label": "Backup", "menu": "power", "ask": "Back up now?", "do": [["spawn", "backup"]]},
+        {"label": "Notes", "do": [["spawn", "notes"]]}]))
+    assert not wrong and [r["in"] for r in rows] == ["power", "power", "menu"], (rows, wrong)
+    with contextlib.redirect_stderr(io.StringIO()), patched(open_apps=lambda: ["Files"]):
+        power = dg.MENUS["power"]()["rows"]
+        assert [r["label"] for r in power][-4:] == ["Shut down", "Restart into Windows", "Backup", "Lock and sleep times…"] and found(power, "dual") == ["Restart into Windows"]
+        # one that ends the session asks by itself, and names what is open
+        assert next(r for r in power if r["label"] == "Restart into Windows")["do"] == [["menu", "power-ask", "Restart into Windows"]]
+        ask = dg.MENUS["power-ask"]("Restart into Windows")
+        assert ask["lead"].startswith("Restart into Windows with Files open?\n") and ask["rows"][1]["do"] == [end] and ask["rows"][0]["do"] == [], ask
+        assert dg.MENUS["power-ask"]("Backup")["lead"] == "Back up now?" and dg.MENUS["power-ask"]("gone") is None
+        assert "Notes" in found(control(), "notes") and not found(control(), "backup")
+    dg.LOCAL_MENU.unlink()
+
+
+def test_a_mistake_in_a_row_of_ones_own() -> None:
+    """It takes out one row, the menu says where it is, and the built-in rows are all there."""
+    good = '{"label": "Good", "do": [["spawn", "x"]]}'
+    for text, line, word, kept in (
+            (f"[{good},\n {good}\n {good}]", 3, "comma missing", 2), (f"[{good},\n]", 2, "comma after", 1), (f'[{good},\n{{"label": "A" "do": 1}}]', 2, "isn't JSON", 1),
+            (f'[\n{{"do": [["spawn", "x"]]}},\n{good}]', 2, "no label", 1), (f'[{{"label": "A", "do": ["spawn", "x"]}},{good}]', 1, "list of steps", 1),
+            (f'[{{"label": "A", "do": [["digitalis", "nonsense"]]}},{good}]', 1, "no command called digitalis nonsense", 1),
+            (f'[{{"label": "A", "menu": ["power"], "do": [["spawn", "x"]]}},{good}]', 1, '"digitalis" or "power"', 1),
+            ('[{"label": "A", "asks": true, "do": [["spawn", "x"]]}]', 1, "Did you mean ask?", 1), ('[{"label": "A", "hint": 3, "do": [["spawn", "x"]]}]', 1, "hint can't be 3", 1),
+            ('[{"label": "A", "do": [["spawn", "systemctl", "reboot"]]}]', 1, "Use digitalis session end reboot", 1), ('{"label": "A"}', 1, "begins with [", 0), ("", 1, "begins with [", 0),
+            ("[3]", 1, "in braces", 0)):
+        rows, wrong = own(text)
+        assert len(rows) == kept and len(wrong) == 1 and wrong[0][0] == line and word in wrong[0][1], (text, rows, wrong)
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert any(f"mistake in line {line}" in r["label"] and word in r["about"] for r in control()), text
+            assert {"Lock", "Shut down"} <= {r["label"] for r in dg.menu_power()["rows"]}
+    dg.LOCAL_MENU.unlink()
+    assert dg.own_rows() == ([], []) and own("[]") == ([], [])
+    dg.LOCAL_MENU.unlink()
+
+
+def test_the_keys_on_a_row_are_the_ones_bound_now() -> None:
+    binds = dg.binds
+    dgsh = "/home/x/.config/hypr/scripts/dg.sh "
+    bind = lambda mask, key, description, arg, dispatcher="exec": {"modmask": mask, "key": key, "description": description, "dispatcher": dispatcher, "arg": arg, "submap": ""}
+    live = binds.Live([bind(64, "N", "", dgsh + "theme toggle"), bind(8, "F4", "close the window and its tray icon", dgsh + "close"), bind(64, "D", "system console", dgsh + "hud"),
+                       bind(65, "D", "console too", dgsh + "hud"), bind(72, "1", "take the window to a workspace", "1", "movetoworkspace"), bind(64, "Y", "lock", "swaylock")])
+    for caps, now in ((("Super", "T"), "Super+N"), (("Super", "Q"), "Alt+F4"), (("Super", "D"), "Super+D"), (("Super", "W"), ""), (("Super", "Alt", "1"), "Super+Alt+1"),
+                      (("Super", "Alt", "2"), ""), (("Super", "L"), "Super+Y")):
+        assert live.text(*caps) == now, (caps, live.text(*caps))
+    assert binds.Live(None).text("Super", "T") == "Super+T"          # no answer: what binds.conf says
+    real, binds.now = binds.now, lambda: live
+    try:
+        rows = {r["label"]: r["caps"] for r in dg.MENUS["power"]()["rows"] if "caps" in r}
+        assert rows["Lock"] == ["Super", "Y"], rows
+        boot = sys.modules.get("digitalis.bootseq") or __import__("digitalis.bootseq").bootseq
+        assert boot.first_keys() == "Super+N changes the colour", boot.first_keys()
+    finally:
+        binds.now = real
+    assert boot.first_keys() == "Super opens things · Super+F1 lists every key · Super+T changes the colour"
+
+
+def test_every_key_on_a_row_is_built_in() -> None:
+    w = {"address": "0x7", "class": "a.One", "title": "t", "workspace": {"id": 2, "name": "2"}, "floating": False, "fullscreen": 0}
+    with patched(hypr_json=lambda what: {"activewindow": w, "clients": [w], "workspaces": []}[what], running_pid=lambda _n: True):
+        rows = [*control(), *dg.menu_power()["rows"], *dg.menu_win()["rows"], *dg.menu_win_move("0x7")["rows"], *dg.menu_wall()["rows"]]
+        w["floating"] = True
+        for r in [*rows, *dg.menu_win()["rows"]]:
+            assert not r.get("caps") or tuple(r["caps"]) in dg.binds.built_in(), r
+
+
 def test_window_options() -> None:
     w = {"address": "0x7", "class": "a.One", "title": "t", "workspace": {"id": 2, "name": "2"}, "floating": False, "fullscreen": 0}
     with patched(hypr_json=lambda what: {"activewindow": w, "clients": [w], "workspaces": []}[what]):
@@ -143,6 +222,11 @@ def test_no_sooner_than_a_key() -> None:
         dg.menu_control()
         best = min((lambda t: (dg.menu_control(), time.perf_counter() - t)[1])(time.perf_counter()) for _ in range(5))
     assert best < 0.05, best
+
+
+def test_the_home_folder_in_a_step() -> None:
+    row, said = sys.modules["digitalis.menus"].own_row({"label": "A", "do": [["spawn", "~/x", "a~/b", "~"], ["digitalis", "session", "end", "reboot", "--", "~/y"]], "ask": False})
+    assert not said and row["do"] == [["spawn", f"{dg.HOME}/x", "a~/b", "~"], ["digitalis", "session", "end", "reboot", "--", f"{dg.HOME}/y"]], (said, row)
 
 
 run(dict(globals()))

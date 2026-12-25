@@ -56,4 +56,21 @@ def test_a_key_that_is_not_listed() -> None:
     assert [binds.name(k).cap for k in ("F12", "KP_Add", "mouse:275", "g")] == ["F12", "KP add", "Button 4", "G"]
 
 
+def test_no_key_twice() -> None:
+    """A second line for a key is a mistake, unless it stands right under the first or only sends an event."""
+    text = (REPO / "config/hypr/binds.conf").read_text()
+
+    def doubled(text: str) -> list[str]:
+        first, bad = {}, []
+        for b in binds.lines_of(text, REPO, {}, 0):
+            if ("d" in b.flags or b.dispatcher != "event") and (was := first.setdefault(b.chord, b)) is not b:
+                if b.line != was.line + 1:
+                    bad.append(f"config/hypr/binds.conf:{b.line}: {b.written} is bound in line {was.line} already")
+                first[b.chord] = b
+        return bad
+    assert not doubled(text), doubled(text)
+    for more in ("bindd = $mod, T, again, exec, x", "bind = SUPER, code:10, exec, x", "bind = SUPER, 1, exec, x"):
+        assert len(doubled(text.replace("# ── capture", f"{more}\n# ── capture"))) == 1, more
+
+
 run(dict(globals()))

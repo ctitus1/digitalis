@@ -288,7 +288,7 @@ class Seg(Gtk.Box, Held):
         """Build the buttons from (key, text) pairs. `on_pick` gets the key.
 
         Args:
-            per_row: Break the options into rows of this many. The last option gets its own row.
+            per_row: Break the options into rows of this many. The last row can have fewer, and they are wider.
             name: The group's name for screen readers. On screen, the heading above says it.
         """
         super().__init__(homogeneous=not per_row, orientation=Gtk.Orientation.VERTICAL if per_row else Gtk.Orientation.HORIZONTAL,
@@ -297,7 +297,7 @@ class Seg(Gtk.Box, Held):
             name_it(self, name)
         self.btns: dict[str, Gtk.Button] = {}
         if per_row:
-            rows = [options[i:i + per_row] for i in range(0, len(options) - 1, per_row)] + [options[-1:]]
+            rows = [options[i:i + per_row] for i in range(0, len(options), per_row)]
         else:
             rows = [options]
             self.add_css_class("seg")

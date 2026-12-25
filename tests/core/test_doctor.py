@@ -226,4 +226,61 @@ def test_outside_a_session() -> None:
     assert found[0].command.endswith("install/link.sh") and found[1].command == "digitalis theme reload"
 
 
+def test_a_key_that_is_bound_twice() -> None:
+    own = dg.CONF / "hypr/local.conf"
+    own.parent.mkdir(parents=True, exist_ok=True)
+    more = own.with_name("more.conf")
+    more.write_text("bind = $mod, B, exec, firefox\n")
+    for text, keys, says in (
+            ("bindd = SUPER, T, terminal, exec, $term", ["Super+T"], "“next mode” from Digitalis and “terminal” from ~/.config/hypr/local.conf. To keep only yours, put this line above it: unbind = SUPER, T."),
+            ("unbind = SUPER, T\nbind = SUPER, t, exec, x", [], ""), ("unbind = super, t\nbind = SUPER, t, exec, x", ["Super+T"], "spell the key in just that way"),
+            ("bind = $mod SHIFT, N, exec, x", ["Super+Shift+N"], "unbind = SUPER SHIFT, N"), ("bind = SUPER, grave, exec, x", ["Super+`"], "unbind = SUPER, code:49"),
+            ("bind = SUPER, F9, exec, x\nbindr = SUPER, Space, exec, x # SUPER, T\nbind = SUPER, mouse:272, exec, x", ["Super+Left drag"], ""), ("unbind = all\nbind = SUPER, T, exec, x", [], ""),
+            ("submap = own\nbind = SUPER, T, exec, x\nsubmap = reset", [], ""), ("source = ./more.conf\n$b = B\nbind = SUPER, $b, exec, y", ["Super+B", "Super+B"], "web browser"),
+            ("bind = SUPER, T, exec, x\nunbind = SUPER, T", [], ""), ("bind = , mouse:272, exec, x", [], "")):
+        own.write_text(text + "\n")
+        found = doctor.twice()
+        assert [f.about[0].lower() for f in found] == [k.lower() for k in keys] and (not found or says in found[0].what), (text, found)
+    own.write_text("unbind = SUPER, 3\nunbind = SUPER, code:14\nunbind = SUPER, F9\nunbind = SUPER, slash\n")
+    found, = doctor.twice()
+    assert found.what == "unbind = SUPER, 3 in ~/.config/hypr/local.conf takes nothing off, so “go to a workspace” still runs. Write it as Digitalis does: unbind = SUPER, code:12", found
+    own.write_text("unbind = SUPER, 3\nbind = SUPER, 3, exec, x\n")
+    found, = doctor.twice()
+    assert "Super+3 is bound twice" in found.what and "unbind = SUPER, code:12." in found.what, found
+    own.write_text("\n\nbind = SUPER, T, exec, x\n")
+    assert doctor.twice()[0].command == "nano +3 ~/.config/hypr/local.conf"
+    own.unlink()
+    assert doctor.twice() == []
+
+
+def test_a_row_of_the_menus_with_a_mistake() -> None:
+    dg.LOCAL_MENU.write_text('[{"label": "A", "do": [["spawn", "x"]]},\n {"label": "B"}]')
+    found, = doctor.menu_rows()
+    assert found.what == 'menu.local.json, line 2: B: do is a list of steps, and each step a list of words: [["spawn", "ghostty"]].', found
+    assert found.command == "nano +2 ~/.config/digitalis/menu.local.json"
+    dg.LOCAL_MENU.unlink()
+    assert doctor.menu_rows() == []
+
+
+def test_an_effect_of_ones_own_with_a_mistake() -> None:
+    looks = dg.LOCAL_MENU.parent / "wall" / "looks"
+    looks.mkdir(parents=True)
+    assert doctor.effects() == []
+    (looks / "snow.glsl").write_text("//! role scene\n//! param size float 1 2\n//! pass show screen\nvoid main() {}\n")
+    found, = doctor.effects()
+    assert found.what == "snow.glsl, line 2, can't be drawn on the wallpaper: param size: needs lo hi default.", found
+    assert found.command == "nano +2 ~/.config/digitalis/wall/looks/snow.glsl", found
+    (looks / "snow.glsl").unlink()
+
+
+def test_edited_files_are_a_note() -> None:
+    from digitalis.checkout import OWN_PLACES, Edit, own_place
+    files = [Edit("config/hypr/binds.conf", own_place("config/hypr/binds.conf")), Edit("lib/digitalis/wall.py", own_place("lib/digitalis/wall.py"))]
+    out = doctor.report([], [], files)
+    assert out.startswith("Nothing is wrong") and "binds.conf   (your own lines go in ~/.config/hypr/local.conf)" in out and out.endswith("whether it does."), out
+    mine = (REPO / "docs/reference/files.md").read_text().partition("## Your own files")[2].partition("\n## ")[0]
+    for start, own in OWN_PLACES:
+        assert own.split("*")[0] in mine and (any(REPO.glob(start + "*")) or (REPO / start).exists()), (start, own)
+
+
 run(dict(globals()))

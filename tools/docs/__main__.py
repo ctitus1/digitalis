@@ -2,7 +2,7 @@
 
     python3 tools/docs write              fill the marked regions of every page and config/zsh/_digitalis, then check
     python3 tools/docs check              fail if one is behind the code, or a link, a command, an example or an import is wrong
-    python3 tools/docs json [NAME [PART]]    the facts themselves: `json keys Windows`, `json effects blocks`
+    python3 tools/docs json [NAME [PART]]    the facts themselves: `json keys Windows`, `json keys super+t`
     python3 tools/docs site [FOLDER]      the pages as a site, in build/docs or FOLDER. `digitalis docs` opens it
 
 A region is what stands between <!-- facts: NAME argument="VALUE" --> and <!-- /facts -->. Never edit it by hand:

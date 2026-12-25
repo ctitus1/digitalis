@@ -139,7 +139,7 @@ the power supply the same.
 | `~/.local/share/digitalis/wall/media/models/` | The same for models |
 | `~/.local/share/digitalis/wall/library.json` | The index of both |
 | `~/.config/digitalis/wall/reels/` | One JSON file per playlist |
-| `~/.config/digitalis/wall/looks/` | Your own effects and layers |
+| `~/.config/digitalis/wall/looks/` | Your own [scenes, effects and layers](../guides/write-an-effect.md) |
 | `~/.cache/digitalis/wall/` | What was converted and drawn. It can all be made again |
 
 The manager looks through the drop folders when it opens, and converts again what you've cleared out of `~/.cache`. **SCAN FOLDERS**, which is there
@@ -166,7 +166,7 @@ In commands, the scenes have the IDs in [their table](#scenes). For the rest, mo
 So a teapot in ink with a HUD frame over it is `digitalis wall model teapot effect ink+hud camera orbit`. `digitalis wall list --json` has every ID,
 setting and limit. Some effects have one version for videos and another for models: `source` tells them apart. [All commands](commands.md#wallpaper).
 
-In [`state.json`](settings.md), `wall_layers` are the layers of the scenes. Those of a video or a model are inside `wall_feed` and `wall_mesh`.
+In [`state.json`](settings.md), `wall_layers` are the layers of the scenes, and `wall_scenes` the settings of your own scenes. Those of a video or a model are inside `wall_feed` and `wall_mesh`.
 
 <details>
 <summary>Why it's like this</summary>

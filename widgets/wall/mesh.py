@@ -553,16 +553,19 @@ float gridLine(vec2 g, float spacing) {
     float line = 1.0 - clamp(min(a.x, a.y), 0.0, 1.0);
     return line * (1.0 - smoothstep(0.12, 0.45, max(w.x, w.y)));
 }
+// Call it for every pixel, also where the model is. fwidth compares the four pixels of a 2x2 block, and is
+// undefined if one of them took another branch or has returned: then the model's outline flickers.
 vec3 floorOver(vec3 col, vec2 uv) {
-    vec3 q = vec3(uv * 2.0 - 1.0, 1.0);
+    if (uFloorOn < 0.5) return col;
+    vec3 q = vec3(uv * 2.0 - 1.0, 1.0), sky = col;
     float w = dot(uFH2, q);
-    if (uFloorOn < 0.5 || w <= 0.0) return col;
-    vec2 p = vec2(dot(uFH0, q), dot(uFH1, q)) / w;
+    vec2 p = vec2(dot(uFH0, q), dot(uFH1, q)) / (abs(w) < 1e-6 ? 1e-6 : w);
     float fade = exp(-length(p) * 0.22);
     col = mix(col, uN4, gridLine(p, 0.25) * 0.5 * fade);
     col = mix(col, uN6, gridLine(p, 1.0) * 0.6 * fade);
     vec2 s = p / max(uFoot * 1.15, vec2(0.05));
-    return col * (1.0 - 0.38 * exp(-dot(s, s) * 1.6));     // contact shadow
+    col *= 1.0 - 0.38 * exp(-dot(s, s) * 1.6);             // contact shadow
+    return w > 0.0 ? col : sky;
 }
 """
 
@@ -573,10 +576,8 @@ uniform sampler2D uGbuf, uGaux;
 void main() {
     vec4 g = texture(uGbuf, vUV);
     vec4 a = texture(uGaux, vUV);
-    vec3 col;
-    if (g.w <= 0.0) {                                    // no model here: the background and the floor
-        col = floorOver(mix(uBg, uBg2, vUV.y * 0.55), vUV);
-    } else {
+    vec3 col = floorOver(mix(uBg, uBg2, vUV.y * 0.55), vUV);
+    if (g.w > 0.0) {                                     // the model
         vec3 nw = transpose(mat3(uView)) * g.xyz;
         float hemi = 0.5 + 0.5 * nw.y;
         vec3 fill = mix(uBg2, uN4, hemi) * (0.55 + 0.9 * a.b);

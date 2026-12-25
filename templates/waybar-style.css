@@ -1,4 +1,4 @@
-/* DIGITALIS generated, waybar, mode {{mode}}. Edit templates/waybar-style.css
+/* DIGITALIS generated, waybar, mode {{mode}}. To change it, put a copy of templates/waybar-style.css in ~/.config/digitalis/templates
    An app bar, not a dock: flat graphite, 1px divider, label/value readouts,
    one slanted accent tab (the logo) and one accent underline (where you are). */
 /* A plain path and not file://. waybar's reload_style_on_change watches the imports that it

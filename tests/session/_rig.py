@@ -2,10 +2,11 @@
 
 README.md here describes how it is made and what it can't show. A test calls `enter(__file__)`
 first. That starts the same file again inside the box and exits with its result, so what follows
-runs there. `Session()` logs in.
+runs there. `Session()` logs in. The file can lie anywhere, and `tools/dev box FILE` needs neither.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -17,7 +18,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
+import tomllib
+from itertools import islice
 from pathlib import Path
+
+import _room
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -25,14 +31,16 @@ INSIDE = "DIGITALIS_TEST_BOX"
 PASSWORD = "right"                                   # what the box's PAM takes
 PANEL, TV = "eDP-1", "HDMI-A-9"                      # its screens (the TV's port is one no machine has)
 SAY = Path("/run/box")                               # what the stand-ins write down
+OUT = Path("/run/out")                               # enter(out=…)
 DG = str(Path.home() / ".local/bin/digitalis")
 fails: list[str] = []
 
 
 # ───────────────────────────────────────────────────────────── outside: the box
 def skip(why: str) -> None:
-    print(f"  skipped: {why}")
-    sys.exit(0)
+    """End a test that this computer can't run. For tools/dev, which was asked to show something, that is a failure."""
+    print(f"  skipped: {why}", flush=True)
+    sys.exit(1 if os.environ.get("BOX_WANTED") else 0)
 
 
 def render_node() -> str:
@@ -40,7 +48,7 @@ def render_node() -> str:
 
     Never NVIDIA's: a card that sleeps stays asleep, and its driver isn't in the box.
     """
-    good = {"i915": 0, "xe": 0, "amdgpu": 1, "radeon": 1, "virtio_gpu": 2}
+    good = {"i915": 0, "xe": 0, "amdgpu": 1, "radeon": 1, "virtio-pci": 2}         # the last is a virtual machine's
     found = []
     for d in Path("/sys/class/drm").glob("renderD*"):
         driver = (d / "device/driver").resolve().name
@@ -80,6 +88,24 @@ exec tail -f /tmp/udev
     "lspci": "#!/bin/sh\nexit 0\n",
     "nvidia-smi": "#!/bin/sh\nexit 9\n",
 }
+USER_DIRS = ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Public", "Templates", "Videos")
+# Appended to the box's copy of modal.py, because Hyprland doesn't say which layer has the keyboard. It lists a layer
+# and sets the submap at once, but hands over the keys with the layer's first frame. On a slow GPU that is up to 1 s later.
+MODAL = "widgets/common/modal.py"
+KEYS = f'''
+
+_plain, _seen = keyboard, set()
+def keyboard(win, *a, **k):
+    if win not in _seen:
+        _seen.add(win)
+        note = Path(f"{SAY}/has-keys-{{os.getpid()}}-{{len(_seen)}}")
+        win.connect("notify::is-active", lambda w, _p: note.write_text(str(int(w.is_active()))))
+    return _plain(win, *a, **k)
+'''
+APP_FILES = 200                                      # more, and it's no configuration
+OWN_PAGE = REPO / "docs/reference/files.md"          # its table "Your own files" says what a person has
+BOX_SCREENS = f"monitor = {PANEL}, 2560x1600@60, 0x0, 1.25\nmonitor = , 1920x1080@60, auto-right, 1\nxwayland {{\n  enabled = false\n}}\n"
+MARK = "the person's own shortcuts are after this one"
 PAM = "auth required pam_exec.so quiet expose_authtok {}/pam-check\naccount required pam_permit.so\n"
 
 
@@ -97,8 +123,7 @@ def make_home(home: Path, say: Path) -> None:
     for f in ("hyprland.conf", "rules.conf", "binds.conf", "hyprlock.conf", "hyprlock-safe.conf", "digitalis.xkb", "scripts"):
         (home / ".config/hypr" / f).symlink_to(repo / "config/hypr" / f)
     (home / ".local/bin/digitalis").symlink_to(repo / "bin/dg")
-    (home / ".config/hypr/local.conf").write_text(
-        f"monitor = {PANEL}, 2560x1600@60, 0x0, 1.25\nmonitor = , 1920x1080@60, auto-right, 1\nxwayland {{\n  enabled = false\n}}\n")
+    (home / ".config/hypr/local.conf").write_text(BOX_SCREENS)
     plugins = real / ".config/hypr/plugins.conf"     # the title bars, where they are installed
     (home / ".config/hypr/plugins.conf").write_text(plugins.read_text() if plugins.exists() else "")
     for name, text in STUBS.items():
@@ -108,19 +133,128 @@ def make_home(home: Path, say: Path) -> None:
     (say / "pam").mkdir()
 
 
-def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | None = None) -> None:
+def in_box(f: Path) -> tuple[Path, bool]:
+    """Return the path that a file or folder of the computer has in the box, and whether it has to be shown there."""
+    f, user = f.absolute(), Path.home()
+    if f.is_relative_to(REPO):
+        return user / "digitalis" / f.relative_to(REPO), False
+    if f == user or f in user.parents:               # that would hide the box's own home
+        return user, False
+    if f.is_relative_to(user / "digitalis"):         # where the checkout is, and nothing can be put
+        return Path("/run/shown") / f.relative_to(user / "digitalis"), True
+    return f, any(f.is_relative_to(top) for top in (user, "/tmp", "/run", "/dev"))
+
+
+def own_files() -> list[Path]:
+    """Return the person's own files that are in this home, by the table in OWN_PAGE."""
+    table = re.search(r"^## Your own files\n(.*?)^## ", OWN_PAGE.read_text(), re.M | re.S)
+    cells = [row.split("|")[1] for row in table[1].splitlines() if row.startswith("| `")]
+    cells.append("`~/.config/digitalis/themes.json`")     # the modes that the person saved
+    found = [f for cell in cells for name in re.findall(r"`~/([^`]+)`", cell) for f in Path.home().glob(name.rstrip("/"))]
+    return sorted({f for one in found for f in ([one] if one.is_file() else one.rglob("*")) if f.is_file()})
+
+
+def take_along(home: Path) -> list[Path]:
+    """Copy the person's own files into the box's home, and the files of the home that they name.
+
+    Return the first ones. A name in a comment doesn't count, nor a file of more than 4 MB. The
+    screens are still the box's: its rules come after the person's.
+    """
+    real, own = Path.home(), own_files()
+    named = re.compile(rf"(?:~|\$HOME|\$\{{HOME\}}|{re.escape(str(real))})/([\w.@%+/-]+)")
+    todo, seen = list(own), set()
+    while todo:
+        f = todo.pop()
+        to = home / f.relative_to(real)
+        if f in seen or f.stat().st_size > 4 << 20:
+            continue
+        seen.add(f)
+        if f not in own and (to.exists() or to.is_symlink()):       # the checkout's, which is there already
+            continue
+        to.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(f, to)
+        text = f.read_text(errors="replace") if f.stat().st_size < 1 << 18 else ""
+        code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith(("#", "//")) or ln.startswith("#!"))
+        todo += [x for name in named.findall(code) if (x := real / name).is_file() and not x.is_relative_to(real / "digitalis") and REPO not in x.parents]
+    dirs = real / ".config/user-dirs.dirs"  # Documents and the others, as they are called here
+    said = dirs.read_text(errors="replace") if dirs.is_file() else ""
+    names = re.findall(r'^XDG_\w+_DIR="\$HOME/([^"]+)"', said, re.M) or USER_DIRS
+    for name in names:
+        if ".." not in Path(name).parts:
+            (home / name).mkdir(parents=True, exist_ok=True)
+    (home / ".config/user-dirs.dirs").write_text(said)
+    main = home / ".config/hypr/hyprland.conf"       # so that an error keeps its file and its line
+    main.unlink()
+    main.write_text(f"source = {real}/digitalis/config/hypr/hyprland.conf\nsource = ~/.config/hypr/box.conf\n")
+    (home / ".config/hypr/box.conf").write_text(BOX_SCREENS)
+    with open(home / ".config/hypr/plugins.conf", "a") as f:     # the last one before local.conf
+        f.write(f"\nbind = , XF86Launch9, exec, {MARK}\n")
+    return own
+
+
+def app_configs(home: Path) -> list[str]:
+    """Copy the configuration of each app that the person's manifest names, and return a line for each.
+
+    It is the folder ~/.config/APP. A large one is a profile with caches, and stays out.
+    """
+    out, manifest = [], Path.home() / ".config/digitalis/templates/manifest.toml"
+    try:
+        items = tomllib.loads(manifest.read_text())["t"]
+        apps = {item["app"] for item in items if isinstance(item.get("app"), str) and re.fullmatch(r"[\w.+-]*\w", item["app"])}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):       # `digitalis render` says what is wrong with it
+        return []
+    for app in sorted(apps):
+        there = Path.home() / ".config" / app
+        if not there.is_dir():
+            out.append(f"{app}: there is no ~/.config/{app}, so its own settings aren't here")
+            continue
+        files = list(islice((f for f in there.rglob("*") if f.is_file()), APP_FILES + 1))
+        if len(files) > APP_FILES or sum(f.stat().st_size for f in files) > 4 << 20:
+            out.append(f"{app}: ~/.config/{app} is too large and was left out")
+            continue
+        for f in files:
+            to = home / f.relative_to(Path.home())
+            if not to.exists() and not to.is_symlink():
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(f, to)
+        out.append(f"{app}: ~/.config/{app} is here too")
+    return out
+
+
+def clear_out(base: Path) -> None:
+    """Remove the homes that killed runs left a day ago or earlier. One can hold a person's own files."""
+    for left in base.glob("box.*"):
+        with contextlib.suppress(FileNotFoundError):         # another run removed it just now
+            if left.stat().st_mtime < time.time() - 86400:
+                shutil.rmtree(left, ignore_errors=True)
+
+
+def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | None = None, own: bool = False, shown: dict | None = None,
+          out: Path | None = None) -> None:
     """Returns inside the box.
 
     Outside, it makes the box, runs `file` in it and exits as that did; skipped (exit 0, says so)
     where something it is made of is missing. `writable`: files of the checkout the test may write
     over, in a copy (the rest of it is read-only there). `binds`: a folder of the machine's (/sys/…)
-    and the one in SAY that stands there instead. BOX_BRANCH=NAME runs it against that branch, as
+    and the one in SAY that stands there instead. `own`: the person's own files and the programs in
+    ~/.local/bin are in the box too. `shown`: files and folders of the computer to be read there, and
+    the path that each has inside. `out`: a folder that the box writes to, as OUT. BOX_BRANCH=NAME runs it against that branch, as
     committed, in place of this checkout.
     """
+    if os.environ.get("BOX_SESSION") and (writable or binds or own and not os.environ.get("BOX_OWN")):
+        sys.exit("This session is up already, so enter() can't change it. " + (
+            "Start it with your own files: tools/dev box --own FILE.py" if own and not (writable or binds) else
+            "Its `writable` and `binds` need a session that the script starts itself:\n"
+            f"  PYTHONPATH={REPO}/tests/session python3 FILE.py, without tools/dev box"))
     if os.environ.get(INSIDE):
         def late(*_: object) -> None:
             check(f"done within {seconds:.0f} s", False)
             done()
+        def crashed(kind, e, tb) -> None:            # the logs say why there was nothing to look at
+            traceback.print_exception(kind, e, tb, file=sys.stdout)
+            check(f"no {kind.__name__}: {e}", False)
+            done()
+        sys.excepthook = crashed
         signal.signal(signal.SIGALRM, late)
         signal.alarm(int(seconds))
         return
@@ -129,9 +263,12 @@ def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | No
             skip(f"no {exe}")
     if subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], capture_output=True).returncode:
         skip("no sandbox to be had here (bwrap)")
+    if not until(_room.desktops, 10):                # the test before this one may still be ending
+        skip(f"this user's programs hold too many inotify instances for a second desktop ({_room.MORE})")
     node, user = render_node(), Path.home()
     base = Path(os.environ.get("XDG_CACHE_HOME") or user / ".cache") / "digitalis-tests"
     base.mkdir(parents=True, exist_ok=True)
+    clear_out(base)
     root = Path(tempfile.mkdtemp(prefix="box.", dir=base))
     pyc = base / "session-pycache"                   # kept: a session starts in half the time with it
     pyc.mkdir(exist_ok=True)
@@ -140,6 +277,9 @@ def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | No
         home, say = root / "home", root / "say"
         say.mkdir()
         make_home(home, say)
+        mine = take_along(home) if own else []
+        (say / "own").write_text("".join(f"{f}\n" for f in mine))
+        (say / "apps").write_text("".join(f"{line}\n" for line in (app_configs(home) if own else ())))
         tree = REPO
         if branch := os.environ.get("BOX_BRANCH"):
             tree = root / "tree"
@@ -166,21 +306,39 @@ def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | No
             cmd += ["--ro-bind", str(fonts), str(fonts)]
         if a11y.exists():
             cmd += ["--ro-bind", str(root / a11y.name), str(a11y)]
-        for i, f in enumerate(writable):
+        for i, f in enumerate({MODAL: 0} | dict.fromkeys(writable)):
             shutil.copy(tree / f, root / f"own{i}")
+            if f == MODAL:
+                with open(root / f"own{i}", "a") as copy:
+                    copy.write(KEYS)
             cmd += ["--bind", str(root / f"own{i}"), str(user / "digitalis" / f)]
         for there, name in (binds or {}).items():
             (say / name).mkdir()
             cmd += ["--bind", str(say / name), there]
+        path = f"{SAY}/bin:/usr/local/bin:/usr/bin:/bin"
+        if own:
+            path += f":{user}/.local/bin"
+            for f in (user / ".local/bin").glob("*"):
+                if f.is_file() and f.name != "digitalis":
+                    cmd += ["--ro-bind", str(f.resolve()), str(f)]
+        for f, there in (shown or {}).items():
+            cmd += ["--ro-bind", str(f), str(there)]
+        if out:
+            cmd += ["--bind", str(out), str(OUT)]
+        inside = Path(file).resolve()
+        if inside.is_relative_to(REPO):
+            inside = user / "digitalis" / inside.relative_to(REPO)
+        else:
+            cmd += ["--ro-bind", str(inside), f"/run/probe/{inside.name}"]
+            inside = Path("/run/probe", inside.name)
         cmd += ["--chdir", str(user), "--clearenv"]
         env = {INSIDE: "1", "HOME": str(user), "USER": os.environ.get("USER", "user"), "LOGNAME": os.environ.get("USER", "user"),
-               "SHELL": "/bin/sh", "LANG": "C.UTF-8", "PATH": f"{SAY}/bin:/usr/local/bin:/usr/bin:/bin", "BOX_GPU": node,
+               "SHELL": "/bin/sh", "LANG": "C.UTF-8", "PATH": path, "BOX_GPU": node,
                "XDG_RUNTIME_DIR": run, "XDG_SESSION_ID": "1", "XDG_SESSION_TYPE": "wayland", "XDG_SESSION_CLASS": "user",
-               "XDG_CURRENT_DESKTOP": "Hyprland", "XDG_SESSION_DESKTOP": "Hyprland", "PYTHONPYCACHEPREFIX": str(user / ".pycache"),
+               "XDG_CURRENT_DESKTOP": "Hyprland", "XDG_SESSION_DESKTOP": "Hyprland", "PYTHONPYCACHEPREFIX": str(user / ".pycache"), "PYTHONPATH": str(user / "digitalis/tests/session"),
                "DBUS_SESSION_BUS_ADDRESS": f"unix:path={run}/bus"}
         for k, v in env.items():
             cmd += ["--setenv", k, v]
-        inside = user / "digitalis" / Path(file).resolve().relative_to(REPO)
         rc = subprocess.run([*cmd, "python3", str(inside), *sys.argv[1:]], stdin=subprocess.DEVNULL).returncode
     finally:
         if keep := os.environ.get("BOX_KEEP"):       # a folder to leave the box's home and notes in, to look at
@@ -191,6 +349,20 @@ def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | No
 
 
 # ───────────────────────────────────────────────────────────── inside
+def own_bar() -> dict[str, dict]:
+    """Return the readings that the person's bar.local.json adds, by their names without custom/."""
+    from digitalis.own_parts import BAR_LOCAL, own_names, read_jsonc
+    names = own_names()
+    said = read_jsonc(BAR_LOCAL.read_text()) if names else {}
+    return {n: said.get(f"custom/{n}") or said.get(f"custom/{n.removesuffix('-exec')}", {}) for n in names}
+
+
+def save_modes(saved: dict | None) -> None:
+    """Save modes of the person's own, {name: colour}, before the login."""
+    if saved:
+        (Path.home() / ".config/digitalis/themes.json").write_text(json.dumps({"saved": saved}))
+
+
 def until(what, seconds: float = 5.0, every: float = 0.03):
     """what()'s first true answer within `seconds`, else its last one."""
     end = time.monotonic() + seconds
@@ -258,16 +430,54 @@ QUIRKS = (("waybar.log", "gtk_container_forall: assertion 'GTK_IS_CONTAINER"), (
           ("wall.log", "gdk_gl_context_ensure_egl_surface"), ("quick.log", MAP), ("hud.log", MAP))
 
 
+class Compositor:
+    """The Hyprland of a session that another process started, with what a test asks of a Popen."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def poll(self) -> int | None:
+        """Return None while it runs. Its exit code isn't known here, so 0 says only that it ended."""
+        return None if self.pid in procs() else 0
+
+
+def layout_codes(layout: str, variant: str = "") -> dict[str, int]:
+    """Return the keys that a layout types without Shift or AltGr, each with its code. Their names are Keyboard's."""
+    import ctypes
+    x = ctypes.CDLL("libxkbcommon.so.0")
+    keymap = Keyboard.compiled(x, layout, variant)
+    x.xkb_keymap_key_get_syms_by_level.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(ctypes.c_uint32))]
+    syms, name, out = ctypes.POINTER(ctypes.c_uint32)(), ctypes.create_string_buffer(64), {}
+    for code in range(9, 256) if keymap else ():
+        if x.xkb_keymap_key_get_syms_by_level(keymap, code, 0, 0, ctypes.byref(syms)) > 0:
+            x.xkb_keysym_get_name(syms[0], name, 64)
+            out.setdefault(Keyboard.canon(name.value.decode()), code - 8)
+    return out
+
+
 class Session:
     """A login: the two buses, logind, Hyprland with the installed config, and whatever that starts.
 
     `state` is the start of state.json, and what it lacks is Digitalis's default. `without` names
-    programs that aren't installed. `slow` ones take that many seconds to start.
+    programs that aren't installed. `slow` ones take that many seconds to start. `bare` is Hyprland
+    alone, up in a second: enough for a program that needs a display.
+
+    In a script that `tools/dev box` runs, it is the session that is up already.
     """
 
-    def __init__(self, state: dict | None = None, without: tuple = (), slow: dict | None = None, wait: bool = True) -> None:
+    def __init__(self, state: dict | None = None, without: tuple = (), slow: dict | None = None, wait: bool = True, bare: bool = False) -> None:
         self.run = Path(os.environ["XDG_RUNTIME_DIR"])
         self.dg = self.run / "digitalis"
+        if pid := os.environ.get("BOX_SESSION"):
+            if state or without or slow:
+                sys.exit("This session is up already: its settings are for tools/dev box --set.")
+            self.compositor, self.keys = Compositor(int(pid)), Keyboard()
+            self.residents = {n for n in RESIDENTS if self.ready(n)}
+            return
+        if bare:
+            main = Path.home() / ".config/hypr/hyprland.conf"
+            main.unlink()
+            main.write_text(BOX_SCREENS)
         conf = Path.home() / ".config/digitalis/state.json"
         # no start-up sequence, a terminal over everything for 3 s
         conf.write_text(json.dumps({"mode": "sodium", "bootseq": False, "wall_on": False, **(state or {})}))
@@ -277,10 +487,21 @@ class Session:
         for name, s in (slow or {}).items():
             script(SAY / "bin" / name, f'#!/bin/sh\nsleep {s}\nexec /usr/bin/{name} "$@"\n')
         self._buses()
+        if not bare:
+            self.render()
         self.compositor = self._hyprland()
         self.keys = Keyboard()
-        if wait:
+        if wait and not bare:
             self.up()
+
+    @staticmethod
+    def render() -> None:
+        """Write the files from the templates, as install/link.sh does before the first login.
+
+        They name the checkout that the command belongs to, which a test may have changed.
+        """
+        done = subprocess.run([DG, "render"], capture_output=True, text=True)
+        (SAY / "render").write_text(done.stderr)
 
     def _buses(self) -> None:
         # AppArmor off: the sandbox can't ask the kernel for its policy
@@ -375,20 +596,51 @@ class Session:
         """Wait until a layer of Digitalis holds the keyboard, or none does."""
         return until(lambda: (self.submap() == "modal") == on, seconds)
 
-    def open(self, key: str) -> bool:
-        """Wait until what this key opens is there, with the keyboard.
-
-        The keyboard reaches it a frame after the submap is set. An Esc within some 20 ms reaches
-        the window behind.
-        """
+    def open(self, key: str, seconds: float = 3.0) -> bool:
+        """Wait until what this key opens is there, with the keyboard. A widget that isn't running takes longer."""
+        for f in SAY.glob("has-keys-*"):             # what closed last may not have said so yet
+            f.unlink(missing_ok=True)
         self.keys.press(key)
-        ok = self.modal(True) and bool(until(self.cards))
-        time.sleep(0.15)
-        return ok
+        return self.modal(True, seconds) and bool(until(self.cards)) and self.has_keys()
+
+    @staticmethod
+    def has_keys(seconds: float = 8.0) -> bool:
+        """Wait until a layer of Digitalis gets the keys (KEYS). modal() is true before that."""
+        def one() -> bool:
+            return any(f.read_text() == "1" and Path(f"/proc/{f.name.split('-')[2]}").exists() for f in SAY.glob("has-keys-*"))
+        return bool(until(one, seconds))
 
     def cards(self) -> list[str]:
         """Return the layers of Digitalis that open and close."""
         return [x for x in self.layers() if x.startswith("digitalis-") and x not in ("digitalis-edges", "digitalis-wall", "digitalis-warming")]
+
+    def enter_keys(self, words: list[str]) -> None:
+        """Press keys and type text, one after the other, each once what the last one did is there.
+
+        A word that is no key, such as reboot, is typed. A key right after Return would still go to
+        the old card of a menu.
+        """
+        def seen() -> tuple:
+            try:
+                return self.submap(), self.cards(), self.card()
+            except OSError:
+                return self.submap(), self.cards(), {}
+        for word in words:
+            was = seen()
+            try:
+                self.keys.press(word)
+            except KeyError:
+                for ch in word:
+                    self.keys.press(ch)
+            until(lambda was=was: seen() != was, 0.6)
+            time.sleep(0.05)
+
+    def card(self) -> dict:
+        """Return what the open menu shows, by the menu itself."""
+        with socket.socket(socket.AF_UNIX) as c:
+            c.connect(str(self.dg / "menu.sock"))
+            c.sendall(b'{"op": "state"}\n')
+            return json.loads(c.recv(65536))
 
     def locked(self) -> bool:
         return self.json("locked")["locked"]
@@ -481,12 +733,13 @@ class Session:
         self.keys.press("Return")
 
     def troubles(self) -> list[str]:
-        """Tracebacks and GTK criticals in what the residents logged (QUIRKS aside)."""
+        """The end of each traceback, and GTK's criticals, in what the residents logged (QUIRKS aside)."""
         out = []
         for f in sorted(self.dg.glob("*.log")):
             text = f.read_text(errors="replace")
-            out += [f"{f.name}: {m}" for m in re.findall(r"Traceback \(most recent call last\):\n(?:[ \t].*\n)*.*|.*-CRITICAL \*\*.*", text)]
-        return [x for x in out if not any(x.startswith(log) and what in x for log, what in QUIRKS)]
+            for m in re.findall(r"Traceback \(most recent call last\):\n(?:[ \t].*\n)*.*|.*-CRITICAL \*\*.*", text):
+                out.append(f"{f.name}: " + "\n".join(m.splitlines()[-4:]))       # where it was raised, and what
+        return [x for x in dict.fromkeys(out) if not any(x.startswith(log) and what in x for log, what in QUIRKS)]
 
 
 class Keyboard:
@@ -496,12 +749,21 @@ class Keyboard:
     do that: it sends a layout of its own, whose first key Hyprland reads as Escape.
     """
     ROWS = {1: ("Escape",), 2: "1234567890-=", 14: ("BackSpace",), 15: ("Tab",), 16: "qwertyuiop[]", 28: ("Return",), 29: ("ctrl",), 30: "asdfghjkl;'`",
-            42: ("shift",), 44: "zxcvbnm,./", 56: ("alt",), 57: (" ",), 99: ("Print",), 103: ("Up",), 105: ("Left", "Right"),
-            108: ("Down",), 125: ("super",)}
+            42: ("shift",), 43: "\\", 44: "zxcvbnm,./", 55: ("KP_Multiply",), 56: ("alt",), 57: (" ", "Caps_Lock", *(f"F{n}" for n in range(1, 11))),
+            74: ("KP_Subtract",), 78: ("KP_Add",), 86: ("less", "F11", "F12"), 96: ("KP_Enter", "Control_R", "KP_Divide", "Print", "altgr"),
+            102: ("Home", "Up", "Prior", "Left", "Right", "End", "Down", "Next", "Insert", "Delete"),
+            113: ("XF86AudioMute", "XF86AudioLowerVolume", "XF86AudioRaiseVolume"), 119: ("Pause",), 125: ("super",), 127: ("Menu",),
+            163: ("XF86AudioNext", "XF86AudioPlay", "XF86AudioPrev"), 190: ("XF86AudioMicMute",), 224: ("XF86MonBrightnessDown", "XF86MonBrightnessUp")}
+    # What a character needs Shift for, and other names of a key: xkb's, or what people write.
+    SHIFTED = dict(zip('!@#$%^&*()_+{}|:"~<>?', "1234567890-=[]\\;'`,./", strict=True))
+    NAMES = {"page_up": "Prior", "pageup": "Prior", "pgup": "Prior", "page_down": "Next", "pagedown": "Next", "pgdn": "Next", "enter": "Return",
+             "esc": "Escape", "space": " ", "del": "Delete", "ins": "Insert", "backspace": "BackSpace", "minus": "-", "equal": "=", "plus": "+",
+             "comma": ",", "period": ".", "slash": "/", "backslash": "\\", "semicolon": ";", "apostrophe": "'", "grave": "`", "bracketleft": "[",
+             "bracketright": "]", "control": "ctrl", "mod": "super", "win": "super"}
     MODS = {"shift": 1, "ctrl": 4, "alt": 8, "super": 64}
 
     def __init__(self) -> None:
-        self.codes = {k: first + i for first, row in self.ROWS.items() for i, k in enumerate(row)}
+        self.codes = self.all_codes()
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(5)
         self.sock.connect(str(Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]))
@@ -527,17 +789,46 @@ class Keyboard:
         os.close(fd)
         self.sync()
 
+    @classmethod
+    def all_codes(cls) -> dict[str, int]:
+        return {k: first + i for first, row in cls.ROWS.items() for i, k in enumerate(row)}
+
+    @classmethod
+    def split(cls, combo: str) -> list[str]:
+        """Return the keys of "super+shift+t", modifiers first, as ROWS has them. KeyError names an unknown one."""
+        words = [combo] if len(combo) == 1 else [*combo[:-1].split("+")[:-1], "+"] if combo.endswith("++") else combo.split("+")
+        codes, out = {k.lower(): k for k in cls.all_codes()}, []
+        for word in words:
+            key = cls.NAMES.get(word.lower(), word)
+            if base := cls.SHIFTED.get(key) or (key.lower() if len(key) == 1 and key.isupper() and len(words) == 1 else ""):
+                out, key = [*out, *["shift"] * ("shift" not in out)], base
+            if key.lower() not in codes:
+                raise KeyError(word)
+            out.append(codes[key.lower()])
+        return out
+
+    @classmethod
+    def canon(cls, key: str) -> str:
+        """Return one spelling for a key's names: Page_Up and Prior, slash and /."""
+        return cls.NAMES.get(key.lower(), key).lower()
+
     @staticmethod
-    def keymap() -> bytes:
+    def compiled(x, layout: str = "us", variant: str = ""):
+        """Return libxkbcommon's keymap for a layout, None if it doesn't know it. x: the library."""
+        import ctypes
+        x.xkb_context_new.restype = x.xkb_keymap_new_from_names.restype = ctypes.c_void_p
+        x.xkb_keymap_new_from_names.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
+        names = (ctypes.c_char_p * 5)(b"evdev", b"pc105", layout.encode(), variant.encode(), None)
+        return x.xkb_keymap_new_from_names(x.xkb_context_new(0), names, 0)
+
+    @classmethod
+    def keymap(cls) -> bytes:
         """Return the US layout as text, from libxkbcommon."""
         import ctypes
         x = ctypes.CDLL("libxkbcommon.so.0")
-        x.xkb_context_new.restype = x.xkb_keymap_new_from_names.restype = ctypes.c_void_p
         x.xkb_keymap_get_as_string.restype = ctypes.c_char_p
-        x.xkb_keymap_new_from_names.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
         x.xkb_keymap_get_as_string.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        names = (ctypes.c_char_p * 5)(b"evdev", b"pc105", b"us", b"", None)
-        return x.xkb_keymap_get_as_string(x.xkb_keymap_new_from_names(x.xkb_context_new(0), names, 0), 1)
+        return x.xkb_keymap_get_as_string(cls.compiled(x), 1)
 
     def new(self) -> int:
         self.last += 1
@@ -572,8 +863,8 @@ class Keyboard:
         self.sync()
 
     def press(self, combo: str) -> None:
-        """"super+Tab", "a", "Return": pressed and let go."""
-        *mods, key = combo.split("+") if len(combo) > 1 else [combo]
+        """"super+Tab", "a", "Return", "Page_Up": pressed and let go."""
+        *mods, key = self.split(combo)
         for m in mods:
             self.key(m, True)
         self.key(key, True)
@@ -610,6 +901,8 @@ def done() -> None:
         print(last_words(), end="")
     print(f"{len(fails)} failed: {'; '.join(fails)}" if fails else "all ok")
     sys.stdout.flush()
-    shutil.copytree(Path(os.environ["XDG_RUNTIME_DIR"]) / "digitalis", SAY / "run", dirs_exist_ok=True,
+    logs = Path(os.environ["XDG_RUNTIME_DIR"]) / "digitalis"
+    logs.mkdir(exist_ok=True)                       # a bare session has none
+    shutil.copytree(logs, SAY / "run", dirs_exist_ok=True,
                     ignore=lambda d, names: [n for n in names if not n.endswith((".log", ".pid", ".off"))])
     os._exit(1 if fails else 0)

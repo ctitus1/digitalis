@@ -18,7 +18,7 @@ COMMON = HERE.parents[1] / "widgets" / "common"
 # The tables of widgets/common that this package takes its constants from, each after those it
 # imports. They are loaded again with the package: a module that names a new constant can't be
 # imported beside the old table.
-TABLES = ("labels", "settings", "panels", "protocol")
+TABLES = ("labels", "settings", "panels", "protocol", "cards")
 _lock = threading.RLock()
 _seen: tuple | None = None            # the files' times at the last import
 _names: list[str] = []                # the modules imported then

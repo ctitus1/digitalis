@@ -1,3 +1,4 @@
+# long, covers: config/hypr/ lib/digitalis/session.py lib/digitalis/services.py lib/digitalis/residents.py lib/digitalis/watch.py widgets/ templates/
 """A login: all that `digitalis session` and hyprland.conf start is there once and logs nothing."""
 from _rig import RESIDENTS, Session, check, done, enter, running, time
 
@@ -13,7 +14,6 @@ check(f"no config errors ({s.ask('configerrors').strip()})", s.ask("configerrors
 s.window()
 for name, key in (("launcher", "super+ "), ("overview", "super+Tab"), ("console", "super+d"), ("sound panel", "super+a")):
     check(f"{name} opens at the first press", s.open(key))
-    time.sleep(0.5)                                  # on a slow machine it misses an Esc 0.15 s later
     s.keys.press("Escape")
     check(f"and {name} closes", s.modal(False) and s.json("activewindow").get("class") == "box.window")
 done()

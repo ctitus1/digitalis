@@ -92,7 +92,10 @@ class Gpu:
         """
         major, minor = os.major(device), os.minor(device)
         dev = os.path.realpath(f"/sys/dev/char/{major}:{minor}/device")
-        if os.path.basename(os.path.realpath(f"{dev}/driver")).startswith("nvidia"):
+        driver = os.path.basename(os.path.realpath(f"{dev}/driver"))
+        # A virtual machine's GPU draws in the host's memory. The buffer can be shown, but mapped here it's blank.
+        self.readable = driver != "virtio-pci"
+        if driver.startswith("nvidia"):
             raise OSError("NVIDIA's driver can't draw into a linear buffer")
         try:
             node = next(n for n in sorted(os.listdir(f"{dev}/drm")) if n.startswith("renderD"))
@@ -395,6 +398,8 @@ class _Batch:
         """Offer the window a buffer on the GPU. Return False if it can't have one."""
         cap = self.cap
         fourcc, w, h = j.dma or (0, 0, 0)
+        if cap.gpu is not None and not cap.gpu.readable and j.addr in self.terminals:      # ground() has to read it
+            return False
         if cap.gpu is None or fourcc not in cap.gpu_formats or j.again or j.addr in self.plain or not 0 < w < 1 << 15 or not 0 < h < 1 << 15:
             return False
         try:

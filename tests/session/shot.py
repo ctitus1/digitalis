@@ -4,7 +4,7 @@
 
     BOX_KEEP=DIR python3 tests/session/shot.py '{"what": ["quick:network"], "state": {"mode": "sodium"}, "screen": "1920x1080@1"}'
 
-DIR/say then holds NAME.png for each. Nothing of this machine's gets in: not its name, its networks,
+DIR/say then holds NAME.png for each, and what there is to say of them in notes. Nothing of this machine's gets in: not its name, its networks,
 its devices or its music. The load, the memory and the processor's model are the exception, as the
 kernel reports them.
 """
@@ -12,10 +12,13 @@ import http.server
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
+import tomllib
+from pathlib import Path
 
 import _rig
 from _bar import READS, Bar, enter_bar
@@ -33,6 +36,8 @@ NEED_WINDOWS = ("overview", "win")               # these show the windows that a
 LIMITS = (("WEEK", READS["week"], 3 * 86400), ("5 HOURS", 18.0, 2 * 3600))
 STILL = 5                                       # equal pictures in a row that count as settled
 APART = 0.1                                     # seconds between them
+NOTICES = {"normal": ("Paper Harbour is ready", "The recording is in Videos.", "Capture"),
+           "critical": ("Battery at 5%", "Save your work and plug in now.", "Battery")}
 DIFFERENT = 14                                  # of 255: more than the dimming behind a card
 
 
@@ -126,15 +131,121 @@ def settled(area: tuple):
     return last
 
 
-def shoot(bar: Bar, what: str, size: tuple[int, int], scale: float) -> bool:
-    """Save a picture of one widget, cut to what it drew. Return whether it drew anything."""
+def note(line: str) -> None:
+    with open(SAY / "notes", "a") as f:
+        f.write(line + "\n")
+
+
+def plain(text: str) -> str:
+    """Return a label of the bar without its invisible marks, each as a space."""
+    return text.replace("\u200b", " ").replace("\u2064", " ").replace("\u2063", " ")
+
+
+def own_readings(bar: Bar) -> str:
+    """Return what became of the readings that the person added, wherever they stand, or ""."""
+    from common.panels import OWN_MARK
+    shown = [w[0] for *_, t in bar.texts() if t.startswith(OWN_MARK) and (w := plain(t).split())]
+    named = [str(module.get("label") or name) for name, module in _rig.own_bar().items()]
+    away = [n for n in named if n.split()[0] not in shown]
+    if not shown and not away:
+        return ""
+    why = "gave way" if "own" in bar.fit().get("out", ()) else "shows nothing"
+    return ". Yours: " + ", ".join([*shown, *(f"{n} {why}" for n in away)])
+
+
+def readings(bar: Bar) -> list[str]:
+    """Return the first word of each reading on the bar's right side, and of each system figure."""
+    frame = bar.frame()
+    texts = " ".join(t for *_, t in frame[3]) if frame else ""
+    return [w for w in plain(texts).split() if re.fullmatch(r"[A-Z]{2,}(-[A-Z0-9]+)*", w)]
+
+
+def shoot_bar(bar: Bar, name: str, size: tuple[int, int], scale: float, hover: str = "") -> bool:
+    """Save a picture of the settled bar, or of the bar with what opens as the pointer rests on `hover`."""
+    width, strip = size[0], int(32 * scale)
+    fits = bar.fitted(width / scale)
+    gone = [s.word if s.word.isascii() and s.word else s.key for k in bar.fit().get("out", ()) if k != "own" for s in tabs().READINGS if s.key == k]
+    note(f"{width / scale:.0f} px: {' '.join(readings(bar))}" + (f". Gone: {', '.join(gone)}" if gone else ". Nothing has given way") + own_readings(bar)
+         + ("" if fits else f". IT NEVER SETTLED: {bar.unrest}"))
+    if not hover:
+        settled((0, 0, width, strip)).save(SAY / f"{name}.png")
+        return fits
+    at = next(((x + w * (plain(t).upper().index(hover.upper()) + 1) / len(t)) for x, w, t in bar.texts()
+               if hover.upper() in plain(t).upper().split()), None)
+    if at is None:
+        note(f"{hover} isn't on this bar.")
+        return False
+    before = grim()
+    bar.do(f"movecursor {int(at)} 14")
+    opened = until(lambda: "digitalis-quick" in bar.cards(), 4)
+    note(f"{hover} opens {'a panel' if opened else 'nothing'}.")
+    after = settled((0, 0, *size))
+    box = changed(before.crop((0, strip, *size)), after.crop((0, strip, *size)))
+    after.crop((0, 0, width, min(size[1], strip + box[3] + strip) if box else strip)).save(SAY / f"{name}.png")
+    bar.do(f"movecursor {int(size[0] / scale / 2)} {int(size[1] / scale - 5)}")
+    until(lambda: "digitalis-quick" not in bar.cards(), 3)
+    return bool(opened)
+
+
+def watch_cards(titles: list[str], sent: dict[str, float], went: dict[str, float], seconds: float) -> None:
+    """Write down when each notification goes, for so many seconds."""
+    there, end = set(), time.monotonic() + seconds
+    while time.monotonic() < end and len(went) < len(titles):
+        said, now = subprocess.run(["makoctl", "list"], capture_output=True, text=True).stdout, time.monotonic()
+        for title in titles:
+            if f": {title}\n" in said + "\n":
+                there.add(title)
+            elif title in there and title not in went:
+                went[title] = now - sent[title]
+        time.sleep(0.05)
+
+
+def shoot_notice(bar: Bar, name: str, size: tuple[int, int], urgency: str, stay: float = 0) -> bool:
+    """Save a picture of the whole screen with a card of Digitalis's and one of another program.
+
+    stay: Wait so many seconds for them to go, and say how long each was there.
+    """
+    from digitalis.proc import notify
+    title, body, subject = NOTICES[urgency]
+    other, went = "Another program", {}
+    sent = dict.fromkeys((title, other), time.monotonic())
+    watch = threading.Thread(target=watch_cards, args=([title, other], sent, went, stay), daemon=True)
+    watch.start()
+    subprocess.run(["notify-send", "-a", "Mail", "-u", urgency, other, "Two lines of its own,\nto compare."], check=False)
+    sent[title] = time.monotonic()
+    notify(title, body, urgency=urgency, subject=subject)
+    up = until(lambda: subprocess.run(["makoctl", "list"], capture_output=True, text=True).stdout.count("Notification ") == 2
+               and "notifications" in bar.layers(), 5)
+    settled((0, int(40 * bar.scale), *size)) if up else None
+    grim().save(SAY / f"{name}.png")
+    watch.join()
+    for who, whose in ((title, "of Digitalis"), (other, "of another program")) if stay else ():
+        note(f"the card {whose}: " + (f"gone after {went[who]:.1f} s" if who in went else f"still there after {stay:g} s"))
+    subprocess.run(["makoctl", "dismiss", "--all"], check=False)
+    until(lambda: "notifications" not in bar.layers(), 2)
+    return bool(up)
+
+
+def tabs():
+    from common import tabs
+    return tabs
+
+
+def shoot(bar: Bar, what: str, size: tuple[int, int], scale: float, name: str = "", keys: tuple = (), hover: str = "",
+          stay: float = 0) -> bool:
+    """Save a picture of one widget as NAME.png, cut to what it drew. Return whether it drew anything.
+
+    keys: pressed or typed once it is there, for a card one level down.
+    """
     width, height = size
     strip = int(32 * scale)
+    name, bar.scale = name or what.replace(":", "-"), scale
     if what == "bar":
-        settled((0, 0, width, strip)).save(SAY / "bar.png")
-        return True
-    for name in WINDOWS if what in NEED_WINDOWS else ():
-        bar.window(name)
+        return shoot_bar(bar, name, size, scale, hover)
+    if what.partition(":")[0] == "notify":
+        return shoot_notice(bar, name, size, what.partition(":")[2] or "normal", stay)
+    for app in WINDOWS if what in NEED_WINDOWS else ():
+        bar.window(app)
     for text in COPIED if what == "clip" else ():
         subprocess.run(["wl-copy", text], check=True)
         until(lambda text=text: text in subprocess.run(["cliphist", "list"], capture_output=True, text=True).stdout, 3)
@@ -146,13 +257,42 @@ def shoot(bar: Bar, what: str, size: tuple[int, int], scale: float) -> bool:
         until(lambda: ran.poll() or changed(before, grim(under)), 12, APART)
         err.seek(0)
         print(err.read(), end="")
+    if keys:
+        until(bar.cards, 3)
+        until(lambda: False, 0.15)                   # as in Session.open
+        bar.enter_keys(keys)
+    elif what == "keys":
+        note("keys: a long sheet ends at the edge of the screen. --keys WORD shows the rows with that word.")
     after = settled(under)
     if box := changed(before, after):
         edge = int(12 * scale)
         after.crop((max(0, box[0] - edge), max(0, box[1] - edge), min(after.width, box[2] + edge),
-                    min(after.height, box[3] + edge))).save(SAY / f"{what.replace(':', '-')}.png")
+                    min(after.height, box[3] + edge))).save(SAY / f"{name}.png")
     clear(bar)
     return box is not None
+
+
+def draw(jobs: list[dict]) -> None:
+    """Draw wallpaper effects, layers and scenes with wall.py, which needs a display but opens no window.
+
+    An item's path MODEL or VIDEO is made here: the teapot, and a slow move over the picture of a scene.
+    """
+    wall, made = Path.home() / "digitalis/widgets/wall", {"MODEL": "/tmp/teapot.dgmesh", "VIDEO": "/tmp/clip.mp4"}
+    used = {job["item"].get("path") for job in jobs}
+    if "MODEL" in used:
+        subprocess.run([sys.executable, "-I", str(wall / "meshbake.py"), "--builtin", "teapot", made["MODEL"]], check=True, capture_output=True)
+    if "VIDEO" in used:
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-loop", "1", "-t", "4", "-r", "30", "-i", str(wall / "stills/lidar.webp"),
+                        "-vf", "scale=1280:800,crop=1152:720:32*t:0", "-threads", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", made["VIDEO"]], check=True)
+    for job in jobs:
+        job["out"] = str(SAY / f"{job['name']}.png")
+        if path := made.get(job["item"].get("path", "")):
+            job["item"]["path"] = path
+    Path("/tmp/jobs.json").write_text(json.dumps(jobs))
+    done = subprocess.run([sys.executable, str(wall / "wall.py"), "--render-batch", "/tmp/jobs.json", "--no-audio", "--no-tag"], capture_output=True, text=True)
+    said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+    errors = [r["error"] for r in said if r.get("error")]
+    _rig.check("the wallpapers are drawn", not done.returncode and not errors) or print(*(errors or [done.stdout]), done.stderr, sep="\n")
 
 
 def clear(bar: Bar) -> None:
@@ -166,16 +306,36 @@ def clear(bar: Bar) -> None:
 
 def main() -> None:
     _rig.STUBS.update(STUBS)
-    enter_bar(__file__, 240)
-    os.environ["TZ"] = "UTC"                     # a time zone says where the machine is
     ask = json.loads(sys.argv[1])
+    enter_bar(__file__, 240, own=ask.get("own", False))
+    os.environ["TZ"] = "UTC"                     # a time zone says where the machine is
     pixels, _, scale = ask["screen"].partition("@")
     size, scale = tuple(map(int, pixels.split("x"))), float(scale or 1)
+    _rig.save_modes({} if ask.get("own") else ask.get("saved"))
+    if not ask["what"]:
+        if ask.get("saved"):                     # no `digitalis` runs here to make the palette
+            sys.path.insert(0, str(_rig.REPO / "palette"))
+            import build
+            current = Path.home() / ".config/digitalis/current"
+            current.mkdir(parents=True, exist_ok=True)
+            (current / "palette.json").write_text(json.dumps({"mode": next(iter(ask["saved"])), "modes": tomllib.loads((_rig.REPO / "palette/digitalis.toml").read_text())["mode"] | {m: build.custom_mode(m, **c) for m, c in ask["saved"].items()}, "fonts": build.SPEC["fonts"]}))
+        _rig.Session(bare=True)
+        draw(ask["jobs"])
+        _rig.done()
     bar = Bar(ask["state"])
+    sys.path.insert(0, str(_rig.REPO / "lib"))
     bar.screen(*size, scale)
     feed(bar)
+    names = ask.get("names") or {}
     for what in ask["what"]:
-        _rig.check(what, shoot(bar, what, size, scale))
+        name = names.get(what) or what.replace(":", "-")
+        for width in what == "bar" and ask.get("widths") or [size[0]]:
+            if ask.get("widths"):
+                bar.screen(width, size[1], scale)
+            _rig.check(what, shoot(bar, what, (width, size[1]), scale, f"{name}-{width}" if ask.get("widths") and what == "bar" else name,
+                                   ask.get("keys", ()), ask.get("hover", ""), ask.get("stay", 0)))
+    if ask.get("jobs"):
+        draw(ask["jobs"])
     print(*bar.troubles(), sep="\n")
     _rig.done()
 

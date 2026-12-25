@@ -49,6 +49,7 @@ HOME = Path.home()
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
 CURRENT = CONF / "digitalis" / "current"
 STATE = CONF / "digitalis" / "state.json"
+THEMES = CONF / "digitalis" / "themes.json"
 REPO = Path(os.environ.get("DIGITALIS_REPO", Path(__file__).resolve().parents[2]))
 DG = str(REPO / "bin" / "dg")             # bin/digitalis, from its bytecode cache
 RUN = _env.runtime_dir()
@@ -61,7 +62,7 @@ from common.keep import keep  # noqa: E402
 from common.apps import app_name  # noqa: E402
 from common import labels  # noqa: E402
 from common import resident, words  # noqa: E402
-from common.settings import clean  # noqa: E402
+from common.settings import clean, saved_modes  # noqa: E402
 from common import hypr  # noqa: E402
 from common import modal  # noqa: E402
 from common.ollama import url as ollama_url  # noqa: E402
@@ -70,7 +71,7 @@ DISPLAY_GPU = hw.display_gpu()            # the one that draws the desktop
 DGPU_INFO = hw.discrete_gpu()             # a hybrid laptop's second one, or None
 DGPU = hw.pci_node(DGPU_INFO)             # its PCI node in sysfs
 NVIDIA = bool(DGPU_INFO and DGPU_INFO["vendor"] == "nvidia")
-MODES = (*labels.BUILTIN_MODES, "custom")
+MODES_A_ROW = 7                           # the built-in ones and CUSTOM. Saved ones start another row
 WIDTH = 1060                              # at most. See fit
 MARGIN = 40                               # around the card, for its shadow
 NAMESPACE = "digitalis-hud"
@@ -1322,9 +1323,12 @@ class Hud(Gtk.Application):
         # Controls, three columns wide. No heading: each row has its own.
         ctl, k = self.panel("CONTROL", head=False)
         rows = Gtk.Grid(column_spacing=14, row_spacing=8, column_homogeneous=True)
-        # MODE takes the whole width, for six modes and CUSTOM.
-        self.mode_btns = self.seg(rows, 0, 0, "MODE", [(m, mode_markup(m)) for m in MODES],
-                                  lambda n: (run("theme", n), self.soon_ctl()), span=2)
+        # MODE takes the whole width, for every mode there is (refresh_modes).
+        self.mode_btns: dict[str, Gtk.Button] = {}
+        self.mode_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        self.mode_rows.append(self.lbl("MODE", "hud-ctl-label"))
+        rows.attach(self.mode_rows, 0, 0, 2, 1)
+        self.refresh_modes()
         self.wall_btns = self.wall_seg(rows, 0, 1)
         self.fx_btns = self.seg(rows, 1, 1, "SCREEN EFFECT", [(key, name.upper()) for key, name in labels.FX],
                                 lambda n: (run("fx", n), self.soon_ctl()))
@@ -1436,6 +1440,14 @@ class Hud(Gtk.Application):
         """Add a labelled row of buttons to CONTROL. Return the buttons by key."""
         cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         cell.append(self.lbl(title, "hud-ctl-label"))
+        box, btns = self.buttons(options, on_pick)
+        cell.append(box)
+        grid.attach(cell, col, row, span, 1)
+        return btns
+
+    @staticmethod
+    def buttons(options: list[tuple[str, str]], on_pick) -> tuple[Gtk.Box, dict]:
+        """Return one row of buttons, and the buttons by key."""
         box = Gtk.Box(homogeneous=True)
         box.add_css_class("seg")
         btns = {}
@@ -1446,9 +1458,7 @@ class Hud(Gtk.Application):
             b.connect("clicked", lambda _b, n=key: on_pick(n))
             btns[key] = b
             box.append(b)
-        cell.append(box)
-        grid.attach(cell, col, row, span, 1)
-        return btns
+        return box, btns
 
     def wall_seg(self, grid: Gtk.Grid, col: int, row: int) -> dict:
         """Add WALLPAPER: the kinds, and below them the wallpaper's name with ‹ › to change it.
@@ -1500,7 +1510,7 @@ class Hud(Gtk.Application):
     def wall_variants(self, kind: str) -> list[str]:
         """Return the IDs that ‹ › step through for a kind, ordered by name."""
         if kind == "scene":
-            return [sid for sid, _f, _v in labels.SCENES]
+            return list(labels.scene_ids(broken=False))
         L, lib = self.wall_library()
         if kind == "reel":
             return [k for k, r in sorted(lib.get("reels", {}).items(), key=lambda kv: kv[1].get("name", "").lower()) if r["items"]]
@@ -1905,7 +1915,7 @@ class Hud(Gtk.Application):
         # Rows only for what can be read. Asleep, the word above is enough.
         self.dgpu_detail.set_text(detail)
         self.dgpu_detail.get_parent().set_visible(awake and bool(detail))
-        self.clients.set_text("…" if names is None else ", ".join(names[:4]) or "none of your apps")   # other users' can't be seen
+        self.clients.set_text("…" if names is None else ", ".join(names[:4]) or "none of your apps")   # another user's shows only with CUDA
         self.clients.get_parent().set_visible(NVIDIA and known)      # from /dev/nvidia*
         if self.held.get(self.gpu_rows, 0) < time.monotonic():
             self.gpu_rows.say()
@@ -2119,12 +2129,30 @@ class Hud(Gtk.Application):
             self.cover.clear()
         self.cover_stack.set_visible_child_name("art" if tex is not None else "glyph")
 
+    def refresh_modes(self) -> None:
+        """Have a button for each mode: the built-in ones, CUSTOM and the saved ones."""
+        names = [*labels.BUILTIN_MODES, "custom", *saved_modes(THEMES)]
+        if names == [*self.mode_btns]:
+            return
+        while (old := self.mode_rows.get_last_child()) is not self.mode_rows.get_first_child():
+            self.mode_rows.remove(old)
+        self.mode_btns = {}
+        for i in range(0, len(names), MODES_A_ROW):
+            row = names[i:i + MODES_A_ROW]
+            box, btns = self.buttons([(m, mode_markup(m)) for m in row], lambda n: (run("theme", n), self.soon_ctl()))
+            for b in btns.values():
+                b.get_child().set_ellipsize(Pango.EllipsizeMode.END)
+            for _ in range(MODES_A_ROW - len(row)):      # as wide as those above
+                box.append(Gtk.Box())
+            self.mode_rows.append(box)
+            self.mode_btns |= btns
+
     def refresh_ctl(self) -> bool:
         st = state()
         mode = st["mode"]
-        lit = mode if mode in labels.BUILTIN_MODES else "custom"       # a saved colour is a custom mode
+        self.refresh_modes()
         for name, b in self.mode_btns.items():
-            b.set_css_classes(["on"] if lit == name else [])
+            b.set_css_classes(["on"] if mode == name else [])
             if b.get_child().get_label() != (text := mode_markup(name, mode)):      # its name and colour are from the palette
                 b.get_child().set_markup(text)
         for name, b in self.fx_btns.items():

@@ -4,6 +4,8 @@ Entries and programs are the test's own. Nothing is started, and no Hyprland is 
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import socket
 import subprocess
@@ -134,9 +136,9 @@ def ours() -> list[dict]:
 
 
 binds = ours()
-m = keys.menu(menu.json.dumps(binds))
+m = keys.menu(menu.json.dumps(binds), ("us", "", ""))
 rows_, members = [it for it in m.items if not it.under], [it for it in m.items if it.under]
-check(f"120 shortcuts are 72 rows ({len(binds)}, {len(rows_)})", (len(binds), len(rows_)) == (120, 72))
+check(f"123 shortcuts are 72 rows ({len(binds)}, {len(rows_)}; after a change of binds.conf, put the new numbers here)", (len(binds), len(rows_)) == (123, 72))
 check("a description is in one section, and every one is of binds.conf's", "more" not in {it.section for it in m.items})
 check("no old words for a row that isn't there", not set(keys.OLD_WORDS) - {b["description"] for b in binds})
 reached = {(b["dispatcher"], b["arg"]) for it in rows_ for b in ([x.data for x in it.data] if isinstance(it.data, list) else [it.data])}
@@ -167,7 +169,16 @@ sub = keys.family(at["Go to a workspace"])
 check("one of a family doesn't repeat the family beside its own name", not any(it.beside for it in m.items if it.label.startswith(("Go to workspace", "Swap with", "Volume"))))
 check("a family opens on its own, and goes back", [it.label for it in sub.items][6::3] == ["Go to workspace 7", "Go to workspace 10"]
       and sub.back == ["menu", "keys"] and not any(it.under for it in sub.items) and keys.family(at["Launcher"]) is None)
-check("Hyprland not answering isn't a sheet without shortcuts", (keys.menu("").empty[0], keys.menu("[]").empty[0]) == ("The shortcuts couldn't be read", "No shortcuts here"))
+with contextlib.redirect_stderr(io.StringIO()):         # it reports that, and here it is no fault
+    check("Hyprland not answering isn't a sheet without shortcuts", (keys.menu("", ("us", "", "")).empty[0], keys.menu("[]", ("us", "", "")).empty[0]) == ("The shortcuts couldn't be read", "No shortcuts here"))
+
+# On a keyboard that can't type a key without Shift, the sheet has only the one that works there.
+for names, want in {("de", "", ""): ("Super F1", "Super . or Super Shift E", "Super Ctrl E", "Super ^"), ("ch", "", ""): ("Super F1", "Super . or Super Shift E", "Super Ctrl E", "Super §"),
+                    ("fr", "", ""): ("Super F1", "Super Shift E", "Super = or Super Ctrl E", "Super ²"), ("us", "", ""): ("Super / or Super F1", "Super . or Super Shift E", "Super = or Super Ctrl E", "Super `")}.items():
+    real = [{**b, "key": "" if b["key"].startswith("code:") else b["key"], "keycode": int(b["key"][5:]) if b["key"].startswith("code:") else 0} for b in binds]
+    has = {it.label: " ".join(it.caps) for it in keys.menu(menu.json.dumps(real), names).items}
+    got = tuple(has[x] for x in ("This cheat sheet", "Emoji", "Even out the tiles", "Drop-down terminal"))
+    check(f"{names[0]}: {got}", got == want and has["Go to a workspace"] == "Super 1 … 0")
 
 # ── a command ──
 rows = {it.label: it for it in menu.Commands().load()}

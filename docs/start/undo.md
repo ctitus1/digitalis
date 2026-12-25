@@ -21,7 +21,10 @@ If you only want GNOME for today, there's nothing to undo: log out and pick **Ub
 
 4. Log out and back in to **Ubuntu**.
 
-If the boot or login screens are installed, it asks about them separately. If it stops at something, fix what it names and run it again.
+If the boot or login screens are installed, it asks about them separately, at the start. If it stops at something, fix what it names and run it again.
+
+**Deleted `~/digitalis` already?** Then Hyprland comes up black and without shortcuts. Log in to **Ubuntu**, download it again as in
+[Install](install.md#install), and run its `install/uninstall.sh`.
 
 <!-- facts: options script="uninstall" -->
 | Option | What it does |
@@ -35,17 +38,17 @@ If the boot or login screens are installed, it asks about them separately. If it
 | What | What the uninstaller does |
 |---|---|
 | Links and generated settings | Removes them, and puts back [the backups](../guides/troubleshooting.md#a-setting-you-had-before-is-gone) that belong in their place, the newest first |
-| Themes, icons, pointer, fonts, cache | Removes them, with all of `~/.local/share/fonts/digitalis/` |
+| Themes, icons, pointer, fonts, cache | Removes them, with all of `~/.local/share/fonts/digitalis/`. If a program is using the fonts, they go when you log out |
 | Launcher entries, default apps, bookmarks in Files | Removes its own |
 | GNOME's settings | Sets back those that still have the value Digitalis gave them, to what `install.state` says or else to GNOME's default. Dark style stays unless the record says it was something else |
 | btop and Claude Code | Gives btop its default theme, and Claude Code the status line it had before the [usage reading](../guides/claude.md) |
-| The system | Lets the services it stopped start by themselves again, and removes the lock screen's password check and the keyboard rule |
+| The system | Lets the services it stopped start by themselves again, except those of packages the installer added, and removes the lock screen's password check and the keyboard rule |
 
 ## What stays
 
-- The repository, `~/.config/hypr/local.conf`, your saved modes and the wallpaper library.
+- The repository, `~/.config/hypr/local.conf` and [your other own files](../reference/files.md#your-own-files), your saved modes and the wallpaper library.
 - Ubuntu's packages, since other programs may need them by now. The uninstaller prints an `apt remove` command for those it added; read apt's list
-  before you agree to it.
+  before you agree to it. If zsh is your login shell, the command leaves it out, because without it you couldn't log in at a text console.
 - `~/.local/bin/prime-run`, as long as a game's launch options name it, so that the game still starts. Delete it once none does.
 - **Use system title bar and borders** in Brave and Chrome, if it's on, under **Settings** > **Appearance**.
 

@@ -59,12 +59,23 @@ def test_panel() -> list[str]:
     return [] if made == {"Local": "Panel", "MediaLocal": "Part"} else [f"extend.md's examples are {made}"]
 
 
+def test_one_shortcut() -> list[str]:
+    """`tools/docs json keys super+t` has the line that takes the key off, and the command that does the same."""
+    sys.path.insert(0, str(REPO / "tools/docs"))
+    import facts
+    want = {"super+t": ("unbind = SUPER, T", "digitalis theme toggle", ()), "SUPER+Return": ("unbind = SUPER, Return", "ghostty", ("Ctrl+Alt+T",)),
+            "Super+Shift+N": ("unbind = SUPER SHIFT, N", "makoctl restore", ())}
+    found = {k: [(r.unbind, r.command, r.also) for r in facts.matching("keys", k)] for k in want}
+    return [f"json keys {k}: {found[k]}" for k in want if found[k] != [want[k]]] + [
+        f"{k.chord} has no command. docs/reference/keys.md says that every one but a drag has" for k in facts.keys() if not k.command and "mouse" not in k.stroke.key]
+
+
 def test_lines() -> list[str]:
     return [f"{p.name}:{n}: {len(line)} characters: one sentence a line" for p in PAGES
             for n, line in enumerate(p.read_text().splitlines(), 1) if len(line) > LINE_MAX and not line.startswith("|")]
 
 
 if __name__ == "__main__":
-    failed = [f for t in (test_published_links, test_commands, test_effect, test_panel, test_lines) for f in t()]
+    failed = [f for t in (test_published_links, test_commands, test_effect, test_panel, test_one_shortcut, test_lines) for f in t()]
     print("\n".join(failed) or "reference: ok")
     sys.exit(bool(failed))

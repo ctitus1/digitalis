@@ -46,7 +46,7 @@ from common.settings import read as read_settings  # noqa: E402
 def _pinned() -> None:
     """Start again with the iGPU's pins if this is --compile-looks, before anything here loads EGL.
 
-    tools/check.sh runs that from any shell. Without the pins, EGL would wake the NVIDIA card.
+    tools/check runs that from any shell. Without the pins, EGL would wake the NVIDIA card.
     """
     if __name__ != "__main__" or "--compile-looks" not in sys.argv or os.environ.get("DIGITALIS_PINNED"):
         return
@@ -64,7 +64,7 @@ def _early_pid() -> None:
     `digitalis wall` looks for it, so a second Super+W in that second stops this process. Signals to
     pause or reload are kept until it is up, since their default action would end it. SIGTERM does.
     """
-    if __name__ != "__main__" or {"--snapshot", "--render", "--render-batch", "--compile-looks"} & set(sys.argv):
+    if __name__ != "__main__" or {"--snapshot", "--render", "--render-batch", "--compile-looks", "--compile-own"} & set(sys.argv):
         return                              # a render isn't the wallpaper, so it never writes the file
     for sig in (signal.SIGUSR1, signal.SIGUSR2):
         signal.signal(sig, lambda n, _f: EARLY.add(n))
@@ -114,7 +114,7 @@ arraydatatype.GLOBAL_REGISTRY.registerReturn("ctypesarrays")
 
 from area import NativePixels, WallArea, WallWindow  # noqa: E402
 from control import Control  # noqa: E402
-from common import resident  # noqa: E402
+from common import labels, resident  # noqa: E402
 from desktop import Desktop  # noqa: E402
 from music import Audio  # noqa: E402
 from pace import Pace  # noqa: E402
@@ -253,7 +253,7 @@ class WallApp(Gtk.Application, Desktop, Control):
             self.tag_col = self.tag_target
             self._tag_css()
         scene = self.args.scene or st["wall"]
-        self.state_layers = st.get("wall_layers")       # the layers over a procedural scene
+        self.state_scenes = {k: st.get(k) for k in ("wall_layers", "wall_scenes")}      # the scenes' layers and settings
         self.item = None
         if self.args.item:                  # instead of what state.json says
             try:
@@ -271,7 +271,7 @@ class WallApp(Gtk.Application, Desktop, Control):
             kind = p.get("kind")
             scene = wall_alias(p.get("scene", "rain")) if kind == "scene" else kind
             self.item = p if kind in ("feed", "mesh", "reel") else None
-        if scene not in SCENES:
+        if scene not in SCENES and not labels.wall_id(scene):
             print(f"wall.py: There's no wallpaper called {scene!r}. Showing Rain · Spectrum.", file=sys.stderr, flush=True)
             return "rain"
         return scene
@@ -301,15 +301,14 @@ class WallApp(Gtk.Application, Desktop, Control):
                     a.gl.media_fails.clear()    # those were another item's
 
     def _want_scene_layers(self) -> None:
-        """Pass on the layers for a procedural scene, if there are any.
+        """Pass on a scene of the user's own, and the layers for any scene, with their settings.
 
-        They come from the playlist's item, the preview, --item, or wall_layers in state.json: a
-        list of ids, or {"layers": [...], "params": {id: {...}}}. Without layers the media side
-        isn't made.
+        They come from the playlist's item, the preview, --item, or state.json (labels.state_item).
+        For a built-in scene without layers the media side isn't made.
         """
         shown = self.reel_view() if self.scene == "reel" else self.scene
-        src = None
-        if shown in PROCEDURAL:
+        src, scene = None, shown not in MEDIA
+        if scene:
             p = getattr(self, "preview", None)
             if self.scene == "reel":
                 src = self.reel.raw() if self.reel is not None else None
@@ -318,12 +317,11 @@ class WallApp(Gtk.Application, Desktop, Control):
             elif isinstance(self.item, dict) and self.item.get("kind") == "scene":
                 src = self.item
             else:
-                src = getattr(self, "state_layers", None)
-        given = src.get("layers") if isinstance(src, dict) else src if isinstance(src, (list, str)) else None
-        params = src.get("params") if isinstance(src, dict) else None
-        if not given and self.media is None:
+                src = labels.state_item({"wall": shown, **self.state_scenes})
+        given, params = (src.get("layers"), src.get("params")) if isinstance(src, dict) else (None, None)
+        if not given and self.media is None and shown in PROCEDURAL:
             return
-        self._media_state().scene_want(shown if shown in PROCEDURAL else None, given, params)
+        self._media_state().scene_want(shown if scene else None, given, params if isinstance(params, dict) else None)
 
     def _media_state(self):
         if self.media is None:
@@ -374,7 +372,7 @@ class WallApp(Gtk.Application, Desktop, Control):
                   f"({self.reel.trans[0]})", file=sys.stderr, flush=True)
 
     def view(self) -> str:
-        """Return the scene to draw now: Rain in place of a clip or model that can't play.
+        """Return the scene to draw now: Rain in place of a clip, a model or an own scene that can't be shown.
 
         While a clip loads this must stay "feed", because its first draw starts the decoder.
         Scenes.draw shows the last scene meanwhile.
@@ -386,6 +384,8 @@ class WallApp(Gtk.Application, Desktop, Control):
             m = self.media
             if m is None or m.error:
                 return "rain"
+        elif s not in PROCEDURAL and (self.media is None or self.media.scene is None):
+            return "rain"
         return s
 
     def media_ready(self) -> bool:
@@ -396,7 +396,7 @@ class WallApp(Gtk.Application, Desktop, Control):
         return self.reel.scene() if self.reel is not None else "rain"
 
     def _enter(self, scene: str) -> None:
-        if getattr(self, "scene", None) in PROCEDURAL:
+        if getattr(self, "scene", None) in PROCEDURAL:      # not one of the user's own, which can fail
             self.behind = self.scene        # drawn while a clip or model loads
         elif not hasattr(self, "behind"):
             self.behind = None
@@ -717,6 +717,10 @@ class WallApp(Gtk.Application, Desktop, Control):
             parts = [p for p in (self.media.title, look, self._named(st.get("val", ""), bare=True),
                                  {"gst-va": "GPU", "ffmpeg-vaapi": "GPU", "ffmpeg-sw": "CPU"}.get(st.get("backend"))) if p]
             return key, " · ".join([*parts, rate])
+        if self.media is not None and self.media.scene_error:
+            return "SCENE", f"{wall_title(shown)} · {self.media.scene_error}"
+        if shown not in PROCEDURAL:
+            return "SCENE", f"{self.media.scene.name} · {rate}"
         if shown == "descent":
             val = f"PointCloud2 · {descent.RETURNS:,} returns · {self.worlds[shown].speed * 3.6:.0f} km/h · {rate} · frame map"
             if self.audio_frame["music"] > 0.5:
@@ -832,7 +836,7 @@ class WallApp(Gtk.Application, Desktop, Control):
             return 2.0
         fps = self.base_fps()                   # under windows too: a change of rate shows
         # a clip under a still look needs no more than its own rate
-        return fps if self.media_motion() is None else self.media.rate_cap(fps)
+        return self.media.rate_cap(fps) if self.view() in MEDIA else fps
 
     def area_rate(self, area: WallArea) -> float:
         """Return the rate this screen is drawn at now, 0 for none."""
@@ -847,10 +851,11 @@ class WallApp(Gtk.Application, Desktop, Control):
         return self.area_fps(area)
 
     def media_motion(self) -> str | None:
-        """Return how a clip or model moves ("none", "clip", "always"), or None for other scenes."""
-        if self.media is not None and self.view() in MEDIA:
-            return self.media.motion()
-        return None
+        """Return how a clip, a model or an own scene moves ("none", "clip", "always"), None for the built-in scenes."""
+        shown = self.view()
+        if self.media is None or shown in PROCEDURAL:
+            return None
+        return self.media.motion() if shown in MEDIA else self.media.scene_motion()
 
     def fps(self) -> float:
         """Return the frame chain's rate: the fastest that a screen wants, 0 for no frames."""
@@ -1181,7 +1186,7 @@ def main() -> None:
     ap.add_argument("--size", default="1280x800")
     ap.add_argument("--time", type=float, default=None, help="start time (s) for deterministic frames")
     ap.add_argument("--mode", help="palette mode (default: current)")
-    ap.add_argument("--scene", choices=SCENES, help="default: state.json 'wall'")
+    ap.add_argument("--scene", help="default: state.json 'wall'")
     ap.add_argument("--item", help="a feed, mesh, reel or scene item as JSON (tests, snapshots): state.json aside")
     ap.add_argument("--palette", default=str(PALETTE))
     ap.add_argument("--fps", type=float, default=30)
@@ -1200,7 +1205,14 @@ def main() -> None:
     ap.add_argument("--fake-audio", help="--render: music for the frames: kicks (a kick every 0.5 s), song or levels")
     ap.add_argument("--compile-looks", action="store_true",
                     help="compile and link every look, pass and transition, then exit (1 if any failed)")
+    ap.add_argument("--compile-own", action="store_true",
+                    help="compile the user's own effects, layers and scenes, and print a line of JSON for each")
     args = ap.parse_args()
+    if args.scene and args.scene not in SCENES and not labels.wall_id(args.scene):
+        ap.error(f"There's no scene called {args.scene!r}.")
+    if args.compile_own:
+        import headless
+        sys.exit(headless.compile_own())
     if args.compile_looks:
         import headless
         sys.exit(headless.compile_looks())

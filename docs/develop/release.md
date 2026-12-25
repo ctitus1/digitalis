@@ -7,7 +7,7 @@ There is no CI service, and GitHub Actions are off: the checks run on the mainta
 
 ## Before
 
-1. `tools/check.sh` passes on `main`, with nothing skipped.
+1. `tools/check --full` and `tools/check --vm` pass on `main`, with nothing skipped.
 2. `python3 tools/docs check` finds no private name, path or address in a page. It doesn't read the code and the tests, so search those as well:
 
    ```sh
@@ -30,7 +30,7 @@ git cherry-pick -x COMMIT…
 
 - `-x` writes down which commit each one came from. `git log --cherry-pick --right-only release...main` lists what is still missing.
 - In `CHANGELOG.md`, give **Unreleased** its number and the date, and start an empty **Unreleased**. The number also goes into `pyproject.toml`.
-- Run `tools/check.sh` here again. It proves this branch, not `main`.
+- Run `tools/check --full` here again. It proves this branch, not `main`.
 - Install it once from a fresh clone, with `install/install.sh --dry-run`, and follow the pages from the start as a new user would.
 
 [Semantic Versioning](https://semver.org/) counts what a user has to do: a third number for repairs, a second one for something new, and the first when their own files or shortcuts need a change.

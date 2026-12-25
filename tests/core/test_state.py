@@ -153,4 +153,35 @@ def test_themes_validated() -> None:
     assert dg.next_mode("custom", saved, -1) == "ok"
 
 
+def test_a_new_built_in_mode_leaves_a_saved_one() -> None:
+    """An update brings a mode with the name of a saved one. The saved one keeps its colour, and stays on."""
+    put(dg.THEMES_FILE, json.dumps({"hue": 5, "saved": {"moss": {"hue": 120}, "green": {"hue": 10, "ground": 20, "strength": 30}, "green-2": {"hue": 1},
+                                                        "rainbow": {"hue": 3}}}))
+    put(dg.STATE_FILE, json.dumps({"mode": "green", "gaps": 3}))
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err), dg.theme_lock():
+        assert dg.load_state()["mode"] == "green-3"
+    assert dg.load_themes() == {"hue": 5, "rainbow": 25, "saved": {"moss": {"hue": 120}, "green-3": {"hue": 10, "ground": 20, "strength": 30}, "green-2": {"hue": 1},
+                                                                   "rainbow2": {"hue": 3}}}
+    assert "green is called green-3" in err.getvalue() and len(err.getvalue().splitlines()) == 2, err.getvalue()
+    with dg.state_change() as st:
+        st["mode"] = "green"                        # picked now, it is the built-in one
+    with contextlib.redirect_stderr(again := io.StringIO()), dg.theme_lock():
+        assert dg.load_state()["mode"] == "green" and not again.getvalue()
+
+
+def test_a_background_of_its_own() -> None:
+    put(dg.THEMES_FILE, json.dumps({"hue": 10, "ground": 400, "saved": {
+        "full": {"hue": 182, "ground": 250, "strength": 900}, "usual": {"hue": 182, "ground": 250}, "plain": {"hue": 182},
+        "bad": {"hue": 182, "ground": "blue", "strength": 50}}}))
+    th = dg.load_themes()
+    assert {k: th[k] for k in ("hue", "ground", "strength")} == {"hue": 10, "ground": 40, "strength": 40}
+    assert th["saved"] == {"full": {"hue": 182, "ground": 250, "strength": 100}, "usual": {"hue": 182, "ground": 250, "strength": 40},
+                           "plain": {"hue": 182}, "bad": {"hue": 182}}
+    pal = dg.load_palette()["mode"]
+    # a mode saved without one is what it always was: greys of its accent's hue, chroma 0.006
+    assert {k: pal["plain"][k] for k in ("bg", "fg", "primary")} == {"bg": "#131616", "fg": "#e8eeed", "primary": "#00b9a6"}
+    assert pal["usual"]["primary"] == pal["plain"]["primary"] and pal["usual"]["bg"] == "#13161a" and pal["bad"]["bg"] == pal["plain"]["bg"]
+
+
 run(dict(globals()))

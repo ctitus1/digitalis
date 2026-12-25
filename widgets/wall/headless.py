@@ -1,7 +1,7 @@
 """The wallpaper without a window.
 
 --render and --render-batch make pictures for the manager's thumbnails and the tests.
---compile-looks compiles every effect for tools/check.sh.
+--compile-looks compiles every effect for tools/check, and --compile-own those of the user's own.
 """
 from __future__ import annotations
 
@@ -139,9 +139,11 @@ def render(args, WallApp) -> int:
                 if i < 0:
                     continue
                 pxl = GL.glReadPixels(0, 0, w, h, GL.GL_RGBA, GL.GL_UNSIGNED_BYTE)
-                img = Image.frombytes("RGBA", (w, h), bytes(pxl)).transpose(Image.FLIP_TOP_BOTTOM).convert("RGB")
-                sheet.paste(img, (i * w, 0))
-            err = app.media.status().get("error") if app.media is not None else ""
+                img = Image.frombytes("RGBA", (w, h), bytes(pxl)).transpose(Image.FLIP_TOP_BOTTOM)
+                if (least := img.getextrema()[3][0]) < 255:     # a window would show what lies under it
+                    raise RuntimeError(f"the picture isn't opaque: its alpha goes down to {least} of 255, and on the desktop what is behind the wallpaper would show")
+                sheet.paste(img.convert("RGB"), (i * w, 0))
+            err = app.media.status().get("error") or app.media.scene_error if app.media is not None else ""
             prof = scenes.media.prof.report() if scenes.media is not None and scenes.media.prof else None
             if prof is not None:
                 scenes.media.prof.reset()
@@ -151,6 +153,8 @@ def render(args, WallApp) -> int:
             tmp = out.with_name(f".{out.name}.{os.getpid()}.png")
             if job.get("shrink"):                   # drawn larger than wanted
                 sheet = sheet.resize(tuple(int(x) for x in job["shrink"].split("x")), Image.LANCZOS)
+            if job.get("grey"):
+                sheet = sheet.convert("L").convert("RGB")
             sheet.save(tmp)
             os.replace(tmp, out)
             print(json.dumps({"out": str(out), "size": [w, h], "frames": a.frames, "scene": scene,
@@ -244,8 +248,55 @@ def _compile_all(api: str, header: str, gles: bool, failed: list[str]) -> int:
     return len(jobs)
 
 
+def _context(display, flag) -> Gdk.GLContext:
+    """Return a GL context of the wallpaper's kind, made current. GLib.Error if there is none."""
+    ctx = display.create_gl_context()
+    ctx.set_allowed_apis(flag)
+    ctx.realize()
+    ctx.make_current()
+    return ctx
+
+
+def compile_own() -> int:
+    """Compile each file of the user's own, and print {"path", "line", "what"} for it. `what` is "" for a good one.
+
+    A layer is tried over an effect that takes it into its last pass, over one that needs a pass for
+    it, and over a scene. Return 2 without a display or GL, when nothing can be said.
+    """
+    import lookmeta
+    import media
+    display = Gdk.Display.get_default() if os.environ.get("WAYLAND_DISPLAY") else None
+    try:
+        if display is None:
+            raise GLib.Error("no Wayland display")
+        ctx = _context(display, Gdk.GLAPI.GL)
+    except GLib.Error as e:
+        print(f"wall: --compile-own skipped: {e.message}", file=sys.stderr)
+        return 2
+    cx = media.CURRENT = media.Context("#version 330 core\n", False)
+    vao = GL.glGenVertexArrays(1)
+    GL.glBindVertexArray(vao)
+    under = {"feed": (("image", "grade"), ("image", "scan")), "mesh": (("mesh", "ink"), ("mesh", "holo"))}
+    for look in lookmeta.own():
+        fault = lookmeta.fault(look)
+        bases = [(look, ())]
+        if look.role == "layer":
+            bases = [(lookmeta.load(media.LOOKS / d / f"{b}.glsl"), (look,)) for s in look.sources for d, b in under.get(s, ())]
+            bases += [(lookmeta.scene_base("rain"), (look,))] if "scene" in look.sources else []
+        for base, over in bases if fault is None else ():
+            try:
+                media.Built(cx, base, over).close()
+            except Exception as e:  # noqa: BLE001  (the reason is the answer)
+                fault = getattr(e, "fault", None) or lookmeta.Fault(look.path, 0, " ".join(str(e).split())[:300])
+                break
+        print(json.dumps({"path": str(look.path), "line": fault.line if fault else 0, "what": fault.what if fault else ""}), flush=True)
+    GL.glDeleteVertexArrays(1, [vao])
+    del ctx
+    return 0
+
+
 def compile_looks() -> int:
-    """Compile and link every effect, layer, transition and media program, for tools/check.sh.
+    """Compile and link every built-in effect, layer, transition and media program, for tools/check.
 
     The context is of the wall's kind (GDK's, on the screens' GPU, no window), then again in GLES if
     the driver has it. Print one line for each failure and return 1 if there was one. Without a
@@ -264,10 +315,7 @@ def compile_looks() -> int:
             ("GLES", Gdk.GLAPI.GLES, "#version 300 es\nprecision highp float;\nprecision highp int;\n"
                                      "precision highp sampler2D;\n", True)):
         try:
-            ctx = display.create_gl_context()
-            ctx.set_allowed_apis(flag)
-            ctx.realize()
-            ctx.make_current()
+            ctx = _context(display, flag)
         except GLib.Error as e:
             if api == "GL":
                 print(f"wall: --compile-looks skipped: no GL context ({e.message})")
@@ -275,6 +323,7 @@ def compile_looks() -> int:
             continue                                  # no GLES here: GL alone
         tried.append(api)
         counted += _compile_all(api, header, gles, failed)
+        del ctx
         Gdk.GLContext.clear_current()
     for line in failed:
         print(f"wall: FAILED {line}")

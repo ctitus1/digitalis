@@ -1,4 +1,5 @@
-# DIGITALIS generated, mode {{mode}}. Edit templates/mako
+# DIGITALIS generated, mode {{mode}}. Put your own settings in ~/.config/mako/local, then `digitalis theme reload`.
+# This file is written over at each change of mode (docs/guides/settings.md).
 # A graphite card with a 1 px edge: source line in small capitals, title, body. The corner radius and the
 # alpha are the quick panels' (--card-radius and --card-bg in templates/hud.css).
 # Font names need the comma after the family. Without it, Pango reads "Barlow Semi Condensed SemiBold" as
@@ -6,13 +7,13 @@
 font={{fonts.ui}}, Medium 10
 width=380
 height=200
-# The cards start under the top right window's title bar, because a critical card stays and would
-# cover its close button. They keep the windows' 10 px gap, on the right and between cards.
+# The windows' 10 px gap, at the edge and between cards.
 margin=10
 padding=12,16,14,16
 border-size=1
 border-radius=3
-outer-margin=40,0,0,0
+# what the corner needs besides: mako_tokens in lib/digitalis/own_parts.py
+outer-margin={{cards.edge}}
 icons=1
 max-icon-size=40
 # Icons that an app names and doesn't send (notify-send -i, NetworkManager, updates). By itself mako
@@ -22,7 +23,8 @@ icon-path={{home}}/.local/share/icons/{{icon_theme}}:/usr/share/icons/Papirus-Da
 icon-location=left
 layer=overlay
 anchor=top-right
-default-timeout=6000
+# These times are in widgets/common/cards.py.
+default-timeout={{cards.apps}}
 max-visible=5
 sort=-time
 group-by=app-name
@@ -35,6 +37,9 @@ progress-color=over {{primary_soft}}
 # out at 60% of the body. letter_spacing is in buffer pixels (1/1024), which that scale doesn't
 # touch: 3072 is the panels' 1.5 px at 2x, or 3 px on a screen at scale 1.
 format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{fg_dim}}" text_transform="uppercase">%a</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
+
+# yours, from ~/.config/mako/local: first what stands above its sections
+{{cards.own}}
 
 # Sections apply in file order and a later match wins, so they go from general to specific. Each
 # style comes twice: alone, and as the head of a group (group-by above), where the source line also
@@ -51,6 +56,7 @@ format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" lett
 [urgency=critical]
 border-color={{error}}
 default-timeout=0
+ignore-timeout=0
 format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">%a · critical</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
 [grouped urgency=critical]
@@ -60,7 +66,8 @@ format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" lett
 # app name is the heading: what the card is about, such as BATTERY.
 [desktop-entry=digitalis]
 border-color={{primary}}
-default-timeout=2400
+default-timeout={{cards.ours}}
+ignore-timeout={{cards.fixed}}
 format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{primary_text}}" text_transform="uppercase">%a</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
 [desktop-entry=digitalis grouped]
@@ -68,13 +75,14 @@ format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" lett
 
 # ...but one that waits for a click ("click to open" on a capture) stays longer
 [desktop-entry=digitalis actionable=true]
-default-timeout=8000
+default-timeout={{cards.click}}
 
 # ...and a failure, such as a screenshot that didn't work, stays until it is dismissed. This comes
 # last, so that it wins over both sections above.
 [desktop-entry=digitalis urgency=critical]
 border-color={{error}}
 default-timeout=0
+ignore-timeout=0
 format=<span font_desc="{{fonts.display}}, SemiBold 8.5" line_height="1.15" letter_spacing="3072" foreground="{{error}}" text_transform="uppercase">%a</span>\n<span font_desc="{{fonts.ui}}, SemiBold 11" foreground="{{fg}}">%s</span>\n%b
 
 [desktop-entry=digitalis grouped urgency=critical]
@@ -93,3 +101,6 @@ invisible=1
 # to do nothing.
 [mode=dnd desktop-entry=digitalis urgency=critical actionable=true]
 invisible=0
+
+# ...and your sections, which come last and so win
+{{cards.own_sections}}

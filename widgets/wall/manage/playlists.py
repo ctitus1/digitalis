@@ -245,7 +245,8 @@ class Playlists:
         """Return why an item can't play: its clip, model, scene or effect is gone. '' if it can."""
         kind = it.get("kind")
         if kind == "scene":
-            return "" if it.get("scene") in {s[0] for s in labels.SCENES} else "That scene isn't there any more"
+            sid = labels.wall_id(it.get("scene") or "")
+            return "That scene isn't there any more" if not sid else self.wrong(labels.own_scene(sid))
         e = self.entry(kind, it.get("clip") or it.get("model") or "")
         if not e:
             return f"The {dict(labels.KINDS)[kind].lower()} isn't in the library any more"

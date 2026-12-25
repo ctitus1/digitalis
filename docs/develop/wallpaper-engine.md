@@ -21,6 +21,7 @@ One process draws the wallpaper of every screen with OpenGL, in a layer below al
 | `library.py` | Your videos, models and playlists on the disk |
 | `meshbake.py` | Turns a model into the wallpaper's own format, once, in a process of its own |
 | `control.py` | `wall.sock`: previews, playlists, status and the bench |
+| `own.py` | Whether the user's own files compile, and the pictures of their scenes |
 | `headless.py` | Pictures without a window, for thumbnails, tests and `--compile-looks` |
 
 The rule behind the split: what belongs to the process and what belongs to a screen are never in one class.
@@ -52,6 +53,8 @@ An effect on models that says `//! use stage` also gets the ground, the outline 
 Change `Frame`, `mesh.py` and `uniforms.glsl` together.
 
 An effect is one GLSL file. A layer is one too, and is compiled into the effect it lies over, with its names changed so that two layers can't collide.
+A scene of the user's own (`//! role scene`) is drawn by the same `LookRunner`, straight to the screen and with no source. `labels.py` finds its ID,
+`wall_scenes` in `state.json` has its settings, and `own.py` compiles it and draws its picture for the manager.
 [Add an effect](recipes.md#add-a-wallpaper-effect) shows the smallest one.
 
 ## Rules
@@ -62,20 +65,24 @@ An effect is one GLSL file. A layer is one too, and is compiled into the effect 
 - **Every colour is a uniform.** `uBg`, `uFg` and `uAcc` change with the mode, and in IRIDIUM they change all the time.
 - **GL and GLES.** Every shader has to compile for both. `python3 widgets/wall/wall.py --compile-looks` tries all of them, and the whole check runs it.
 - **A shader that fails doesn't take the wallpaper down.** `Scenes` leaves that scene out, says so in `wall.log` and shows another.
+- **A finished frame is opaque.** Where its alpha is under 1, the desktop's white ground shows through the window. A pass to the screen gets an alpha of 1,
+  blending keeps it, and `headless.py` refuses a picture without it.
 - **A scene is built when it's first shown**, in 15 to 40 ms. `Scenes.made` does it, so seven scenes start as fast as one.
 
 ## See and measure it
 
 ```sh
-tools/dev shot wall:rain                        # a scene, from the sealed session
-tools/dev shot effect:halftone                  # an effect or a layer, on a model and on a video
-python3 widgets/wall/wall.py --compile-looks    # every scene, effect, pass and transition, for GL and GLES
+tools/dev shot scene:rain+rings --time 30       # a scene with a layer, at its 30th second. --set rings.react=1 sets the layer
+tools/dev shot effect:halftone --set cell=6     # an effect or a layer, on a model and on a video
+tools/dev shot wall:rain                        # a scene as the wallpaper of a whole session
+python3 widgets/wall/wall.py --compile-looks    # every built-in scene, effect, pass and transition, for GL and GLES
+digitalis wall check                            # the files of the user's own, each mistake with its line
 digitalis wall bench rain --secs 10             # what a scene costs on the running desktop
 ```
 
 - `bench` gives the time per pass where the GPU can say it. Compare two runs only with the same windows, music and power supply.
 - `tests/wall/_engine.py` runs the engine without a window, for tests of the clock, the rates and a change of item.
-- After a change to a scene, `python3 tools/scene-stills.py` makes its picture in `widgets/wall/stills/` again, which the manager shows.
+- After a change to a scene, `tools/dev box -o widgets/wall/stills 'python3 tools/scene-stills.py $OUT'` makes the pictures again that the manager shows.
 - `DIGITALIS_WALL_PROFILE=1` writes how long each pass of an effect takes to `wall.log`, every 5 seconds.
   `DIGITALIS_WALL_VIDEO=ffmpeg` decodes without GStreamer, and `ffmpeg-sw` without the GPU.
 

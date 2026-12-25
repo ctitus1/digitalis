@@ -4,7 +4,7 @@
 
 _digitalis_list() {
   case $1 in
-    (command) _digitalis_words 'theme:Switch to a mode, by either of its names.' 'fx:The screen effect\: crt, phosphor (Bloom), chroma (Chromatic) or glitch.' 'wall:On its own, or with toggle, switch the wallpaper on or off.' 'kbd:What the keyboard lighting is doing, as JSON.' 'overview:Every window on this workspace, side by side (Super+Tab).' 'snap:Put the window in the left, right, top or bottom half.' 'equalize:Even out the tiles on this workspace (Super+=).' 'zones:Drag zones\: the places that light up while you drag a window, and the layout strip.' 'gaps:The space between windows.' 'close:Ask the window in front, or the one at ADDRESS, to close.' 'win:Window options for the window in front (Super+M).' 'keys:The cheat sheet\: every shortcut (Super+/).' 'docs:These pages in your browser or, with words, what they say about them.' 'quick:Open or close one of the bar'\''s panels.' 'hud:The system console (Super+D).' 'peek:The bar, over a fullscreen window (Super+Z).' 'launcher:The launcher, on that tab.' 'menu:The Digitalis menu (Super+Shift+T).' 'power:The Power menu (Super+Esc).' 'clip:Clipboard history (Super+V).' 'llm:Your Ollama models\: chat with one, or unload it.' 'emoji:The emoji picker (Super+.).' 'shot:The capture toolbar (Print Screen), ready for a selection with region or for a recording with record.' 'btop:The task manager.' 'agent:OpenCode or Claude Code in a terminal.' 'media:Go to the window that is playing.' 'doctor:What is wrong with the desktop, and the command that repairs it.' 'status:The settings and readings of the desktop, as JSON.' 'perf:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'brightness:How bright the built-in screen is, in percent.' 'display:How the screens are set up, and the ones that are there.' 'gpus:Which GPUs the desktop opens at login.' 'games:Your installed Steam games, and which GPU each one is set to use.' 'claude-usage:Your Claude plan'\''s limits, as JSON.' 'cursor:Put on the pointer in the mode'\''s colours, made first if need be.' 'lock:Lock the screen (Super+L).' 'sleep:Lock the screen, then sleep.' 'idle:When the screen locks and the computer sleeps by itself.' 'bootseq:Play the start-up check again, in this terminal.' 'session:What Hyprland runs at login\: write the settings out and start everything that belongs to the desktop.' 'render:Write the current mode'\''s files again without telling any app.' 'apply:Set the pointer, the GTK, icon and btop themes and the fonts to the current mode'\''s.' 'drift:IRIDIUM'\''s motion\: once round the spectrum every 2 minutes, while the screen is on and unlocked.' 'lockart:Whether the lock screen'\''s pictures for this mode are drawn.' 'modal:The watcher that gives the shortcuts back if a menu dies while it has the keyboard.' 'bar:Run the bar, and start it again when it stops.' 'osd:The card that shows volume, brightness and Caps Lock changing.' 'thaw:A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed.' 'menus:The program behind the launcher, the cheat sheet and the menus.' 'auth:The administrator'\''s password prompt.' 'waybar:What the bar asks for its readings.' 'help:Ten commands to start with, all of them, or one.' ;;
+    (command) _digitalis_words 'theme:Switch to a mode, by either of its names.' 'fx:The screen effect\: crt, phosphor (Bloom), chroma (Chromatic) or glitch.' 'wall:On its own, or with toggle, switch the wallpaper on or off.' 'kbd:What the keyboard lighting is doing, as JSON.' 'overview:Every window on this workspace, side by side (Super+Tab).' 'snap:Put the window in the left, right, top or bottom half.' 'equalize:Even out the tiles on this workspace (Super+=).' 'zones:Drag zones\: the places that light up while you drag a window, and the layout strip.' 'gaps:The space between windows.' 'close:Ask the window in front, or the one at ADDRESS, to close.' 'win:Window options for the window in front (Super+M).' 'keys:The cheat sheet\: every shortcut (Super+/).' 'docs:These pages in your browser or, with words, what they say about them.' 'quick:Open or close one of the bar'\''s panels.' 'hud:The system console (Super+D).' 'peek:The bar, over a fullscreen window (Super+Z).' 'launcher:The launcher, on that tab.' 'menu:The Digitalis menu (Super+Shift+T).' 'power:The Power menu (Super+Esc).' 'clip:Clipboard history (Super+V).' 'llm:Your Ollama models\: chat with one, or unload it.' 'emoji:The emoji picker (Super+.).' 'shot:The capture toolbar (Print Screen), ready for a selection with region or for a recording with record.' 'btop:The task manager.' 'agent:OpenCode or Claude Code in a terminal.' 'media:Go to the window that is playing.' 'doctor:What is wrong with the desktop, and the command that repairs it.' 'update:Get the newest version of Digitalis and install it.' 'status:The settings and readings of the desktop, as JSON.' 'perf:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'brightness:How bright the built-in screen is, in percent.' 'display:How the screens are set up, and the ones that are there.' 'gpus:Which GPUs the desktop opens at login.' 'games:Your installed Steam games, and which GPU each one is set to use.' 'claude-usage:Your Claude plan'\''s limits, as JSON.' 'cursor:Put on the pointer in the mode'\''s colours, made first if need be.' 'lock:Lock the screen (Super+L).' 'sleep:Lock the screen, then sleep.' 'idle:When the screen locks and the computer sleeps by itself.' 'bootseq:Play the start-up check again, in this terminal.' 'session:What Hyprland runs at login\: write the settings out and start everything that belongs to the desktop.' 'render:Write the current mode'\''s files again without telling any app.' 'apply:Set the pointer, the GTK, icon and btop themes and the fonts to the current mode'\''s.' 'drift:IRIDIUM'\''s motion\: once round the spectrum every 2 minutes, while the screen is on and unlocked.' 'lockart:Whether the lock screen'\''s pictures for this mode are drawn.' 'modal:The watcher that gives the shortcuts back if a menu dies while it has the keyboard.' 'bar:Run the bar, and start it again when it stops.' 'osd:The card that shows volume, brightness and Caps Lock changing.' 'thaw:A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed.' 'menus:The program behind the launcher, the cheat sheet and the menus.' 'auth:The administrator'\''s password prompt.' 'waybar:What the bar asks for its readings.' 'help:Ten commands to start with, all of them, or one.' ;;
     (mode) _digitalis_words 'sodium:The orange of old street lamps.' 'radium:The green of a luminous watch dial.' 'argon:The violet of an argon tube.' 'neon:Neon-sign blue. Neon itself glows red-orange.' 'lithium:The pink of lithium in a flame.' 'iridium:The whole spectrum, once round every 2 minutes.' ;;
     (category) _digitalis_words scenes videos models effects layers cameras playlists ;;
     (scene) _digitalis_words 'rain:Code rain, bass on the left and treble on the right.' 'soundbar:An equaliser made of letters, standing in the rain.' 'lidar:A city as laser points, lifted by the music.' 'highway:The open road as laser points, lifted by the music.' 'sound-city:Sound waves roll down a lit street.' 'sound-highway:Sound waves roll over a night drive.' 'descent:A snowboarder on a mountain drawn in contour lines.' 'signal:An endless circuit board, with music in its wires.' 'field:The solar wind parts round a planet'\''s magnetic field.' ;;
@@ -57,6 +57,10 @@ _digitalis_at() {
 _digitalis() {
   setopt localoptions extendedglob
   local said="${(j: :)words[2,CURRENT-1]}" ret=1 here=
+  _digitalis_at 'theme hue( *|) --ground' open 'HUE'
+  _digitalis_at 'theme hue( *|) --strength' open 'PERCENT'
+  _digitalis_at 'theme save( *|) --ground' open 'HUE'
+  _digitalis_at 'theme save( *|) --strength' open 'PERCENT'
   _digitalis_at 'wall add( *|) --name' open 'NAME'
   _digitalis_at 'wall add( *|) --up' words y z -z x
   _digitalis_at 'wall (rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)( *|) layers' list layer layer
@@ -76,16 +80,20 @@ _digitalis() {
   _digitalis_at 'wall playlist set [^ ]##( *|) transition' words cut fade slant glitch
   _digitalis_at 'wall playlist set [^ ]##( *|) kick' words on off
   _digitalis_at 'wall bench( *|) --secs' open 'SECONDS'
+  _digitalis_at 'session end( *|) --' list command
+  _digitalis_at 'session end( *|) --' open 'ARG'
   [[ -n $here ]] && return ret
   _digitalis_at '' list command
   _digitalis_at theme list mode
-  _digitalis_at theme words toggle next prev reload 'list:Every mode with its hue.' 'hue:Mix the custom colour, from 0 to 359 degrees, and switch to it.' 'save:Keep the custom colour, or HUE, as a mode of its own.' 'remove:Delete a saved mode.' 'preview:Show and keep a custom hue without the slow parts, for scripts.' 'live:What the slider talks to\: one hue a line on standard input, then settle HUE for the full change.'
+  _digitalis_at theme words toggle next prev reload 'list:Every mode with its hue.' 'hue:Mix the custom colour, from 0 to 359 degrees, and switch to it.' 'save:Keep the custom colour, or HUE, as a mode of its own, and switch to it.' 'remove:Delete a saved mode.' 'preview:Show and keep a custom hue without the slow parts, for scripts.' 'live:What the slider talks to\: one hue a line on standard input, then settle HUE for the full change.'
+  _digitalis_at 'theme hue( *|)' words --ground --strength
   _digitalis_at 'theme hue' open 'HUE'
+  _digitalis_at 'theme save( *|)' words --ground --strength
   _digitalis_at 'theme save' open 'NAME'
   _digitalis_at 'theme save [^ ]##' open 'HUE'
   _digitalis_at 'theme remove' listed '(orange|green|purple|blue|pink|rainbow)' theme list
   _digitalis_at fx words off 'crt:Curved glass, scanlines and a shadow mask.' 'phosphor:Bright things glow. The gentlest of the four.' 'chroma:Colours part towards the edges, with film grain.' 'glitch:The picture slips now and then. Heavy on battery.' cycle
-  _digitalis_at wall words on off toggle cycle restart 'list:What there is, all of it or one category.' 'manage:The wallpaper manager (Super+Alt+W), on that tab.' 'add:Add videos or 3D models to the library.' 'scan:Add whatever is new in the drop folders, videos and models, in ~/.local/share/digitalis/wall/media' 'retry:Import one again that failed.' 'thumbs:Draw the model previews that are missing.' 'rename:Give a video or model another name.' 'remove:Take a video or model out of the library.' 'scene:Show a scene, by either of its names, or go back to the last one.' 'video:Play a video.' 'model:Show a 3D model, found or added the same way as a video.' 'effect:Draw the current video or model another way.' 'layers:Put these layers over what is showing, in place of the ones there.' 'playlist:Play a playlist, by its name or ID.' 'status:What the wallpaper is and, while it runs, its frame rate, its video decoder and the playlist item on screen.' 'setup:Install gstreamer1.0-plugins-extra, so that videos are decoded on the graphics chip and stay there.' 'bench:What the wallpaper costs\: frame rate, GPU time, CPU load and memory.'
+  _digitalis_at wall words on off toggle cycle restart 'list:What there is, all of it or one category.' 'manage:The wallpaper manager (Super+Alt+W), on that tab.' 'add:Add videos or 3D models to the library.' 'scan:Add whatever is new in the drop folders, videos and models, in ~/.local/share/digitalis/wall/media' 'retry:Import one again that failed.' 'thumbs:Draw the model previews that are missing.' 'rename:Give a video or model another name.' 'remove:Take a video or model out of the library.' 'scene:Show a scene, by either of its names, or go back to the last one.' 'video:Play a video.' 'model:Show a 3D model, found or added the same way as a video.' 'effect:Draw the current video or model another way.' 'layers:Put these layers over what is showing, in place of the ones there.' 'playlist:Play a playlist, by its name or ID.' 'status:What the wallpaper is and, while it runs, its frame rate, its video decoder and the playlist item on screen.' 'check:Compile your own effects, layers and scenes, and name the mistakes.' 'setup:Install gstreamer1.0-plugins-extra, so that videos are decoded on the graphics chip and stay there.' 'bench:What the wallpaper costs\: frame rate, GPU time, CPU load and memory.'
   _digitalis_at wall list scene
   _digitalis_at 'wall list( *|)' words --json
   _digitalis_at 'wall list' list category
@@ -104,8 +112,10 @@ _digitalis() {
   _digitalis_at 'wall remove' listed '' wall list models
   _digitalis_at 'wall scene' list scene
   _digitalis_at 'wall (rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)( *|)' words layers
-  _digitalis_at 'wall (rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)' open 'LAYER.KEY=VALUE'
-  _digitalis_at 'wall (rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)( [^ ]##)##' open 'LAYER.KEY=VALUE'
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)' open 'KEY=VALUE'
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)( [^ ]##)##' open 'KEY=VALUE'
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field) [^ ]##' open 'LAYER.KEY=VALUE'
+  _digitalis_at 'wall (rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field) [^ ]##( [^ ]##)##' open 'LAYER.KEY=VALUE'
   _digitalis_at 'wall video( *|)' words effect fit overlay layers
   _digitalis_at 'wall video' listed '' wall list videos
   _digitalis_at 'wall video' file
@@ -136,6 +146,7 @@ _digitalis() {
   _digitalis_at 'wall playlist set [^ ]##( *|)' list key
   _digitalis_at 'wall playlist rm' listed '' wall list playlists
   _digitalis_at 'wall status( *|)' words --json
+  _digitalis_at 'wall check( *|)' words --json
   _digitalis_at 'wall setup( *|)' words --dry-run --yes --check
   _digitalis_at 'wall bench( *|)' words --secs --json
   _digitalis_at 'wall bench' list item
@@ -163,6 +174,8 @@ _digitalis() {
   _digitalis_at 'media( *|)' words focus
   _digitalis_at 'media( *|) focus' words --dry-run
   _digitalis_at 'doctor( *|)' words --json
+  _digitalis_at 'update( *|)' words --check
+  _digitalis_at update words '--set-aside:Update without your own changes to the files of Digitalis itself.'
   _digitalis_at perf words 'on:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'off:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'toggle:Performance mode\: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.' 'game-start:Performance mode for the length of a game.' 'game-end:Performance mode for the length of a game.'
   _digitalis_at brightness words 'get:How bright the built-in screen is, in percent.' 'up:One step brighter or darker.' 'down:One step brighter or darker.' 'set:From 1 to 100%.' 'dim:Dim to 15%, or to PCT, until you touch a key or the pointer.' 'restore:Bring back the brightness from before a dim.'
   _digitalis_at 'brightness set' open 'PCT'
@@ -182,8 +195,11 @@ _digitalis() {
   _digitalis_at 'idle lock' words 2m 5m 10m 30m never
   _digitalis_at 'idle sleep' words 15m 30m 1h 2h never
   _digitalis_at 'idle ac' words 'awake:When plugged in, stay awake, which is the default, or use the same times as on battery.' 'same:When plugged in, stay awake, which is the default, or use the same times as on battery.'
-  _digitalis_at session words 'end:Log out, restart, restart to UEFI setup or shut down.'
-  _digitalis_at 'session end' words logout reboot firmware poweroff
+  _digitalis_at session words 'end:Restart into another system, just this once.'
+  _digitalis_at 'session end' words 'reboot:Restart into another system, just this once.' logout firmware poweroff
+  _digitalis_at 'session end reboot' words '--into:Restart into another system, just this once.'
+  _digitalis_at 'session end reboot --into' open 'NAME'
+  _digitalis_at 'session end( *|)' words --
   _digitalis_at render list mode
   _digitalis_at 'theme preview' open 'HUE'
   _digitalis_at 'cursor --build' open 'BODY'

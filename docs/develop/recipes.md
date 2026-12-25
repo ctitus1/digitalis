@@ -12,7 +12,7 @@ Finish every one the same way:
 
 ```sh
 python3 tools/docs write        # the tables that are filled from the code
-tools/check.sh docs             # and the area you changed, such as quick
+tools/check docs             # and the area you changed, such as quick
 ```
 
 If you change a line that a recipe here shows, that check fails and names both. Then put the new line into the recipe.
@@ -64,7 +64,7 @@ In `lib/digitalis/commands.py`:
 - Raise `Fail` with a sentence that says what to do. `cli.py` prints it and exits with 1.
 - `lib/digitalis` loads a module when its command is typed. A new module also needs a place in `docs/docs.toml`, which says what may import what.
 
-See it: `bin/digitalis uptime`. Test it: `tools/check.sh core`.
+See it: `bin/digitalis uptime`. Test it: `tools/check core`.
 
 ## Add a shortcut
 
@@ -139,8 +139,8 @@ In `templates/waybar-style.css`:
 In `widgets/common/protocol.py`:
 
 ```diff
--BAR_CLAUDE, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC = 1, 7, 8, 9, 10
-+BAR_CLAUDE, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC, BAR_UPTIME = 1, 7, 8, 9, 10, 11
+-BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC = 1, 2, 7, 8, 9, 10
++BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC, BAR_UPTIME = 1, 2, 7, 8, 9, 10, 11
 @@
      Sig(BAR_REC, ("waybar",), "Read the recording's time again"),
 +    Sig(BAR_UPTIME, ("waybar",), "Read **UP** again"),
@@ -149,14 +149,11 @@ In `widgets/common/protocol.py`:
 In `widgets/common/tabs.py`:
 
 ```diff
--from common.protocol import BAR_CLAUDE, BAR_KBD
-+from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_UPTIME
+-from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_OWN
++from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_OWN, BAR_UPTIME
 @@
-     Step("llm", "LLM", 85),
-+    Step("uptime", "UP", 110, BAR_UPTIME),
-@@
--RIGHT_MOST, LEFT_FIXED, TRANSPORT = 1654, 116, 75
-+RIGHT_MOST, LEFT_FIXED, TRANSPORT = 1764, 116, 75
+     Step("llm", "LLM Qwen3", 85),
++    Step("uptime", "UP 88d 88h", 85, BAR_UPTIME),
 ```
 
 In `widgets/common/panels.py`:
@@ -173,8 +170,10 @@ In `lib/digitalis/commands.py`:
 +        mode  gpu  ollama  perf  claude  kbd  uptime  media  net  system
 ```
 
-- `READINGS` in `tabs.py` is the order in which readings give way on a narrow bar, the least useful first. The width counts until the bar has been
-  measured. `RIGHT_MOST` grows by the same.
+- `READINGS` in `tabs.py` is the order in which readings give way on a narrow bar, the least useful first. A row has the reading at its
+  widest and the pixels that takes: `tools/dev width "UP 88d 88h"` measures it.
+- Each reading makes others go sooner. `tools/dev shot bar --widths 1920,1680,1536,1366` says what is left at each width. Compare it with and without
+  yours, and tell whoever asked for it what went.
 - The pairs in a panel's row are the readings that drop it when the pointer rests on them: the first word on the bar, and its name for people.
 - `"interval"` runs the command again, and so does the signal. The bar sends it when the reading has to go or can come back. A command that changes
   what the reading says sends it too, as `cmd_kbd` does with `BAR_KBD`.
@@ -183,10 +182,14 @@ In `lib/digitalis/commands.py`:
 - A level from `labels.level()` as the class needs its colour in `waybar-style.css`, beside `#custom-claude.warn` and `#custom-claude.crit`.
 - For more than one reading a second, write a stream (`WB_STREAMS`). It prints a line when the text has changed.
 
+A figure for the system module, beside CPU and TEMP, is less: a row in `SYSTEM` and its value in `SystemFigures.read()`, both in `bar_modules.py`, a
+`Step` with `of="system"` in `READINGS`, and a made-up figure in `READS` of `tests/session/_reads.py`. `python3 tests/quick/test_bar_room.py` names the
+one that you forgot.
+
 For your own bar alone you need none of this: [the bar reads a file of yours](../guides/extend.md#a-reading-on-the-bar).
 
 See it: `bin/digitalis waybar uptime`, then `tools/dev shot bar`. If a setting shows it, add `--set SETTING=true`.
-Test it: `tools/check.sh quick` finds a place that was forgotten.
+Test it: `tools/check quick` finds a place that was forgotten.
 
 ## Add a panel
 
@@ -295,7 +298,7 @@ In `widgets/quick/panels/display.py`:
 - `display()` moves the switch without running its command. `refresh()` calls it, so the switch also follows a change made elsewhere.
 - Another panel does the same with `bg(lambda: run(DG, …), done)`, and `done` calls the switch's `settle()`. `set_wifi` in `network.py` is an example.
 
-See it: `tools/dev shot quick:display --set zones=false`. Test it: `tools/check.sh quick`.
+See it: `tools/dev shot quick:display --set zones=false`. Test it: `tools/check quick`.
 
 ## Add a menu row
 
@@ -307,7 +310,7 @@ In `lib/digitalis/menus.py`:
                 about="For an app that missed the last colour change."),
 +        dg_row("System panel", ["quick", "system"], words="load temperature processes", section="System", under="System",
 +               about="The console's readings, on the bar's panel."),
-         *local_menu_rows(),
+         *own_part("menu"),
 ```
 
 - `under` keeps the row out of sight until you type. The menu shows nine rows on purpose. A tenth, without `under`, also goes in
@@ -317,7 +320,7 @@ In `lib/digitalis/menus.py`:
   at most 56 characters.
 - For a row of your own, write [`menu.local.json`](../guides/extend.md#a-row-in-the-digitalis-menu) instead.
 
-See it: `tools/dev shot menu`. Test it: `tools/check.sh core`.
+See it: `tools/dev shot menu`. Test it: `tools/check core`.
 
 ## Add a wallpaper effect
 
@@ -345,7 +348,7 @@ void main() {
 - [What it may cost](wallpaper-engine.md) is said there. Say `//! cost heavy` if it's a lot.
 
 See it: `tools/dev shot effect:duotone` draws it on a model and on a video.
-Test it: `python3 widgets/wall/wall.py --compile-looks`, then `tools/check.sh wall`.
+Test it: `python3 widgets/wall/wall.py --compile-looks`, then `tools/check wall`.
 
 ## Add a scene
 
@@ -412,8 +415,8 @@ In `tests/wall/test_names.py`:
 - `uTime` starts again once in a while, behind a fade, so a scene must look right from any moment.
 - The music is in `uBands`, `uBass` and `uMusic`, which is 0 in silence.
 
-See it: `python3 widgets/wall/wall.py --scene tide --render tide.png --size 1280x800 --time 12 --no-audio`.
-The manager's picture comes from `python3 tools/scene-stills.py`. Test it: `tools/check.sh wall`.
+See it: `tools/dev shot scene:tide --time 12`, in two modes. The manager's picture comes from
+`tools/dev box -o widgets/wall/stills 'python3 tools/scene-stills.py $OUT'`. Test it: `tools/check wall`.
 
 ## Add a template
 
@@ -442,10 +445,11 @@ In `templates/manifest.toml`:
 - The word DIGITALIS has to be in the first 400 characters. A file without it counts as someone's own, and gets a backup before it's overwritten.
 - `@current` is `~/.config/digitalis/current`. Prefer a file there that the app includes, over writing its whole configuration.
 - [Modes and colours](../reference/colours.md#tokens) lists the tokens. A filter gives another form of a colour, as in `{{bg|rgba(0.6)}}`.
-- An app that is running needs telling. `reload_apps()` in `lib/digitalis/switch.py` sends the signals, and
-  [Colours and a mode switch](mode-switch.md#a-mode-switch) has the order.
+- An app that is running needs telling. Say how with `app` and `reload`, [as in an entry of a person's own](../guides/theme-an-app.md#what-an-entry-says).
+  The mode switch, the hue slider and IRIDIUM go by these. [Colours and a mode switch](mode-switch.md#a-mode-switch) has the order.
+- For one person alone, the same template and entry go in `~/.config/digitalis/templates/`, and nothing in the repository changes.
 
-Test it: `tools/check.sh core` renders every template in every mode. See it: once it's merged, `digitalis render` writes the files and tells no app.
+Test it: `tools/check core` renders every template in every mode. See it: once it's merged, `digitalis render` writes the files and tells no app.
 
 ## Add a setting
 
@@ -497,7 +501,7 @@ In `lib/digitalis/commands.py`:
 - Write only through `state_change()`, and do nothing slow inside it. It holds the lock that keeps two writers from losing each other's change.
 - Read it with `load_state()["uptime"]` in a command, and with `read(STATE)["uptime"]` from `common/settings.py` in a widget. A resident that has to notice needs [a word or a signal](messages.md).
 
-See it: `bin/digitalis status`. Test it: `tools/check.sh core`.
+See it: `bin/digitalis status`. Test it: `tools/check core`.
 
 ## Add a service
 
@@ -644,7 +648,7 @@ If it draws something, four more rules hold:
 
 If it can be switched off, keep that in [a setting](#add-a-setting) and name it as `setting` in the record.
 
-See it: `tools/dev run widgets/uptime/uptime.py`. Test it: `tools/check.sh core`, and with the others in a sealed session, `tests/session/test_residents.py`.
+See it: `tools/dev run widgets/uptime/uptime.py`. Test it: `tools/check core`, and with the others in a sealed session, `tests/session/test_residents.py`.
 
 ## How the recipes stay true
 

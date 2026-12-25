@@ -110,7 +110,7 @@ def main() -> int:
         print("\n".join(bad[:10]))
         return 1
     if not find_spec("markdown_it") or not find_spec("pygments"):
-        print("site: skipped, needs python3-markdown-it and python3-pygments")
+        print("skipped: the site (sudo apt install python3-markdown-it python3-pygments)")
         return 0
     with tempfile.TemporaryDirectory(prefix="dg-site-") as tmp:
         out = Path(tmp) / "site"

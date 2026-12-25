@@ -69,9 +69,9 @@ If you haven't seen it yet, the [README](../README.md) shows it moving. If you'v
 | [Set up the terminal, shell and editor](guides/terminal.md) | Change the mode and everything already printed in the terminal changes with it: old prompts, listings, the greeting. Neovim, btop and Claude Code follow too. |
 | [Keyboard lighting on an MSI laptop (experimental)](guides/keyboard-lights.md) | The keys glow, move with your music and ripple as you type. It works on one family of keyboards: MSI's with 26 MysticLight zones (USB `0db0:1605`). |
 | [Put the rain on the boot and login screens](guides/boot-screens.md) | The code rain can begin at the boot menu and still be falling at the login screen. |
-| [Add a reading, a panel or a menu row of your own](guides/extend.md) | A script of yours can put a reading on the bar, twenty lines of Python give it a panel, and a JSON file adds rows to the Digitalis menu. |
-| [Make another app follow the colour](guides/theme-an-app.md) | Any app that reads its colours from a file can follow the mode. You write a template, and Digitalis writes the file at each change. |
-| [Write a wallpaper effect](guides/write-an-effect.md) | An effect is one file in GLSL, and the manager finds it by itself. The `//!` lines at its top name it and say which sliders it has. |
+| [Add a reading, a panel or a menu row of your own](guides/extend.md) | A script of yours can put a reading on the bar, twenty lines of Python give it a panel, and a JSON file adds rows to the menus. |
+| [Make another app follow the colour](guides/theme-an-app.md) | Any app that reads its colours from a file can follow the mode. You write a template and one entry, both in your own configuration, and Digitalis writes the file at each change. |
+| [Write a wallpaper, an effect or a layer](guides/write-an-effect.md) | Each is one file in GLSL, and the manager finds it by itself. The `//!` lines at its top name it and say which sliders it has. |
 
 ## Put it right
 

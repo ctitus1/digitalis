@@ -8,6 +8,8 @@ harmonised status/ANSI colours, and an APCA + WCAG contrast report.
                                     palette/digitalis.toml + palette/report.md and rebuilds
                                     docs/style/index.html. A failure writes nothing and exits 1.
   python3 palette/build.py --force  writes them even so (to try the colours out); still exits 1
+  python3 palette/build.py --check  writes nothing; exits 1 if a pair fails, or if the two files
+                                    aren't what spec.toml gives
 """
 from __future__ import annotations
 
@@ -220,6 +222,8 @@ CUSTOM_L, CUSTOM_C = 0.72, 0.19      # anchor: as bright and vivid as the built-
 ERROR_HUES = (22, 8, 36, 350, 340, 330, 40)   # red, then the nearest reds clear of the accent
 WARN_HUES = (72, 98, 58, 112, 45)    # amber, then yellows and oranges
 STATUS_SEP = (30, 25)                # degrees: status from accent, error from warning
+GREY_C = 0.006                       # the greys' chroma where the background follows the accent
+GROUND_C = 0.030                     # and that of a background of its own at strength 100
 
 
 def free_status_hues(aH: float) -> dict:
@@ -242,9 +246,11 @@ def free_status_hues(aH: float) -> dict:
                                  sep(p["warn"], harmonize(p["error"], aH)) / STATUS_SEP[1]))
 
 
-def _custom(name: str, hue: float) -> tuple[dict, list]:
+def _custom(name: str, hue: float, ground: float | None = None, strength: float = 0) -> tuple[dict, list]:
     hue = round(hue) % 360
-    m = {"label": name.upper()[:14], "glyph": "◢", "neutral_hue": hue, "neutral_C": 0.006,
+    m = {"label": name.upper()[:14], "glyph": "◢",
+         "neutral_hue": hue if ground is None else round(ground) % 360,
+         "neutral_C": GREY_C if ground is None else GROUND_C * max(0, min(100, strength)) / 100,
          "status_hues": free_status_hues(hue)}
     c = CUSTOM_C
     # Vivid pinks just miss the contrast of a label on the accent. Lower the chroma until it passes.
@@ -259,18 +265,22 @@ def _custom(name: str, hue: float) -> tuple[dict, list]:
     return tok, rows
 
 
-def custom_mode(name: str, hue: float) -> dict:
+def custom_mode(name: str, hue: float, ground: float | None = None, strength: float = 0) -> dict:
     """Return a full mode from one hue, with the same tokens as the built-in modes.
 
     It has the shared lightness curve, greys tinted towards the hue, and status colours clear of it.
+
+    Args:
+        ground: Another hue for the greys, and so for the background.
+        strength: How much colour the greys then have, from 0 to 100. Every pair passes at 100.
     """
-    return dict(_kept(name, round(hue) % 360))
+    return dict(_kept(name, round(hue) % 360, ground, strength))
 
 
 @functools.lru_cache(maxsize=32)
-def _kept(name: str, hue: int) -> dict:
+def _kept(name: str, hue: int, ground: float | None, strength: float) -> dict:
     """Return the mode from a cache. IRIDIUM and the slider ask for the saved modes at every hue."""
-    return _custom(name, hue)[0]
+    return _custom(name, hue, ground, strength)[0]
 
 
 def hue_sweep() -> list[str]:
@@ -292,6 +302,15 @@ def hue_sweep() -> list[str]:
         if fails:
             bad.append(f"hue {h}: " + ", ".join(fails))
     return bad
+
+
+def ground_sweep(accents: int = 6, grounds: int = 15) -> list[str]:
+    """Check backgrounds of their own at full strength, with an accent and a ground every so many degrees.
+
+    Return a line for each pair of hues that fails. A weaker one lies between this and hue_sweep.
+    """
+    return [f"hue {h} on ground {g}: " + ", ".join(fails) for h in range(0, 360, accents) for g in range(0, 360, grounds)
+            if (fails := [r[0] for r in _custom("x", h, g, 100)[1] if not r[-1]])]
 
 
 def generate() -> tuple[str, str, list[str]]:
@@ -342,6 +361,11 @@ def generate() -> tuple[str, str, list[str]]:
                "Every hue the custom slider can give is built and checked: the rows above, and the status "
                f"colours at least {STATUS_SEP[0]}° from the accent and {STATUS_SEP[1]}° from each other.", "",
                *([f"- **FAIL** {line}" for line in sweep] or ["All 360 pass."]), ""]
+    sweep = ground_sweep()
+    report += ["## backgrounds of their own", "",
+               f"A saved mode can have a background of another hue, with a chroma of at most {GROUND_C}. At that strength, the rows "
+               "above are checked for an accent every 6° with a background every 15°.", "",
+               *([f"- **FAIL** {line}" for line in sweep] or ["All pass."]), ""]
     return "\n".join(out), "\n".join(report), [line for line in report if "**FAIL**" in line]
 
 
@@ -356,12 +380,17 @@ def write_atomic(path: Path, text: str) -> None:
 
 
 def main() -> None:
-    force = sys.argv[1:] == ["--force"]
-    if sys.argv[1:] and not force:
+    force, check = sys.argv[1:] == ["--force"], sys.argv[1:] == ["--check"]
+    if sys.argv[1:] and not force and not check:
         sys.exit(__doc__)
     toml, report, fails = generate()
     for f in fails:
         print("  ", f, flush=True)
+    if check:
+        old = [f.name for f, text in ((HERE / "digitalis.toml", toml), (HERE / "report.md", report)) if not f.exists() or f.read_text() != text]
+        if old:
+            print(f"palette/{' and palette/'.join(old)}: not what palette/spec.toml gives. Run python3 palette/build.py")
+        sys.exit(1 if fails or old else 0)
     if fails and not force:
         # Every `digitalis theme` reads digitalis.toml, so a palette that fails its checks isn't
         # written.

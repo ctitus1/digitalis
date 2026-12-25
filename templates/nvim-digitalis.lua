@@ -1,6 +1,6 @@
 -- DIGITALIS generated, mode {{mode}}.  :colorscheme digitalis
 -- One hue: syntax has the accent scale and the graphite scale, and weight and lightness tell the
--- categories apart. Only errors and warnings have another hue. Edit templates/nvim-digitalis.lua.
+-- categories apart. Only errors and warnings have another hue. To change it, put a copy of templates/nvim-digitalis.lua in ~/.config/digitalis/templates.
 vim.cmd("hi clear")
 vim.g.colors_name = "digitalis"
 vim.o.termguicolors = true

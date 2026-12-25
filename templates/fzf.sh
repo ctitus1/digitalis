@@ -1,4 +1,4 @@
-# DIGITALIS generated, mode {{mode}}. Edit templates/fzf.sh
+# DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/fzf.sh in ~/.config/digitalis/templates
 # The current line looks like a menu's selected row (templates/menu.css). Matched letters are accent
 # text on every line. No gutter, because fzf draws a half block in the current line's colour down
 # every other line.

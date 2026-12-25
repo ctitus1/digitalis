@@ -1,3 +1,4 @@
+# long, covers: widgets/common/modal.py widgets/menu/
 """A workspace is switched back to while a closing menu hands the keyboard over.
 
 The hand-over looks for the window in front and then focuses it. Hyprland can take a second in

@@ -35,7 +35,7 @@ Leave the pointer on **VOL** for a moment and the **SOUND** panel drops. Now sli
 what is there. Move away from it and it closes.
 
 While you only rest on it, your window still has the keyboard. Click the reading if you want to use the panel from the keyboard, and press `Esc` to
-leave.
+leave. The mode's name is the exception: a click there goes to the next mode.
 
 ## Drag a window onto another
 
@@ -47,7 +47,7 @@ again to put it back.
 
 ## Ask for the rest
 
-Press `Super+/` and type what you want to do, such as `screenshot` or `lock`. Every shortcut is in that list, and `Enter` runs the one you've picked,
+Press `Super+/`, or `Super+F1` on a keyboard where `/` needs `Shift`, and type what you want to do, such as `screenshot` or `lock`. Every shortcut is in that list, and `Enter` runs the one you've picked,
 so you don't have to remember it to use it.
 
 For things that have no key, `Super+Shift+T` opens the Digitalis menu.

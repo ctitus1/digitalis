@@ -532,7 +532,7 @@ class Quick(Gtk.Application):
 
     def on_workspace(self) -> None:
         if self.shown and self.pinned:
-            self.close()
+            self.close(moved=True)
 
     def on_asleep(self, asleep: bool) -> None:
         """Close the panel once the session is locked or every screen is off. Pause SYSTEM's graphs.
@@ -908,7 +908,8 @@ class Quick(Gtk.Application):
         self.panels[self.current].refresh()
         return True
 
-    def close(self) -> None:
+    def close(self, moved: bool = False) -> None:
+        """Close the panel. `moved`: the view changed, which modal may not know yet."""
         self._stop("dwell")
         self._stop("grace")
         self._stop("aim")
@@ -928,7 +929,7 @@ class Quick(Gtk.Application):
         self._stop("timer")
         if self.current in self.panels:
             self.tell(self.current, "closed")
-        self.give_back_keyboard(had)
+        self.give_back_keyboard(had, moved or modal.view_moved())
         self.rev.set_transition_duration(EXIT_MS)
         self.rev.set_reveal_child(False)
         self.hide_when_done()
@@ -961,13 +962,13 @@ class Quick(Gtk.Application):
             return False
         self.release = GLib.timeout_add_seconds(self.RELEASE_S, go)
 
-    def give_back_keyboard(self, had: bool) -> None:
+    def give_back_keyboard(self, had: bool, moved: bool) -> None:
         """Release the keyboard, then hide the window. `had` is whether the panel was pinned.
 
         A pinned panel keeps Hyprland from changing the focus. After a switch to another workspace
         or a scratchpad, focus is still on the old window. Released in one step, Hyprland would go
-        back to it and close the scratchpad. So set ON_DEMAND, focus a visible window (on a thread,
-        in up to 10 tries), and only then set NONE and unmap.
+        back to it and close the scratchpad. So set ON_DEMAND, wait until a frame has taken that to
+        Hyprland, focus a visible window on a thread, and only then set NONE and unmap.
         docs/decisions/0004-modal-submap.md
         """
         if not (LayerShell and LayerShell.is_supported()):
@@ -979,20 +980,24 @@ class Quick(Gtk.Application):
         turn = self.giving_turn = self.giving_turn + 1
         modal.keyboard(self.win, LayerShell.KeyboardMode.ON_DEMAND)
 
+        due = [1 + moved]                          # the focus, and the frame if the view changed
+
         def done() -> bool:
+            due[0] -= 1
+            if due[0]:
+                return False
             self.giving -= 1
             if turn == self.giving_turn and not self.shown:      # not opened again meanwhile
                 modal.keyboard(self.win, LayerShell.KeyboardMode.NONE)
             self.hide_when_done()
             return False
 
+        if moved:
+            modal.after_seen(self.win, done)
+
         def work() -> None:
             try:
-                for _try in range(10 if shown_window() else 0):
-                    time.sleep(0.02)               # Hyprland has to handle ON_DEMAND first
-                    if not (want := shown_window()):       # again: there may be a new switch
-                        break
-                    modal.focus_in_front(want)
+                modal.focus_until(shown_window)
             except (OSError, ValueError, KeyError, TypeError):
                 pass
             finally:                               # also after an error, or the window stays

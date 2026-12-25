@@ -1,4 +1,4 @@
-# DIGITALIS generated. Edit templates/rhythmbox-plugin.py in the repo.
+# DIGITALIS generated. To change it, put a copy of templates/rhythmbox-plugin.py in ~/.config/digitalis/templates.
 """Give Rhythmbox the Digitalis look, a volume slider and a side pane that hides an empty queue.
 
 The GTK theme (Digitalis-<mode>, palette/gtktheme.py) brings the mode's colours. This plugin lays

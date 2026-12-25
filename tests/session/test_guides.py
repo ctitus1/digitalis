@@ -1,9 +1,10 @@
+# long, covers: docs/guides/ config/hypr/ widgets/quick/ lib/digitalis/menus.py
 """The examples in docs/guides do what their page says: each is copied out of the page and used in a real session."""
 import json
 import re
 import shutil
-import socket
 import subprocess
+import sys
 from pathlib import Path
 
 from _rig import SAY, Session, check, done, enter, until
@@ -16,41 +17,46 @@ def examples(page: str, lang: str) -> list[str]:
     return re.findall(rf"^```{lang}\n(.*?)^```", (HOME / "digitalis/docs/guides" / page).read_text(), re.M | re.S)
 
 
-def card(s: Session) -> dict:
-    with socket.socket(socket.AF_UNIX) as c:
-        c.connect(str(s.dg / "menu.sock"))
-        c.sendall(b'{"op": "state"}\n')
-        return json.loads(c.recv(65536))
-
-
-# extend.md: the reading and the line that starts it, the panel, the menu row
-script = HOME / ".local/bin/home-free"
-script.write_text(next(x for x in examples("extend.md", "sh") if x.startswith("#!")))
-script.chmod(0o755)
+# extend.md: the readings, the panel with its script, the menu row
+(HOME / ".config/digitalis/bar.local.json").write_text(json.dumps({k: v for x in examples("extend.md", "json") if '"exec"' in x for k, v in json.loads(x).items()}))
+water = HOME / ".local/bin/water"
+water.write_text(next(x for x in examples("extend.md", "sh") if x.startswith("#!")))
+water.chmod(0o755)
+subprocess.run([water, "add"], stdout=subprocess.DEVNULL)
 (HOME / ".config/digitalis/quick.local.py").write_text("\n".join(examples("extend.md", "python")))
 (HOME / ".config/digitalis/menu.local.json").write_text(next(x for x in examples("extend.md", "json") if x.startswith("[")))
 own = HOME / ".config/hypr/local.conf"
-own.write_text(own.read_text() + "\n" + examples("extend.md", "ini")[0])
 # write-an-effect.md
 looks = HOME / ".config/digitalis/wall/looks"
 looks.mkdir(parents=True)
-(looks / "duotone.glsl").write_text(examples("write-an-effect.md", "glsl")[0])
+for text in examples("write-an-effect.md", "glsl"):
+    (looks / f"{text.split()[2]}.glsl").write_text(text)
 
 s = Session()
-line = s.dg / "local.json"
-check("the reading's script runs from the login on", until(lambda: line.exists() and line.read_text().endswith("\n"), 5))
-free = json.loads(line.read_text())
-check(f"it writes {free}", free["alt"] == "HOME" and re.fullmatch(r"\S+ free", free["text"]))
+sys.path.insert(0, str(HOME / "digitalis/widgets"))
+from common.tabs import BarSpace  # noqa: E402
+bar = BarSpace()
+words = lambda: [t.replace("\u2064", "") for *_, left, right in (bar.bars() or [])[:1] for *_, t in (*left, *right)]
+check(f"the reading is on the bar: {words()}", until(lambda: any(re.fullmatch(r"HOME +\S+", w) for w in words()), 8))
+
+check(f"so is the one that the panel shares its script with: {words()}", until(lambda: any(re.fullmatch(r"WATER +1", w) for w in words()), 8))
 
 s.open("super+shift+t")
 for ch in "capture toolbar":
     s.keys.press(ch)
-check(f"the row is in the Digitalis menu: {card(s)}", until(lambda: "Capture toolbar" in json.dumps(card(s)), 3))
+check(f"the row is in the Digitalis menu: {s.card()}", until(lambda: "Capture toolbar" in json.dumps(s.card()), 3))
 s.keys.press("Escape")
 s.modal(False)
 
-said = s.dg_run("wall", "list", "effects").stdout
-check("the effect is in the list, and isn't broken", [x for x in said.splitlines() if x.split()[:1] == ["duotone"] and "broken" not in x])
+for what, name in (("effects", "duotone"), ("layers", "mist"), ("scenes", "snowfall")):
+    said = s.dg_run("wall", "list", what).stdout
+    check(f"{name} is among the {what}, and isn't broken", [x for x in said.splitlines() if x.split()[:1] == [name] and "broken" not in x])
+said = s.dg_run("wall", "check")
+check(f"all three compile: {said.stdout}", said.returncode == 0 and said.stdout.count("fine") == 3 and not said.stderr)
+s.dg_run("wall", "snowfall", "density=0.8", "layers", "mist")
+told = {}
+shown = until(lambda: told.update(json.loads(s.dg_run("wall", "status", "--json").stdout)) or told.get("ready"), 10)
+check(f"the scene is the wallpaper, with the layer: {told}", shown and told["name"] == "Snowfall + Mist" and not told["error"])
 
 # Late, because a change of workspace closes a panel, and the box makes one at its login.
 s.dg_run("quick", "local")
@@ -67,10 +73,11 @@ until(lambda: "digitalis-quick" not in s.cards())
 base = own.read_text()
 binds = lambda: {b["description"] for b in s.json("binds")}
 option = lambda name: s.json(f"getoption {name}")
-works = {"unbind": lambda: "open Firefox" in binds() and "open Text Editor" in binds(),
+works = {"open my journal": lambda: "open my journal" in binds(), "system monitor in a terminal": lambda: "system monitor in a terminal" in binds(), "unbind": lambda: "open Firefox" in binds() and "open Text Editor" in binds(),
          # Hyprland lists no window rules, so all there is to see is that it reports no error.
          "windowrule": lambda: True,
-         "natural_scroll": lambda: option("input:touchpad:natural_scroll")["int"] == 0 and option("input:sensitivity")["float"] > 0.2,
+         "natural_scroll": lambda: option("input:touchpad:natural_scroll")["int"] == 0 and option("input:sensitivity")["float"] > 0.2
+         and option("input:touchpad:scroll_factor")["float"] == 1.0,
          "kb_layout": lambda: option("input:kb_layout")["str"] == "de",
          "kb_file": lambda: option("input:kb_file")["str"].endswith("digitalis.xkb")}
 for text in examples("shortcuts-and-input.md", "ini"):

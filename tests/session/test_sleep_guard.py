@@ -1,3 +1,4 @@
+# long, covers: widgets/lock/ lib/digitalis/lock.py lib/digitalis/guard.py config/hypr/ lib/digitalis/idle.py
 """Sleeps that don't come from Digitalis (the lid), while hypridle is gone or hangs.
 
 The session's own guard makes sure of the lock. Also what a lock screen that hangs, or a stand-in

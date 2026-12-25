@@ -21,7 +21,7 @@ from .base import CONF, REPO, RUN, SELF, backup_once, Fail, hw, usage, write_ato
 from .proc import have, sh, spawn, tell
 from .hypr import hypr_ipc, hypr_json, in_hyprland
 from .claude import claude_hook, claude_present
-from .state import BUILTIN_MODES, DRIFT_MODE, load_state, load_themes
+from .state import BUILTIN_MODES, DRIFT_MODE, load_state, load_themes, theme_lock
 from .palette import load_palette, palette_builder
 
 # Degrees between IRIDIUM's GTK themes: 24 of them, each written once.
@@ -557,6 +557,21 @@ def apply_looks(mode: str, m: dict) -> None:
     apply_btop()
 
 
+def write_looks(mode: str, m: dict) -> None:
+    """Make a mode's icons, GTK theme and pointer, and select none of them.
+
+    That is for a home without a running desktop. Its next login selects them (apply_looks).
+    """
+    icon_theme(m, build=True)
+    gtk_looks(mode, m, {})
+    with contextlib.suppress(Exception):             # without the pointer, the old one stays
+        cur = cursor_tool()
+        if cur.available():
+            name = cur.build(*cursor_colours(m))
+            if cur.built(name):
+                cur.link_current(name)
+
+
 def cmd_apply(args: list[str]) -> None:
     """Handle `digitalis apply`: set what a mode sets besides files, building what is missing.
 
@@ -564,7 +579,8 @@ def cmd_apply(args: list[str]) -> None:
     """
     if args:
         usage("apply")
-    mode = load_state(sure=True)["mode"]
+    with theme_lock():                   # it may rename the mode (settle_names)
+        mode = load_state(sure=True)["mode"]
     m = load_palette(sure=True)["mode"][mode]
     icon_theme(m, build=True)
     apply_looks(mode, m)

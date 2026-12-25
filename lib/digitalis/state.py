@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import itertools
 import json
-import math
 import os
 import re
 import sys
@@ -14,15 +14,11 @@ from pathlib import Path
 from .base import CONF, RUN, STATE_DIR, Fail, write_atomic
 from .proc import gone
 
-from common import labels      # base puts widgets/ on sys.path
-from common.labels import BUILTIN_MODES, FX_ANIMATED, FX_NAMES, FX_ORDER, MODE_ALIASES  # noqa: F401 (others take them from here)
-from common.settings import DEFAULT_STATE, IDLE_DEFAULT, IDLE_LOCK, IDLE_SLEEP, IDLE_STEPS, clean  # noqa: F401 (the same)
+from common.labels import BUILTIN_MODES, FX_ANIMATED, FX_NAMES, FX_ORDER, MODE_ALIASES  # noqa: F401 (others take them from here; base puts widgets/ on sys.path)
+from common.settings import DEFAULT_STATE, IDLE_DEFAULT, IDLE_LOCK, IDLE_SLEEP, IDLE_STEPS, clean, own_colour  # noqa: F401 (the same)
 
 STATE_FILE = STATE_DIR / "state.json"
 THEMES_FILE = STATE_DIR / "themes.json"     # the custom hue, IRIDIUM's hue and the saved modes
-
-WALL_NAMES = dict(labels.WALLS)                      # scene id -> "Family · Variant"
-WALL_SCENES = labels.SCENE_IDS
 
 # IRIDIUM, the mode whose hue moves by itself. `digitalis drift` (iridium.py) moves it, and
 # themes.json keeps the hue. Its colours are built from that hue, like a custom mode's.
@@ -169,19 +165,51 @@ def name_free(name) -> bool:
 def load_themes(sure: bool = False) -> dict:
     """Return themes.json, checked: the custom hue, IRIDIUM's hue and the saved modes.
 
-    A bad hue becomes the default. A saved entry without a hue, or with a name that name_free
+    The custom colour is what own_colour finds at the top, and each saved mode what it finds in its
+    entry. A bad hue becomes the default. A saved entry without a hue, or with a name that name_free
     refuses, is skipped. sure: as for read_json.
     """
     th = read_json(THEMES_FILE, sure)
     th = th if isinstance(th, dict) else {}
-
-    def hue(v):
-        return round(v) % 360 if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
     saved = th.get("saved")
-    return {"hue": 200 if hue(th.get("hue")) is None else hue(th.get("hue")),
-            "rainbow": 25 if hue(th.get("rainbow")) is None else hue(th.get("rainbow")),    # IRIDIUM starts at red
-            "saved": {k: {"hue": hue(v["hue"])} for k, v in (saved.items() if isinstance(saved, dict) else ())
-                      if name_free(k) and isinstance(v, dict) and hue(v.get("hue")) is not None}}
+    return {**(own_colour(th) or {"hue": 200}),
+            "rainbow": own_colour({"hue": th.get("rainbow")}).get("hue", 25),       # IRIDIUM starts at red
+            "saved": {k: c for k, v in (saved.items() if isinstance(saved, dict) else ()) if name_free(k) and (c := own_colour(v))}}
+
+
+def settle_names() -> None:
+    """Rename each saved mode whose name now belongs to Digitalis, red to red-2 for example, and say so.
+
+    An update can bring a built-in mode of that name. The present mode goes with it. Call this under
+    theme_lock, which does it before anybody can pick the built-in one.
+    """
+    raw = read_json(THEMES_FILE)
+    saved = raw.get("saved") if isinstance(raw, dict) else None
+    lost = [n for n, v in saved.items() if n in (*BUILTIN_MODES, *MODE_ALIASES, *THEME_WORDS) and own_colour(v)] if isinstance(saved, dict) else []
+    if not lost:
+        return
+    new = {}
+    for name in lost:
+        base = name[:12].strip("-")
+        base += "-" if name_free(f"{base}-2") else ""        # rainbow- begins the name of a GTK theme
+        new[name] = next(n for i in itertools.count(2) if name_free(n := f"{base}{i}") and n not in saved and n not in new.values())
+    try:
+        with state_change() as st:
+            now = read_json(STATE_FILE)
+            save_themes({**raw, "saved": {new.get(n, n): v for n, v in saved.items()}})
+            if isinstance(now, dict) and now.get("mode") in lost:
+                st["mode"] = new[now["mode"]]
+    except (OSError, Fail):                                  # the next lock tries again
+        return
+    for old, name in new.items():
+        print(f"Your saved mode {old} is called {name} now, because Digitalis has a {old} of its own.", file=sys.stderr, flush=True)
+
+
+def set_custom(th: dict, colour: dict) -> None:
+    """Make a colour the custom one. It keeps no background of the one before."""
+    for k in ("ground", "strength"):
+        th.pop(k, None)
+    th.update(colour)
 
 
 def save_themes(th: dict) -> None:
@@ -203,6 +231,7 @@ def theme_lock(wait: bool = True):
         except OSError:
             yield False
             return
+        settle_names()
         yield True
 
 

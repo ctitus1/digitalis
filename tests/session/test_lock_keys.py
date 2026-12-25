@@ -1,3 +1,4 @@
+# long, covers: widgets/lock/ lib/digitalis/lock.py lib/digitalis/guard.py config/hypr/ widgets/common/modal.py
 """Of what is typed right after Super+L, not a letter reaches the window behind.
 
 The user has the keyboard back soon, however the lock ends. The lock itself releases it, or
@@ -64,6 +65,7 @@ s.keys.press("Escape")
 check("   which has the keyboard again: Esc closes it", s.modal(False, 2))
 
 s.window("box.window", "keys")
+check("a new window has focus", until(lambda: s.json("activewindow").get("class") == "box.window", 3))
 s.keys.press("a")
 check("the window gets what is typed", until(lambda: "a" in said("keys")))
 check("over the launcher", s.open("super+ ") and s.lock() and s.unlock())

@@ -1,3 +1,4 @@
+# long, covers: widgets/menu/
 """The menu card (widgets/menu/card.py) on an off-screen display, with rows of the test's own.
 
 After every key the selected row is in view, however long the list is. No text widens the card. A

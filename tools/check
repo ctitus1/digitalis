@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""The checks of this repository. There is no CI service: this is the whole of it.
+
+    tools/check                 after an edit: the linters, the docs and every short test. Under a minute
+    tools/check AREA|FILE...    the linters, the docs and only these tests, long ones too: quick, tests/core/test_state.py
+    tools/check lint            no tests, only the lint and the docs
+    tools/check --changed       before a commit: the short tests, and the long ones that cover what you changed
+    tools/check --full          before a merge: everything that this computer can show
+    tools/check --vm [CASE...]  before a release: a new Ubuntu in a virtual machine, from the installer to the uninstaller
+                                (tests/vm/README.md)
+
+    --since REF   what --changed compares with, instead of where this branch left main
+    --list        what would run and about how long it takes, without running it
+    --jobs N      run N at once at most. By default it goes by the processors and the memory that is free
+    --json        the result as JSON, for a program
+
+The last line says "All passed" or how many failed. Without one of them, it didn't finish.
+Exit 0: all of it passed. 1: something failed; each failure ends with the command that runs it alone. 2: a wrong argument.
+130 or 143: it was stopped before the end.
+A step whose tool isn't installed is skipped, and the last lines say so: a skipped check proves nothing.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+LIMIT_S = 180           # for one test
+SHORT_S = 20            # a short test that takes longer, beside others, should be marked as long
+TAIL = 15               # lines of a failure that are shown
+WIDE = 240              # characters of a line
+SESSIONS = 3            # whole desktops at once: each types at a person's pace, to a tenth of a second
+HEAVY_GB = 1.5          # what a test with a Hyprland or a wallpaper takes at most
+LIGHT_GB = 0.1          # and any other, with room to spare
+STILL_S = 30            # without a terminal, how often a run that has nothing to report says how far it is
+TIMES = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis-tests" / "seconds.json"      # of earlier runs
+KILLED = (-signal.SIGKILL, 128 + signal.SIGKILL)       # the second one from a shell
+running: set[subprocess.Popen] = set()
+# A test that takes more than about 8 s says so in its first lines, with the paths whose change it is for.
+LONG = re.compile(r"^# long, covers: (.+)$", re.M)
+
+
+@dataclass
+class Result:
+    name: str
+    again: str                                   # the command that runs this alone
+    ok: bool = True
+    seconds: float = 0
+    said: str = ""
+    skipped: list[str] = field(default_factory=list)
+    note: str = ""                               # passed, and still worth a look
+    killed: bool = False
+
+
+@dataclass
+class Step:
+    """A check that isn't a test file."""
+    name: str
+    command: list[str]
+    needs: tuple[str, ...] = ()                  # programs; without them it's skipped
+    get: str = ""                                # how to get them
+    covers: tuple[str, ...] = ()                 # long: only for a change here, or with --full
+    heavy: bool = False                          # takes up to HEAVY_GB
+    judge: Callable[[int, str], str] | None = None     # what is wrong, from the exit code and the output. "" is a pass
+
+
+def git(*args: str) -> list[str]:
+    done = subprocess.run(["git", "-C", str(REPO), *args], capture_output=True, text=True)
+    return done.stdout.splitlines() if done.returncode == 0 else []
+
+
+def config_errors(_: int, said: str) -> str:
+    # --verify-config loads no plugins, so errors about the title bars' options are expected.
+    return "\n".join(x for x in said.splitlines() if x.startswith("Config error") and not re.search("hyprbars|hyprexpo", x))
+
+
+def steps() -> list[Step]:
+    shell = [*git("ls-files", "install/*.sh", "config/hypr/scripts/*.sh"), "bin/prime-run"]
+    python = ["bin/digitalis", "bin/claude-statusline", "tools/dev", "tools/check", *git("ls-files", "*.py")]
+    py = sys.executable
+    installed = Path.home() / ".config/hypr/hyprland.conf"
+    return [
+        Step("ruff (settings in pyproject.toml)", ["ruff", "check", "--quiet", "--output-format", "concise", ".", "tools/dev", "tools/check"], ("ruff",), "sudo apt install pipx && pipx install ruff"),
+        Step("comments (tools/comments.py FILE lists them, --lower keeps a gain)", [py, "tools/comments.py", "--ratchet"]),
+        Step("Python compiles", [py, "-c", "import sys\nfor f in sys.argv[1:]: compile(open(f, 'rb').read(), f, 'exec')", *(p for p in python if (REPO / p).exists())]),
+        Step("shellcheck", ["shellcheck", "-S", "warning", "-f", "gcc", *(p for p in shell if (REPO / p).exists())], ("shellcheck",), "sudo apt install shellcheck"),
+        Step("the docs say what the code does (python3 tools/docs write fills them)", [py, "tools/docs", "check"]),
+        Step("the palette has its contrast, and is what spec.toml gives", [py, "palette/build.py", "--check"]),
+        # The installed config, because Hyprland expands ~ in `source` from the account and a render elsewhere can't be checked alone.
+        Step("Hyprland accepts the installed config", ["Hyprland", "--verify-config", "-c", str(installed)], ("Hyprland", str(installed)), "log in to Digitalis once",
+             judge=config_errors),
+        # Without a Wayland display or GL, it says so and exits 0.
+        Step("every wallpaper shader compiles", [py, "widgets/wall/wall.py", "--compile-looks"], covers=("widgets/wall/", "widgets/common/"), heavy=True),
+    ]
+
+
+def covers(test: str) -> tuple[str, ...]:
+    """Return the paths a long test is for. A short one has none."""
+    found = LONG.search("\n".join((REPO / test).read_text().splitlines()[:40]))
+    return tuple(found[1].split()) if found else ()
+
+
+def changed(since: str) -> list[str]:
+    """Return what differs from `since`, or from where this branch left main: committed, not committed, and new."""
+    base = since
+    if not base:
+        here = git("rev-parse", "HEAD")
+        for main in ("main", "origin/main", "public/main", "@{upstream}"):
+            if (left := git("merge-base", "HEAD", main)) and (left != here or main == "@{upstream}"):
+                base = left[0]
+                break
+    if since and not git("rev-parse", "--verify", f"{since}^{{commit}}"):
+        sys.exit(f"tools/check: There's no commit called {since!r}.")
+    return sorted({*git("diff", "--name-only", base or "HEAD"), *git("ls-files", "--others", "--exclude-standard")})
+
+
+def touches(paths: Iterable[str], places: tuple[str, ...]) -> bool:
+    return any(p == place or (place.endswith("/") and p.startswith(place)) for p in paths for place in places)
+
+
+def run(name: str, command: list[str], again: str, limit: int = LIMIT_S, judge: Callable[[int, str], str] | None = None) -> Result:
+    # No test reaches the desktop's session bus, or a wallpaper that is broken on purpose shows a real notification. One that needs a
+    # bus starts its own. DIGITALIS_REPO would run the code of the running desktop.
+    env = {k: v for k, v in os.environ.items() if k != "DIGITALIS_REPO"} | {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent/digitalis-tests"}
+    start = time.monotonic()
+    # Into a file and a group of its own: a program that a test left behind would hold a pipe open, and would stay.
+    with tempfile.TemporaryFile() as out:
+        proc = subprocess.Popen(command, cwd=REPO, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        running.add(proc)
+        with contextlib.suppress(OSError):           # if memory runs out, a test goes and not this program, which reports it
+            Path(f"/proc/{proc.pid}/oom_score_adj").write_text("500")
+        try:
+            code, late = proc.wait(limit), ""
+        except subprocess.TimeoutExpired:
+            code, late = 124, f"\nnot done after {limit} s"
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGTERM if not late else signal.SIGKILL)
+        proc.wait()
+        running.discard(proc)
+        out.seek(0)
+        said = out.read().decode(errors="replace") + late
+    if judge:
+        said = judge(code, said)
+        code = bool(said)
+    skipped = [x.split("skipped:", 1)[1].strip() for x in said.splitlines() if "skipped:" in x]
+    killed = code in KILLED
+    if killed:
+        said += "\nkilled, probably for memory. --jobs 1 runs one at a time"
+    if code and not said.strip():
+        said = f"exit code {code}, and it said nothing"
+    return Result(name, again, not code, round(time.monotonic() - start, 1), said, skipped, killed=killed)
+
+
+def run_step(step: Step) -> Result:
+    missing = [n for n in step.needs if not (shutil.which(n) or Path(n).exists())]
+    if missing:
+        return Result(step.name, "", skipped=[f"{Path(missing[0]).name} isn't here ({step.get})"])
+    shown = " ".join(step.command) if len(step.command) < 8 and "\n" not in " ".join(step.command) else "tools/check docs"
+    return run(step.name, step.command, shown.replace(sys.executable, "python3"), judge=step.judge)
+
+
+def run_test(test: str) -> Result:
+    return run(test, [sys.executable, test], f"python3 {test}")
+
+
+def heavy(test: str) -> bool:
+    return test.startswith("tests/wall/") or bool(re.search(r"^from nest import|^import nest", (REPO / test).read_text(), re.M))
+
+
+def free_gb() -> float:
+    """Return the memory that new programs can have: the computer's, or less if a cgroup above this one has a limit."""
+    found = re.search(r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(), re.M)
+    free = [int(found[1]) * 1024 if found else 4 << 30]
+    with contextlib.suppress(OSError, StopIteration):
+        own = next(x[3:] for x in Path("/proc/self/cgroup").read_text().splitlines() if x.startswith("0::"))
+        top = Path("/sys/fs/cgroup")
+        for group in (top / own.strip("/"), *(top / own.strip("/")).parents):
+            if not group.is_relative_to(top):
+                break
+            with contextlib.suppress(OSError, ValueError):     # "max", or the root, which has none
+                limit = min(int(v) for f in ("memory.max", "memory.high") if (v := (group / f).read_text().strip()) != "max")
+                cache = re.search(r"^inactive_file (\d+)", (group / "memory.stat").read_text(), re.M)
+                free.append(limit - int((group / "memory.current").read_text()) + (int(cache[1]) if cache else 0))
+    return max(0, min(free)) / (1 << 30)
+
+
+def at_once(jobs: int = 0) -> tuple[int, int]:
+    """Return how many heavy tests run beside each other, and how many light ones beside those. `jobs` is the most of both."""
+    every = jobs or max(2, (os.cpu_count() or 4) // 3 + 1)
+    free = free_gb()
+    much = max(1, min(every - 1, int(free / HEAVY_GB)))
+    return much, max(0, min(every - much, int((free - much * HEAVY_GB) / LIGHT_GB)))
+
+
+def desktops_at_once(jobs: int = 0) -> int:
+    sys.path.insert(0, str(REPO / "tests/session"))
+    import _room
+    return max(1, min(jobs or SESSIONS, SESSIONS, int(free_gb() / HEAVY_GB), _room.desktops()))
+
+
+def is_session(test: str) -> bool:
+    return test.startswith("tests/session/")
+
+
+def run_all(todo: list[Step], tests: list[str], show: Callable[[Result], None], jobs: int = 0) -> list[Result]:
+    alone = [t for t in tests if is_session(t)]
+    beside = sorted((t for t in tests if t not in alone), key=lambda t: not covers(t))      # the long ones first
+    out: list[Result] = []
+    again: list[Result] = []
+
+    def keep(r: Result) -> None:
+        out.append(r)
+        show(r)
+
+    def judge(r: Result) -> None:
+        # Another desktop starting beside it can make one late, and others can take the memory. It gets a second try alone.
+        if not r.ok and r.name in tests and (r.killed or is_session(r.name)):
+            again.append(r)
+        else:
+            keep(r)
+    much, little = at_once(jobs)
+    with ThreadPoolExecutor(much) as big, ThreadPoolExecutor(little or 1) as other:
+        small = other if little else big                 # no room beside a heavy one: one queue
+        work = [(big if s.heavy else small).submit(run_step, s) for s in todo] + [(big if heavy(t) else small).submit(run_test, t) for t in beside]
+        for job in as_completed(work):
+            judge(job.result())
+    if alone:
+        with ThreadPoolExecutor(desktops_at_once(jobs)) as pool:
+            for job in as_completed([pool.submit(run_test, t) for t in alone]):
+                judge(job.result())
+    for r in again:
+        second = run_test(r.name)
+        if second.ok:
+            how = "was killed, probably for memory" if r.killed else f"failed at first ({first_words(r.said)})"
+            second.note = f"{how}, and passed the second time, alone. That still needs a look"
+        keep(second)
+    return out
+
+
+def first_words(said: str) -> str:
+    """Return the line of a failure that says the most: the first check that failed, or the last line."""
+    lines = [x.strip() for x in said.splitlines() if x.strip()]
+    return next((x for x in lines if x.startswith("FAIL")), lines[-1] if lines else "it said nothing")[:WIDE]
+
+
+def times() -> dict[str, float]:
+    """Return how long each check and test took the last time it passed here."""
+    try:
+        return {str(k): float(v) for k, v in json.loads(TIMES.read_text()).items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def note_times(results: list[Result]) -> None:
+    with contextlib.suppress(OSError):
+        TIMES.parent.mkdir(parents=True, exist_ok=True)
+        tmp = TIMES.with_name(f"{TIMES.name}.{os.getpid()}")
+        tmp.write_text(json.dumps(times() | {r.name: r.seconds for r in results if r.ok and not r.skipped}))
+        tmp.replace(TIMES)
+
+
+def about(todo: list[Step], tests: list[str], jobs: int = 0) -> tuple[dict[str, float], float]:
+    """Return the seconds that each takes and all of it takes, by earlier runs or a guess."""
+    known = times()
+    each = {n: known.get(n, 1.0) for n in (s.name for s in todo)} | {t: known.get(t, 25.0 if is_session(t) else 12.0 if covers(t) else 1.0) for t in tests}
+    much, little = at_once(jobs)
+    big = sum(each[t] for t in tests if heavy(t)) + sum(each[s.name] for s in todo if s.heavy)
+    desktops = sum(each[t] for t in tests if is_session(t))
+    small = sum(each.values()) - big - desktops
+    first = max(big / much, small / little) if little else (big + small) / much
+    return each, first + (desktops / desktops_at_once(jobs) if desktops else 0)
+
+
+def summed(noted: list[tuple[str, str]]) -> list[str]:
+    """Return a line for each reason, with the tests that it stopped: a computer without a GPU has one reason for thirty."""
+    by: dict[str, list[str]] = {}
+    for name, why in noted:
+        by.setdefault(why, []).append(name)
+    return [f"{names[0]}: {why}" if len(names) == 1 else f"{len(names)} tests: {why} ({', '.join(names[:3])}{', …' * (len(names) > 3)})"
+            for why, names in by.items()]
+
+
+def to_get(noted: list[tuple[str, str]]) -> str:
+    """Return one command that gets what the skipped checks said they lack, "" if none said so."""
+    said = " ".join(why for _name, why in noted)
+    packages = dict.fromkeys(p for found in re.findall(r"apt install ([\w.+ -]+)", said) for p in found.split())
+    more = dict.fromkeys(re.findall(r"pipx install [\w-]+", said))
+    more |= dict.fromkeys(re.findall(r"sudo sysctl [\w.]+=\d+", said))
+    return " && ".join([*(["sudo apt install " + " ".join(packages)] if packages else []), *more])
+
+
+def chosen(names: list[str]) -> list[str]:
+    out: list[str] = []
+    areas = sorted(p.name for p in (REPO / "tests").iterdir() if any(p.glob("test_*.py")))
+    for n in names:
+        if n == "lint":                                # the checks that go with every run, alone
+            continue
+        path = Path(n if n.endswith(".py") else f"{n}.py")
+        inside = path.resolve().relative_to(REPO) if path.exists() and path.resolve().is_relative_to(REPO) else path
+        if n.strip("/").removeprefix("tests/") in areas:
+            out += sorted(str(p.relative_to(REPO)) for p in (REPO / "tests" / n.strip("/").removeprefix("tests/")).glob("test_*.py"))
+        elif (REPO / inside).is_file() and inside.name.startswith("test_"):
+            out.append(str(inside))
+        elif found := sorted(str(p.relative_to(REPO)) for p in (REPO / "tests").glob(f"*/{path.name}") if str(p).endswith(f"/{path}")):
+            out += found                         # core/test_state, or test_state
+        else:
+            print(f"tools/check: There are no tests called {n}. Name a file, or one of these areas: {' '.join(areas)}, or lint for no test at all", file=sys.stderr)
+            sys.exit(2)
+    return list(dict.fromkeys(out))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(prog="tools/check", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, usage=argparse.SUPPRESS)
+    ap.add_argument("what", nargs="*", help=argparse.SUPPRESS)
+    for flag in ("--changed", "--full", "--vm", "--json", "--list"):
+        ap.add_argument(flag, action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--since", default="", help=argparse.SUPPRESS)
+    ap.add_argument("--jobs", type=int, default=0, help=argparse.SUPPRESS)
+    a = ap.parse_args()
+    if a.jobs < 0:
+        ap.error("--jobs takes a number from 1")
+    os.chdir(REPO)
+    os.environ["PATH"] += os.pathsep + str(Path.home() / ".local/bin")          # pipx's, which a login adds only once it is there
+    if a.vm:
+        return subprocess.run([sys.executable, "tests/vm/cases.py", *a.what]).returncode
+
+    every = sorted(str(p.relative_to(REPO)) for p in (REPO / "tests").glob("*/test_*.py"))
+    long = {t: c for t in every if (c := covers(t))}
+    lost = [f"{t} covers {c}, which isn't there" for t, cs in long.items() for c in cs if not (REPO / c).exists()]
+    edits = changed(a.since)
+    todo = [s for s in steps() if not s.covers or a.full or ((a.changed or a.since) and touches(edits, s.covers))]
+    due = [t for t, c in long.items() if touches(edits, c) or t in edits]
+    if a.what:
+        tests = chosen(a.what)
+        todo = [s for s in steps() if not s.covers]
+    elif a.full:
+        tests = every
+    else:
+        tests = [t for t in every if t not in long or ((a.changed or a.since) and t in due)]
+    noted: list[tuple[str, str]] = []
+    if subprocess.run([sys.executable, "-c", "import numpy"], capture_output=True).returncode:
+        tests = [t for t in tests if not t.startswith("tests/wall")]
+        noted.append(("the wallpaper's tests", "NumPy isn't here (sudo apt install python3-numpy)"))
+
+    if a.list:
+        each, whole = about(todo, tests, a.jobs)
+        if a.json:
+            print(json.dumps({"checks": [s.name for s in todo], "tests": tests, "seconds_each": each, "seconds": round(whole)}, indent=1))
+        else:
+            print("\n".join(f"{sec:5.0f} s  {name}" for name, sec in each.items()))
+            print(f"{len(todo)} checks and {len(tests)} tests would run, {sum(at_once(a.jobs))} at a time, in about {whole:.0f} s. Nothing ran.")
+        return 0
+
+    done = 0
+    every_one = len(todo) + len(tests)
+    live = sys.stdout.isatty() and not a.json
+    last = time.monotonic()
+
+    def stop(sig: int, _frame: object) -> None:
+        for proc in list(running):                       # they are in groups of their own, so no signal here reaches them
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        said = f"Stopped before the end: {every_one - done} of {every_one} not run or not finished"
+        said = json.dumps({"ok": False, "stopped": said}) if a.json else f"\n{said}. This proves nothing."
+        with contextlib.suppress(OSError):
+            os.write(1, f"{said}\n".encode())              # not print(): the signal can come in the middle of one
+        os._exit(128 + sig)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+
+    def show(r: Result) -> None:
+        nonlocal done, last
+        done += 1
+        if a.json:
+            return
+        if live:
+            print("\r\033[K", end="")
+        if not r.ok:
+            lines = r.said.strip().splitlines()
+            early = [x for x in lines[:-TAIL] if x.startswith("FAIL")][:TAIL]            # a session's logs come after them
+            more = [*early, f"… {len(lines) - TAIL - len(early)} more lines before these"] if len(lines) > TAIL else []
+            print(f"FAILED  {r.name}\n" + "\n".join(f"    {x[:WIDE]}{'…' * (len(x) > WIDE)}" for x in [*more, *lines[-TAIL:]]) + (f"\n    alone: {r.again}" if r.again else ""), flush=True)
+        if live:
+            print(f"{done} of {every_one}", end="", flush=True)
+        elif time.monotonic() - last > STILL_S and done < every_one:
+            last = time.monotonic()
+            print(f"… {done} of {every_one} done, still running", flush=True)
+    if not a.json:
+        print(f"{len(todo)} checks and {len(tests)} tests, {sum(at_once(a.jobs))} at a time. A failure is shown as it comes, and the last line says whether all passed.", flush=True)
+    start = time.monotonic()
+    results = run_all(todo, tests, show, a.jobs)
+    note_times(results)
+    if lost:
+        results.append(Result("each long test covers paths that exist", "", False, 0, "\n".join(lost)))
+        show(results[-1])
+    if live:
+        print("\r\033[K", end="")
+    failed = [r for r in results if not r.ok]
+    noted += sorted((r.name, why) for r in results for why in r.skipped)
+    notes = [f"{r.name} {r.note}" for r in results if r.note]
+    notes += [f"{r.name} took {r.seconds:.0f} s. If it does alone too, mark it: # long, covers: PATH…" for r in results
+            if r.seconds > SHORT_S and r.name.startswith("tests/") and r.name not in long]
+    left = [t for t in due if t not in tests]
+    if a.json:
+        print(json.dumps({"ok": not failed, "seconds": round(time.monotonic() - start), "tests": len(tests), "skipped": [": ".join(x) for x in noted], "to_run_those": to_get(noted), "notes": notes, "long_tests_for_your_change": left,
+                          "failed": [{"name": r.name, "said": r.said[-4000:], "alone": r.again} for r in failed]}, indent=1))
+        return bool(failed)
+    if noted:
+        print("Skipped:\n" + "\n".join(f"    {x}" for x in summed(noted)))
+    if get := to_get(noted):
+        print(f"To run what can run here: {get}")
+    if notes:
+        print("\n".join(notes))
+    what = f"{len(todo)} checks and {len(tests)} tests in {time.monotonic() - start:.0f} s"
+    print(f"{len(failed)} failed, of {what}: " + ", ".join(r.name for r in failed) if failed else f"All passed: {what}.")
+    if left and not failed:
+        print(f"{len(left)} long test{'s' * (len(left) != 1)} cover{'s' * (len(left) == 1)} what you changed. Before you commit: tools/check --changed")
+    return bool(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

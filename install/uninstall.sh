@@ -33,6 +33,7 @@ UNITS=(hypridle.service waybar.service mako.service hyprpolkitagent.service app-
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/digitalis"
 ROOT="${DIGITALIS_ROOT:-}"                # another system than / (install/boot.sh: the tests')
 PAM_LOCK=$ROOT/etc/pam.d/digitalis-lock
+WATCHES=$ROOT/etc/sysctl.d/60-digitalis-inotify.conf
 KBD_RULE=$ROOT/etc/udev/rules.d/70-digitalis-mysticlight.rules
 
 usage() { echo "usage: install/uninstall.sh [--dry-run] [--yes]
@@ -127,7 +128,8 @@ boot_installed() {
   local f
   for f in /usr/share/plymouth/themes/digitalis /boot/grub/themes/digitalis /etc/default/grub.d/99-digitalis.cfg \
            /etc/default/grub.pre-digitalis /usr/share/gnome-shell/extensions/digitalis-rain@digitalis \
-           /usr/share/gdm/dconf/95-digitalis /usr/share/gnome-shell/theme/digitalis; do
+           /usr/share/gdm/dconf/95-digitalis /usr/share/gnome-shell/theme/digitalis \
+           /var/lib/digitalis/unfinished-plymouth /var/lib/digitalis/unfinished-grub; do
     [[ -e "$ROOT$f" ]] && return 0
   done
   return 1
@@ -135,7 +137,14 @@ boot_installed() {
 recorded() { [[ -f "$STATE" ]] || return 0; sed -n "s/^$1 //p" "$STATE"; }
 units_to_enable() {
   local u
-  if [[ -f "$STATE" ]]; then recorded unit-disabled; return; fi
+  # Those of a package that the installer added stay off. In GNOME they fail at each login (hypridle dumps
+  # core, which brings up Ubuntu's crash window), and they weren't there before.
+  if [[ -f "$STATE" ]]; then
+    for u in $(recorded unit-disabled); do
+      grep -qxF -- "$(dpkg-query -S "*/systemd/user/$u" 2>/dev/null | sed -n '1s/[:,].*//p')" < <(recorded package) || echo "$u"
+    done
+    return 0
+  fi
   # Installs from before the record disabled all five units, wherever they were enabled.
   for u in "${UNITS[@]}"; do
     [[ "$(systemctl --global is-enabled "$u" 2>/dev/null)" == disabled ]] && echo "$u"
@@ -145,7 +154,7 @@ units_to_enable() {
 mapfile -t units < <(units_to_enable)
 system_work=0
 ((${#units[@]})) && system_work=1
-[[ -e "$PAM_LOCK" ]] && grep -q '^# DIGITALIS' "$PAM_LOCK" && system_work=1
+for f in "$PAM_LOCK" "$WATCHES"; do [[ -e "$f" ]] && grep -q '^# DIGITALIS' "$f" && system_work=1; done
 [[ -e "$KBD_RULE" ]] && system_work=1
 boot_installed && system_work=1
 
@@ -160,6 +169,9 @@ It's safer from GNOME: log out, pick Ubuntu from the gear menu and run it there.
 elif ((!DRY)); then
   ask "Take Digitalis out of your account and the system?" || { echo "Nothing changed."; exit 1; }
 fi
+# Asked before anything changes: from here on it needs nobody (and a terminal whose font goes may close).
+give_boot=0
+if ((!DRY)) && boot_installed && ask "Give the boot and login screens back to the system too, for every account?"; then give_boot=1; fi
 if ((system_work && !DRY)); then
   sudo -v
 fi
@@ -203,12 +215,17 @@ while IFS= read -r -d '' l; do
 done < <(find "$HOME/" -maxdepth 1 -type l -print0
          find "${places[@]}" -maxdepth 3 -path "$REPO" -prune -o -type l -print0 2>/dev/null)
 # The files rendered from templates/ outside ~/.config/digitalis, and hypridle's, which `digitalis
-# idle` writes.
-mapfile -t rendered < <(python3 - "$REPO/templates/manifest.toml" <<'PY'
+# idle` writes. Those of the user's own manifest too: nothing changes their colours any longer.
+mapfile -t rendered < <(python3 - "$REPO/templates/manifest.toml" "$C/digitalis/templates/manifest.toml" <<'PY'
 import os, sys, tomllib
-for t in tomllib.load(open(sys.argv[1], "rb"))["t"]:
-    if not t["out"].startswith("@current"):
-        print(os.path.expanduser(t["out"]))
+for path in sys.argv[1:]:
+    try:
+        outs = [t["out"] for t in tomllib.load(open(path, "rb"))["t"]]
+    except (OSError, ValueError, KeyError, TypeError):      # there is none, or it's broken
+        continue
+    for out in outs:
+        if isinstance(out, str) and out.startswith("~/"):
+            print(os.path.expanduser(out))
 PY
 )
 take_back "${rendered[@]}" "$C/hypr/hypridle.conf"
@@ -255,7 +272,65 @@ done < <(find "$HOME/" -maxdepth 1 \( -name '*.pre-digitalis' -o -name '*.pre-di
          find "${places[@]}" "$HOME/.icons" "$HOME/.claude" -maxdepth 4 \
            \( -name '*.pre-digitalis' -o -name '*.pre-digitalis.[0-9]*' \) -print0 2>/dev/null)
 
+# ─────────────────────────────────────────────────────────────── settings
+g "» Settings shared with GNOME"
+# The accent of the present mode. Any of GNOME's names can be a mode's, so only this one is reset.
+accent="$(python3 - "$REPO" <<'PY' 2>/dev/null || true
+import sys
+sys.path.insert(0, sys.argv[1] + "/lib")
+from digitalis import looks
+mode = looks.load_state()["mode"]
+print(looks.gtk_tool().adw_slot(mode, looks.load_palette()["mode"][mode], looks.palette_builder()))
+PY
+)"
+# ours_value KEY VALUE: whether Digitalis sets this value (install/link.sh, `digitalis apply`).
+ours_value() {
+  local v="${2//\'/}"
+  case "$1" in
+    *" gtk-theme") [[ "$v" == Digitalis-* ]] ;;
+    *" icon-theme") [[ "$v" == Digitalis-Papirus-* || "$v" == Papirus-Dark ]] ;;
+    *" cursor-theme") [[ "$v" == Digitalis-Cursor* || "$v" == Bibata-Modern-Classic ]] ;;
+    *" font-name"|*" document-font-name") [[ "$v" =~ ^Inter\ [0-9]+$ ]] ;;
+    *" monospace-font-name") [[ "$v" =~ ^JetBrainsMono\ Nerd\ Font\ [0-9]+$ ]] ;;
+    *" font-rendering") [[ "$v" == manual ]] ;;
+    *" button-layout") [[ "$v" == appmenu: ]] ;;
+    *" color-scheme") [[ "$v" == prefer-dark ]] ;;
+    *" style-scheme"|*" scheme") [[ "$v" == digitalis ]] ;;
+    *" accent-color") [[ -n "$accent" && "$v" == "$accent" ]] ;;
+    *) return 1 ;;
+  esac
+}
+if command -v gsettings >/dev/null; then
+  for k in "org.gnome.desktop.interface color-scheme" "org.gnome.desktop.interface gtk-theme" \
+           "org.gnome.desktop.interface icon-theme" "org.gnome.desktop.interface cursor-theme" \
+           "org.gnome.desktop.interface font-name" "org.gnome.desktop.interface document-font-name" \
+           "org.gnome.desktop.interface monospace-font-name" "org.gnome.desktop.interface font-rendering" \
+           "org.gnome.desktop.interface accent-color" \
+           "org.gnome.TextEditor style-scheme" "org.gnome.gedit.preferences.editor scheme" \
+           "org.gnome.desktop.wm.preferences button-layout"; do
+    read -r schema key <<<"$k"
+    now="$(gsettings get "$schema" "$key" 2>/dev/null)" || continue
+    ours_value "$k" "$now" || continue                  # changed since: yours, left alone
+    was="$(recorded "gsetting $k" | head -n1)"
+    [[ "$k" == *" accent-color" && "$was" == "$now" ]] && continue      # the same one as yours
+    if [[ "$was" == "(default)" ]]; then
+      verb=(reset "$schema" "$key") what="the default"
+    elif [[ -n "$was" && "$was" != "$now" ]] && ! ours_value "$k" "$was"; then
+      verb=(set "$schema" "$key" "$was") what="$was"
+    else
+      # Dark mode stays unless another value was recorded, because it is GNOME's own setting too.
+      [[ "$k" == *" color-scheme" ]] && continue
+      verb=(reset "$schema" "$key") what="GNOME's default"
+    fi
+    if ((DRY)); then echo "  Would set $key back to $what"
+    elif gsettings "${verb[@]}"; then echo "  Set $key back to $what"
+    else left "$key is still Digitalis's. Run this from your desktop:
+    gsettings ${verb[*]}"; fi
+  done
+fi
+
 # ─────────────────────────────────────────────────────────────── generated
+# After the settings that name these: an open program follows them at once.
 g "» What Digitalis made: themes, launcher entries, bookmarks, fonts"
 # Look before they are removed: did install/desktop.sh ever run here?
 desktop_ran=0; grep -qs '^# DIGITALIS generated' "$DATA"/applications/digitalis-*.desktop && desktop_ran=1
@@ -299,66 +374,7 @@ if [[ -f "$bm" ]]; then
     else left "The bookmark $(basename "$m") is still in Files. Right-click it there to remove it."; fi
   done
 fi
-if [[ -d "$DATA/fonts/digitalis" ]]; then
-  gone "$DATA/fonts/digitalis"
-  ((DRY)) || fc-cache -f "$DATA/fonts" || true
-fi
 shopt -u nullglob
-
-# ─────────────────────────────────────────────────────────────── settings
-g "» Settings shared with GNOME"
-# The accent of the present mode. Any of GNOME's names can be a mode's, so only this one is reset.
-accent="$(python3 - "$REPO" <<'PY' 2>/dev/null || true
-import sys
-sys.path.insert(0, sys.argv[1] + "/lib")
-from digitalis import looks
-mode = looks.load_state()["mode"]
-print(looks.gtk_tool().adw_slot(mode, looks.load_palette()["mode"][mode], looks.palette_builder()))
-PY
-)"
-# ours_value KEY VALUE: whether Digitalis sets this value (install/link.sh, `digitalis apply`).
-ours_value() {
-  local v="${2//\'/}"
-  case "$1" in
-    *" gtk-theme") [[ "$v" == Digitalis-* ]] ;;
-    *" icon-theme") [[ "$v" == Digitalis-Papirus-* || "$v" == Papirus-Dark ]] ;;
-    *" cursor-theme") [[ "$v" == Digitalis-Cursor* || "$v" == Bibata-Modern-Classic ]] ;;
-    *" font-name"|*" document-font-name") [[ "$v" =~ ^Inter\ [0-9]+$ ]] ;;
-    *" monospace-font-name") [[ "$v" =~ ^JetBrainsMono\ Nerd\ Font\ [0-9]+$ ]] ;;
-    *" font-rendering") [[ "$v" == manual ]] ;;
-    *" button-layout") [[ "$v" == appmenu: ]] ;;
-    *" color-scheme") [[ "$v" == prefer-dark ]] ;;
-    *" style-scheme"|*" scheme") [[ "$v" == digitalis ]] ;;
-    *" accent-color") [[ -n "$accent" && "$v" == "$accent" ]] ;;
-    *) return 1 ;;
-  esac
-}
-if command -v gsettings >/dev/null; then
-  for k in "org.gnome.desktop.interface color-scheme" "org.gnome.desktop.interface gtk-theme" \
-           "org.gnome.desktop.interface icon-theme" "org.gnome.desktop.interface cursor-theme" \
-           "org.gnome.desktop.interface font-name" "org.gnome.desktop.interface document-font-name" \
-           "org.gnome.desktop.interface monospace-font-name" "org.gnome.desktop.interface font-rendering" \
-           "org.gnome.desktop.interface accent-color" \
-           "org.gnome.TextEditor style-scheme" "org.gnome.gedit.preferences.editor scheme" \
-           "org.gnome.desktop.wm.preferences button-layout"; do
-    read -r schema key <<<"$k"
-    now="$(gsettings get "$schema" "$key" 2>/dev/null)" || continue
-    ours_value "$k" "$now" || continue                  # changed since: yours, left alone
-    was="$(recorded "gsetting $k" | head -n1)"
-    [[ "$k" == *" accent-color" && "$was" == "$now" ]] && continue      # the same one as yours
-    if [[ -n "$was" && "$was" != "$now" ]] && ! ours_value "$k" "$was"; then
-      verb=(set "$schema" "$key" "$was") what="$was"
-    else
-      # Dark mode stays unless another value was recorded, because it is GNOME's own setting too.
-      [[ "$k" == *" color-scheme" ]] && continue
-      verb=(reset "$schema" "$key") what="GNOME's default"
-    fi
-    if ((DRY)); then echo "  Would set $key back to $what"
-    elif gsettings "${verb[@]}"; then echo "  Set $key back to $what"
-    else left "$key is still Digitalis's. Run this from your desktop:
-    gsettings ${verb[*]}"; fi
-  done
-fi
 
 # ─────────────────────────────────────────────────────────────── system
 g "» The system, for every account"
@@ -368,20 +384,21 @@ if ((${#units[@]})); then
   else left "Not every service starts by itself again. This is the command for it:
     sudo systemctl --global enable ${units[*]}"; fi
 fi
-if [[ -e "$PAM_LOCK" ]] && grep -q '^# DIGITALIS' "$PAM_LOCK"; then
-  if ((DRY)); then echo "  Would remove $PAM_LOCK"
-  elif sudo rm -f "$PAM_LOCK"; then echo "  Removed $PAM_LOCK"
-  else left "$PAM_LOCK is still there. sudo rm $PAM_LOCK takes it out."; fi
-fi
+for f in "$PAM_LOCK" "$WATCHES"; do
+  [[ -e "$f" ]] && grep -q '^# DIGITALIS' "$f" || continue
+  if ((DRY)); then echo "  Would remove $f"
+  elif sudo rm -f "$f"; then echo "  Removed $f"
+  else left "$f is still there. sudo rm $f takes it out."; fi
+done
 if [[ -e "$KBD_RULE" ]]; then
   if ((DRY)); then echo "  Would remove $KBD_RULE, the keyboard's rule"
   else "$REPO/install/keyboard.sh" --undo || left "The keyboard's rule may still be there. install/keyboard.sh --undo removes it."; fi
 fi
 if boot_installed; then
   if ((DRY)); then
-    g "» Boot and login screens, for every account. It asks before this part."
+    g "» Boot and login screens, for every account. It asks first."
     DIGITALIS_STEP=1 "$REPO/install/boot.sh" --undo --dry-run
-  elif ask "Give the boot and login screens back to the system too, for every account?"; then
+  elif ((give_boot)); then
     DIGITALIS_STEP=1 "$REPO/install/boot.sh" --undo || left "The boot and login screens aren't all back to the system's. install/boot.sh --undo does the rest."
   else
     echo "  The boot and login screens stay Digitalis's. install/boot.sh --undo gives them back later."
@@ -390,23 +407,52 @@ fi
 # The packages that install.sh recorded because they weren't here before.
 mapfile -t pk < <(recorded package)
 # Keep the record while something isn't undone, because the next run needs it.
-((!DRY && !undone)) && [[ -f "$STATE" ]] && rm -f -- "$STATE"
+# The packages stay in it: a second run, or one after a second install, names them again.
+((!DRY && !undone)) && rm -f -- "$(dirname "$STATE")/install.log"
+if ((!DRY && !undone)) && [[ -f "$STATE" ]]; then
+  if ((${#pk[@]})); then printf 'package %s\n' "${pk[@]}" >"$STATE"; else rm -f -- "$STATE"; fi
+fi
+
+# ─────────────────────────────────────────────────────────────── fonts
+# GNOME's terminal goes on drawing with a font that it has open, whatever the settings say by now. Without
+# the file it shows boxes, or it crashes and takes this script with it. So while a program has one open, the
+# folder goes at the end of the session: a unit of the user's whose stopping removes it.
+fonts="$DATA/fonts/digitalis"
+if [[ -d "$fonts" ]]; then
+  if ((!DRY)) && grep -qsF -- "$fonts/" /proc/[0-9]*/maps &&
+     systemd-run --user --quiet --collect --unit=digitalis-fonts -p RemainAfterExit=yes -p "ExecStop=/bin/rm -rf -- \"$fonts\"" /bin/true 2>/dev/null; then
+    echo "  $(short "$fonts") goes when you log out. Open programs still use it."
+  else
+    gone "$fonts"
+    ((DRY)) || fc-cache -f "$DATA/fonts" || true
+  fi
+fi
 
 # ─────────────────────────────────────────────────────────────── what stays
 g "» What stays"
 echo "  ~/.config/hypr/local.conf, your own settings
-  ~/.config/digitalis, your saved modes"
+  ~/.config/digitalis, your saved modes and templates
+  ~/.config/mako/local and the like, your own settings beside those that Digitalis wrote"
 ((in_steam)) && echo "  $(short "$runner"), as a copy in place of the link: Steam games start through it.
     Take it out of their launch options before you delete it."
 echo "  'Use system title bar and borders' in Brave and Chrome, under Settings > Appearance, if it's on"
+# Without its shell, an account can't log in over SSH or at a text console. So this one isn't in the command.
+if [[ "$(getent passwd "$(id -u)" | cut -d: -f7)" == */zsh ]]; then
+  for i in "${!pk[@]}"; do [[ "${pk[i]}" != zsh ]] || unset "pk[i]"; done
+  echo "  zsh, since it's your login shell. chsh -s /bin/bash changes that; then sudo apt remove zsh"
+fi
 if ((${#pk[@]})); then
   echo "  The packages the installer added, since other programs may need them by now. This removes them.
     Read apt's list before you agree:"
-  echo "    sudo apt remove ${pk[*]}" | fold -s -w 100 | sed '2,$s/^/      /'
+  echo "    sudo apt remove ${pk[*]}" | fold -s -w 72 | sed -e '2,$s/^/      /' -e '$!s/ *$/ \\/'      # (can be copied whole)
+  echo "    sudo apt autoremove then takes out what only those needed."
 else
   echo "  The packages. There's no record of any the installer added; install/packages.txt lists what it needs."
 fi
 if ((DRY)); then g "That's everything. Nothing changed."
 elif ((undone)); then warn "Some of Digitalis is still here. The warnings above say what, and how to take it out;
 or run install/uninstall.sh again."; exit 1
-else g "Digitalis is uninstalled. Log out and pick Ubuntu from the gear menu."; fi
+elif [[ "${XDG_CURRENT_DESKTOP:-}" == Hyprland* ]]; then
+  g "Digitalis is uninstalled, its shortcuts and menus too. To log out, run: hyprctl dispatch exit
+Then pick Ubuntu from the gear menu."
+else g "Digitalis is uninstalled. Log out, and pick Ubuntu from the gear menu."; fi

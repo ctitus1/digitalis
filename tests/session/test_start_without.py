@@ -1,3 +1,4 @@
+# long, covers: config/hypr/ lib/digitalis/session.py lib/digitalis/services.py lib/digitalis/residents.py lib/digitalis/watch.py install/packages.txt
 """A login with programs that aren't installed, and others that start slowly.
 
 All the rest is there, once, and works.

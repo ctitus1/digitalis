@@ -67,11 +67,8 @@ Run this inside Hyprland, and every window gets a title bar with buttons to clos
 ~/digitalis/install/plugins.sh
 ```
 
-It uses Ubuntu's prebuilt hyprbars and hyprexpo plugins, so apt keeps them in step with Hyprland. To turn both off, empty `~/.config/hypr/plugins.conf`
+It uses Ubuntu's prebuilt hyprbars plugin, so apt keeps it in step with Hyprland. To turn it off, empty `~/.config/hypr/plugins.conf`
 and run `hyprctl reload`. [Apps that bring a title bar of their own](../reference/windows.md#title-bars).
-
-The hyprexpo plugin adds a grid of all workspaces. It has no key, since `Super+Tab` opens the Digitalis overview, but
-`hyprctl dispatch hyprexpo:expo toggle` shows it.
 
 ## Have it your way
 

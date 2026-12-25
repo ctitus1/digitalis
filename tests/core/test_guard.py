@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/guard.py
 """lib/digitalis/guard.py releases logind's delay only once the session is locked.
 
 logind's signals come through a real pipe from this test's own `gdbus`. The delay lock is this

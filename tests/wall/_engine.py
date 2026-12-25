@@ -3,7 +3,7 @@
 It has a throwaway XDG world with the palette in it, and a GL context without a window: GTK's own,
 on the GPU of the screens, like the wall's. Area is a screen that draws into a texture at once when
 asked. The frame chain, the scenes and the media side are the wall's own code. This isn't a test:
-check.sh runs test_*.py.
+tools/check runs test_*.py.
 """
 from __future__ import annotations
 

@@ -44,7 +44,7 @@ name = "Entry"
 modules = ["cli", "whole"]
 [[area]]
 name = "Session"
-modules = ["session", "bootseq", "watch", "unseen", "idle", "closing", "doctor"]
+modules = ["session", "bootseq", "watch", "unseen", "idle", "closing", "doctor", "update"]
 [[area]]
 name = "Menus"
 modules = ["menus", "windows", "status", "games", "docs"]
@@ -56,7 +56,7 @@ name = "Wallpaper"
 modules = ["wall", "wall_core", "wall_tools"]
 [[area]]
 name = "Modes"
-modules = ["theme", "switch", "live", "iridium", "render", "looks", "effects"]
+modules = ["theme", "switch", "live", "iridium", "render", "own", "own_parts", "looks", "effects"]
 [[area]]
 name = "Lock"
 modules = ["lock", "guard"]
@@ -68,4 +68,4 @@ name = "Residents"
 modules = ["residents"]
 [[area]]
 name = "Core"
-modules = ["base", "commands", "services", "proc", "hypr", "state", "gpu", "palette"]
+modules = ["base", "checkout", "commands", "services", "proc", "hypr", "state", "gpu", "palette"]

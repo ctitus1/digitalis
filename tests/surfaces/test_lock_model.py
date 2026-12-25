@@ -1,3 +1,4 @@
+# long, covers: widgets/lock/
 """The lock screen's rule for sleep (class Lock in widgets/lock/lock.py), in every order of events.
 
 The events are keys, a paste, PAM's answers and questions, logind's signals, the sleep itself and

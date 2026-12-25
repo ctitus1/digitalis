@@ -32,12 +32,13 @@ COMMANDS = {
     "zones": "residents:cmd_zones", "cursor": "looks:cmd_cursor", "lock": "lock:cmd_lock", "sleep": "lock:cmd_sleep",
     "lockart": "lock:cmd_lockart", "modal": "residents:cmd_modal", "close": "closing:cmd_close",
     "drift": "iridium:cmd_drift", "games": "games:cmd_games", "docs": "docs:cmd_docs", "doctor": "doctor:cmd_doctor",
+    "update": "update:cmd_update",
 }
 
 # Other words for a command. They are only suggested, never run.
 SAID = {"mode": "theme", "colour": "theme", "color": "theme", "wallpaper": "wall", "effect": "fx", "lighting": "kbd", "keyboard": "kbd",
         "screenshot": "shot", "record": "shot", "console": "hud", "clipboard": "clip", "shortcuts": "keys", "performance": "perf",
-        "screen": "display", "suspend": "sleep", "help": "help", "manual": "docs", "man": "docs"}
+        "screen": "display", "suspend": "sleep", "help": "help", "manual": "docs", "man": "docs", "upgrade": "update", "pull": "update"}
 
 # These take no arguments. Anything after them is refused, not ignored.
 NO_ARGS = ("menu", "power", "clip", "llm", "emoji", "keys", "win", "bootseq", "status", "peek", "btop", "lock", "sleep", "drift")

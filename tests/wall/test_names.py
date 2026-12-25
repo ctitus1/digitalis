@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _sandbox import REPO, digitalis, sandbox  # noqa: E402
 
+sandbox()                                        # before labels, which reads the user's scenes at once
 sys.path[:0] = [str(REPO / "widgets"), str(REPO / "widgets/wall")]
 from common import labels  # noqa: E402
 
@@ -71,8 +72,8 @@ def test_surfaces_read_the_table() -> None:
     The panel, the console, the CLI and the manager take their lists from it. No old name is left,
     and the CLI's help has the table's names.
     """
-    uses = {"widgets/quick/panels/wallpaper.py": "labels.SCENES", "widgets/hud/hud.py": "labels.SCENES",
-            "widgets/wall/manager.py": "labels.SCENES", "lib/digitalis/state.py": "labels.WALLS"}
+    uses = {"widgets/quick/panels/wallpaper.py": "labels.SCENES", "widgets/hud/hud.py": "labels.scene_ids(",
+            "widgets/wall/manager.py": "labels.scenes()", "lib/digitalis/wall.py": "labels.scene_ids("}
     for f, ref in uses.items():
         assert ref in (REPO / f).read_text(), f"{f} doesn't read {ref}"
     for f in ("widgets/quick/panels/wallpaper.py", "widgets/hud/hud.py", "lib/digitalis/wall.py", "lib/digitalis/menus.py", "README.md", "docs/reference/wallpapers.md"):
@@ -87,7 +88,7 @@ def test_surfaces_read_the_table() -> None:
 def test_cli_aliases_and_state() -> None:
     sandbox()
     dg = digitalis()
-    assert dg.WALL_NAMES == NAMES
+    assert dict(labels.WALLS) == NAMES
     for word, sid in (("spectrum", "rain"), ("equaliser", "soundbar"), ("eq", "soundbar"), ("city", "lidar"),
                       ("powder", "descent"), ("lidar-scan", "lidar"), ("highway", "highway")):
         assert dg.main(["wall", word]) == 0
@@ -127,6 +128,11 @@ def test_cli_aliases_and_state() -> None:
     assert order[:len(NAMES)] == list(NAMES) and "feed" not in order, order       # no clip yet: no feed in the round
     with contextlib.redirect_stderr(io.StringIO()):
         assert dg.main(["wall", "fishtank"]) == 2, "an unknown scene was accepted"
+
+
+def test_nobodys_own() -> None:
+    """The names are the built-in ones, whatever the person who runs this has made."""
+    assert "dg-wall-test-" in str(labels.OWN_LOOKS), labels.OWN_LOOKS
 
 
 def test_list_json() -> None:
@@ -247,6 +253,38 @@ def test_cli_words() -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             assert dg.main(["wall", "layers", "none"]) == 0
         assert dg.load_state()["wall_mesh"].get("layers") == []
+
+
+def test_a_setting_that_cannot_be_read() -> None:
+    """It's refused with what it takes, and the one that was set before stays. A playlist takes that one along."""
+    sandbox()
+    dg = digitalis()
+
+    def said(*args) -> tuple[int, str]:
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            return dg.main(["wall", *args]), err.getvalue().splitlines()[0] if err.getvalue() else ""
+    assert said("rain", "layers", "rings+hud", "rings.react=0.9") == (0, "")
+    got = said("model", "knot", "effect", "ink+rings", "camera", "orbit", "camera.speed=2", "rings.react=0.8")
+    assert got == (0, ""), got
+    for value in ("80%", "0,8", "abc", "nan", "", "on", "7", "-1"):
+        for args in (("layers", "rings"), ("rain", "layers", "rings")):
+            rc, err = said(*args, f"rings.react={value}")
+            assert rc == 1 and err == f"digitalis: Pulse rings: react takes 0 to 1, not {value!r}.", (args, err)
+    for word, why in (("camera.speed=fast", "The camera: speed takes 0.2 to 3, not 'fast'."), ("camera.between=jump", "between takes cut or glide"),
+                      ("camera.sped=2", "The camera has no setting called 'sped'. Did you mean speed?")):
+        rc, err = said("effect", "ink", word)
+        assert rc == 1 and why in err, err
+    assert said("effect", "cycle", "react=1")[0] == 1
+    st = dg.load_state()
+    assert st["wall_mesh"]["params"]["rings"]["react"] == 0.8 and st["wall_layers"]["params"]["rings"]["react"] == 0.9, st
+    import library
+    assert said("playlist", "new", "Mine", "lidar", "model:knot:ink+rings:orbit", "model:knot:holo", "field") == (0, "")
+    scene, model, bare, field = library.reels()["mine"]["items"]
+    assert scene["layers"] == ["rings", "hud"] and scene["params"]["rings"]["react"] == 0.9, scene
+    assert field["params"]["rings"]["react"] == 0.9
+    assert model["params"]["rings"]["react"] == 0.8 and model["params"]["rig"]["speed"] == 2.0, model
+    assert "rings" not in bare["params"] and "rig" not in bare["params"], bare
 
 
 def test_what_the_commands_refuse() -> None:

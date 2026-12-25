@@ -138,7 +138,7 @@ Tested: tests/wall/test_engine.py, and a broken file by hand.
 | `tools/same_code.py main` | Any change of code in a commit that should only change comments |
 | `python3 tools/docs check` | Links, commands, examples and private names on the pages, and links in comments |
 
-`tools/comments.json` has the number of findings that each file had. `tools/check.sh` fails if a file gets more, so new code follows the rules and old code improves when someone touches it.
+`tools/comments.json` has the number of findings that each file had. `tools/check` fails if a file gets more, so new code follows the rules and old code improves when someone touches it.
 About 150 words of comment for 100 lines of code is normal here. It's a figure to think about, not one to reach.
 
 ## Where this comes from

@@ -3,11 +3,13 @@
 What holds the keyboard releases it whatever happens to it, and the placing keys place. Takes about
 5 s. Skipped where it can't run.
 """
+import os
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 from nest import REPO, Nest, Unavailable
@@ -103,9 +105,22 @@ def main() -> None:
         assert not (n.rundir / "overview.sock").exists() and not (n.rundir / "overview.pid").exists()
 
 
+def deep() -> None:
+    """Hyprland starts where XDG_RUNTIME_DIR is too long for the path of its socket."""
+    kept = os.environ.get("XDG_RUNTIME_DIR")
+    with tempfile.TemporaryDirectory(prefix="a-runtime-folder-with-quite-a-long-name-") as d:
+        os.environ["XDG_RUNTIME_DIR"] = d
+        try:
+            with Nest() as n:
+                assert n.ask("version"), n.tail()
+        finally:
+            os.environ.pop("XDG_RUNTIME_DIR") if kept is None else os.environ.update(XDG_RUNTIME_DIR=kept)
+
+
 if __name__ == "__main__":
     try:
         main()
     except Unavailable as e:
         print(f"skipped: {e}")
         sys.exit(0)
+    deep()                                          # not skipped: a nest has just run

@@ -32,11 +32,43 @@ def pixels(p) -> bytes:
     return bytes(px)
 
 
+def drawn_by_gtk(p) -> bytes:
+    """A GPU picture's colours as pixels() gives them, but drawn on the GPU, as the overview shows it.
+
+    For a GPU whose buffers are blank to the processor. The first call opens the nest's display.
+    """
+    import gi
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gsk", "4.0")
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Graphene", "1.0")
+    from gi.repository import Gdk, Graphene, Gsk, Gtk
+    display = Gdk.Display.get_default() or Gdk.Display.open(os.environ["WAYLAND_DISPLAY"])
+    b = Gdk.DmabufTextureBuilder(display=display, width=p.width, height=p.height, fourcc=p.fourcc, modifier=0, premultiplied=True, n_planes=1)
+    b.set_fd(0, p.fd)
+    b.set_stride(0, p.stride)
+    b.set_offset(0, p.offset)
+    picture, all_of_it = Gtk.Snapshot(), Graphene.Rect().init(0, 0, p.width, p.height)
+    picture.append_color(Gdk.RGBA(0, 0, 0, 1), all_of_it)
+    picture.append_texture(b.build(None, None), all_of_it)
+    renderer = Gsk.GLRenderer()
+    renderer.realize_for_display(display)
+    try:
+        down = Gdk.TextureDownloader.new(renderer.render_texture(picture.to_node(), all_of_it))
+        down.set_format(Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED if p.fourcc in (0x34325241, 0x34325258) else Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED)
+        data, stride = down.download_bytes()
+        return pixels(capture.Picture(p.fourcc, p.width, p.height, stride, data.get_data(), p.flipped))
+    finally:
+        renderer.unrealize()
+        os.close(p.fd)
+
+
 def take(cap, addrs: list, **kw) -> dict:
     """{address: (the kind of picture, its size, its pixels)}"""
     got = {}
     cap.grab_many(addrs, lambda a, p: got.update({a: p}), **kw)
-    return {a: p and (type(p).__name__, (p.width, p.height), pixels(p)) for a, p in got.items()}
+    read = drawn_by_gtk if cap.gpu and not cap.gpu.readable else pixels
+    return {a: p and (type(p).__name__, (p.width, p.height), (read if isinstance(p, capture.GpuPicture) else pixels)(p)) for a, p in got.items()}
 
 
 def test_ground() -> None:
@@ -60,7 +92,7 @@ def test_ground() -> None:
 
 
 def terminal(n: Nest, cap) -> None:
-    """Ghostty gets wider on a hidden workspace, where it doesn't draw."""
+    """Ghostty gets wider on a hidden workspace, where 1.4 doesn't draw. Ubuntu's 1.3 does: then there is nothing to tell."""
     n.dispatch("workspace 5")
     n.run("ghostty", "--gtk-single-instance=false", "--config-default-files=false", "--background=#406080", "--background-opacity=0.5",
           "--window-decoration=none", "--window-padding-x=8", "--window-padding-y=8", "-e", "sleep", "60")
@@ -83,8 +115,18 @@ def terminal(n: Nest, cap) -> None:
         p = take(cap, [addr], plain=[addr])[addr]
         return p is not None and len(set(p[2][::997])) > 1 and ground() is None
     assert n.wait(drawn, 20), "the terminal never drew itself"
+    # what ground() has to read comes where the processor can read it
+    assert cap.gpu is None or cap.gpu.readable or isinstance(got["p"], capture.Picture), got["p"]
+    was = take(cap, [addr], plain=[addr])[addr][1]
     n.dispatch(f"movetoworkspacesilent 6,address:{addr}")
-    assert n.wait(ground, 3), "nothing tells that half of the window isn't drawn"
+
+    def redrawn() -> bool:                                    # at the new size, to its last pixel
+        _kind, size, px = take(cap, [addr], plain=[addr])[addr]
+        return size[0] > was[0] and px[8:11] == px[-12:-9] != bytes(3)
+    if n.wait(redrawn, 1):
+        assert ground() is None
+        return
+    assert ground(), "nothing tells that half of the window isn't drawn"
     _kind, (w, h), px = take(cap, [addr], plain=[addr])[addr]
     line = px[2 * w * 4:3 * w * 4]
     assert ground() == ground(plain=[addr]) == "#" + line[8:11][::-1].hex() and not any(line[-80:]), (w, h, line[8:11], line[-80:])
@@ -123,7 +165,8 @@ def main() -> None:
 
             # what it can't take: the picture comes all the same, and it isn't asked again
             real = cap.gpu.buffer
-            cap.gpu.buffer = lambda *a: (real(*a)[0], 8, 0)
+            # Plain memory, not a stride that is too short: a virtual machine's GPU ignores the stride.
+            cap.gpu.buffer = lambda _fourcc, w, h: (os.memfd_create("no-dmabuf"), w * 4, 0)
             assert take(cap, addrs) == read and not cap.gpu_formats
             assert fds() == open_
             cap.gpu_formats = frozenset(FORMATS)

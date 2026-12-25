@@ -2,3 +2,5 @@ boot/build/
 build/
 __pycache__/
 *.pyc
+.claude/worktrees/
+.claude/settings.local.json

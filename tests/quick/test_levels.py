@@ -20,10 +20,7 @@ from common import labels  # noqa: E402
 
 def test_the_bar_has_the_same_numbers() -> None:
     bar = (REPO / "lib" / "digitalis" / "bar_modules.py").read_text()
-    said: dict[str, set] = {}
-    for name, warn, bad in re.findall(r"lvl\((cpu|mem|temp|ig)\b[^,]*, (\d+), (\d+)\)", bar):
-        said.setdefault({"ig": "igpu"}.get(name, name), set()).add((int(warn), int(bad)))
-    assert said == {k: {labels.LEVELS[k]} for k in ("cpu", "mem", "temp", "igpu")}, said
+    assert set(re.findall(r'labels\.level\("(\w+)"', bar)) >= {"cpu", "mem", "temp", "igpu"}
     assert re.search(rf'"hot" if t >= {labels.DGPU_HOT}\b', bar)
     assert f'"hot": "{labels.level("dgpu", labels.DGPU_HOT)}"' in bar        # and in the same colour
     conf = (REPO / "templates" / "waybar-config.jsonc").read_text()

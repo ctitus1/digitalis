@@ -1,3 +1,4 @@
+# long, covers: widgets/lock/ lib/digitalis/lock.py lib/digitalis/guard.py config/hypr/ boot/lock.py
 """The real lock path: Super+L to the lock screen on Hyprland's session lock, with PAM.
 
 What opens it, what doesn't, and what holds when parts of it are killed.

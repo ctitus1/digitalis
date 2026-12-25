@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/display.py widgets/osd/ config/hypr/hyprland.conf
 """Super+P's modes with a second screen at each scale, in any order.
 
 Each screen in use has its bar, and the desktop goes on.
@@ -42,11 +43,9 @@ for mode in ("mirror", "extend", "mirror", "external", "panel", "extend", "exter
     check(f"{mode} at scale {scale}: {bars()}", ok)
 # the other screen alone, with nothing on it: Super+P is the way back
 until(lambda: s.submap() == "void", 1)
-s.do("submap void")
 s.keys.press("super+p")
 check("Super+P shows its card there", until(lambda: "digitalis-osd" in s.layers(), 3))
 until(lambda: "digitalis-osd" not in s.layers(), 5)
-s.do("submap reset")
 s.unplug(TV)
 check("the second screen unplugged while the only one: the panel is back, with its bar", until(lambda: bars() == {PANEL: 1}, 4))
 s.window()

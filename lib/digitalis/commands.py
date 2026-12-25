@@ -10,6 +10,8 @@ import re
 from textwrap import TextWrapper, dedent
 from typing import NamedTuple
 
+from common.labels import MODES     # base puts widgets/ on sys.path
+
 CHANGES = {
     "nothing": "It only reads and prints.",
     "screen": "Something opens, closes, moves or lights up. Nothing is saved.",
@@ -51,7 +53,7 @@ Exit status
 
 # what `digitalis help` shows, each with its result
 EXAMPLES = (
-    ("theme next", "the next mode, as Super+T does"),
+    ("theme next", "the next mode"),
     ("wall rain", "code rain for a wallpaper"),
     ("wall add FILE", "a video or 3D model for the library"),
     ("fx crt", "curved glass and scanlines"),
@@ -60,32 +62,43 @@ EXAMPLES = (
     ("shot", "a screenshot or a recording"),
     ("idle", "when it locks and sleeps by itself"),
     ("doctor", "what is wrong, and the command that repairs it"),
-    ("bar restart", "the bar again, if it has gone"),
+    ("update", "the newest version, installed"),
 )
+
+# Every mode by its name and its ID, in columns of three, and the names from before: they stand in a
+# text with this indent.
+MODE_COLUMNS = "\n        ".join("    ".join(f"{m.name} {m.id}".ljust(13) for m in MODES[i:i + 3]).rstrip() for i in range(0, len(MODES), 3))
+OLDER_NAMES = ", ".join(f"{' and '.join(m.aliases[1:])} for {m.id}" for m in MODES if m.aliases[1:])
 
 USES = (
     # Look
     use("theme", "[MODE|toggle|next|prev|reload]", "Look", "state",
-        "Switch to a mode, by either of its names.", """
-        SODIUM orange    RADIUM green    ARGON purple
-        NEON blue        LITHIUM pink    IRIDIUM rainbow
+        "Switch to a mode, by either of its names.", f"""
+        {MODE_COLUMNS}
 
         custom is the hue you mix yourself, and a mode you saved goes by the name you gave it.
 
         toggle and next go one mode on, prev goes one back. On its own, or with reload, it applies
         the current mode again, for an app that missed the last change.
 
-        Older names still work: flipper for orange, nvidia for green, foxglove and violet for
-        purple.
+        Older names still work: {OLDER_NAMES}.
         """),
     use("theme", "list", "Look", "nothing",
         "Every mode with its hue.",
         "The asterisk is the one you're in."),
-    use("theme", "hue HUE", "Look", "state",
-        "Mix the custom colour, from 0 to 359 degrees, and switch to it."),
-    use("theme", "save NAME [HUE]", "Look", "state",
-        "Keep the custom colour, or HUE, as a mode of its own.", """
-        It joins the others on Super+T. Saving under a name of yours again replaces it. Names are
+    use("theme", "hue HUE [--ground HUE] [--strength PERCENT]", "Look", "state",
+        "Mix the custom colour, from 0 to 359 degrees, and switch to it.", """
+        --ground gives the background a hue of its own. Without it, the greys lean to the accent.
+
+        --strength says how much colour the background has: 0 is pure grey, 20 is usual, 40 is what
+        --ground takes if you don't say, and 100 is the most that keeps text easy to read.
+        """),
+    use("theme", "save NAME [HUE] [--ground HUE] [--strength PERCENT]", "Look", "state",
+        "Keep the custom colour, or HUE, as a mode of its own, and switch to it.", """
+        --ground and --strength give it a background, as for theme hue. If you name no HUE and no
+        background, it takes both from the custom colour.
+
+        digitalis theme next goes through it too, as its key does. Saving under a name of yours again replaces it. Names are
         lower case and at most 14 characters. A longer one is cut, unless that would land it on
         another mode of yours.
         """),
@@ -101,7 +114,7 @@ USES = (
     # Wallpaper
     use("wall", "[on|off|toggle|cycle|restart]", "Wallpaper", "state",
         "On its own, or with toggle, switch the wallpaper on or off.", """
-        cycle goes through the scenes, then your last video, model and playlist if you have them.
+        cycle goes through the scenes, your own ones too, then your last video, model and playlist if you have them.
         restart starts it again.
 
         start means on and stop means off.
@@ -114,6 +127,9 @@ USES = (
 
         The first word on each line is the ID that the commands take. An effect's settings are in
         digitalis wall list effects --json.
+
+        One of your own that has a mistake in it is called broken, with the file, the line and what
+        is wrong there.
 
         The older words work too: feeds or clips, meshes, looks, rigs and reels.
         """),
@@ -156,11 +172,15 @@ USES = (
         LiDAR · Descent    descent|mountain
         Circuit · Signal   signal|circuit|board
         Field · Solar Wind field|solarwind
+
+        A scene of your own goes by the ID in its file.
         """),
-    use("wall", "SCENE [layers LAYER[+LAYER…]|none] [LAYER.KEY=VALUE…]", "Wallpaper", "state",
-        "Show a scene, with layers over it if you like.",
-        "The scenes share their layers, so they stay on when you go to the next one.",
-        example="wall rain layers rings+hud rings.react=1"),
+    use("wall", "SCENE [KEY=VALUE…] [layers LAYER[+LAYER…]|none] [LAYER.KEY=VALUE…]", "Wallpaper", "state",
+        "Show a scene, with layers over it if you like.", """
+        The scenes share their layers, so they stay on when you go to the next one.
+
+        A scene of your own can have settings, which KEY=VALUE sets. The built-in ones have none.
+        """, example="wall rain layers rings+hud rings.react=1"),
     use("wall", "video [ID|NAME|FILE] [effect EFFECT[+LAYER…]] [fit fill|panel] [overlay on|off] [layers LAYER[+LAYER…]|none] [KEY=VALUE…]", "Wallpaper", "state",
         "Play a video.", """
         A file that isn't in the library is added first. On its own, it plays the last one or, if
@@ -182,6 +202,9 @@ USES = (
         KEY=VALUE sets something of the effect, LAYER.KEY=VALUE of a layer and camera.KEY=VALUE of a
         model's camera. react, for those that have it, is how much the music moves them, from 0 to
         1.
+
+        A value that can't be read or is out of range changes nothing, and the message says what the
+        setting takes.
 
         This works after video and model too. look and fx mean effect, rig.KEY means camera.KEY, and
         EFFECT.KEY=VALUE is fine as well.
@@ -210,6 +233,9 @@ USES = (
         place of an ID. model:ID::CAMERA leaves the effect out, and layers follow the effect with a
         +, as in model:knot:ink+hud. digitalis wall bench takes the same items.
 
+        A scene brings the layers that are on over the scenes. An effect, its layers and a camera
+        that you name bring the settings you gave them last.
+
         An item stays for 60 seconds unless you say how long after an @. @90 and @90s are seconds
         and @2m is minutes, from 1 second to a day. @clip is once through a video, @2x is twice, and
         @rig is once round for a model's camera.
@@ -231,6 +257,11 @@ USES = (
         "Its videos and models stay in the library. remove does the same."),
     use("wall", "status [--json]", "Wallpaper", "nothing",
         "What the wallpaper is and, while it runs, its frame rate, its video decoder and the playlist item on screen."),
+    use("wall", "check [--json]", "Wallpaper", "nothing",
+        "Compile your own effects, layers and scenes, and name the mistakes.", """
+        It gives the file, the line and what is wrong there, and ends with 1 if something is. The
+        GLSL can only be tried inside a session. Elsewhere it reads the headers, and says so.
+        """),
     use("wall", "setup [--dry-run] [--yes] [--check]", "Wallpaper", "state",
         "Install gstreamer1.0-plugins-extra, so that videos are decoded on the graphics chip and stay there.", """
         It asks first, and then for your password. --dry-run shows what it would do, --yes skips its
@@ -243,6 +274,9 @@ USES = (
         "What the wallpaper costs: frame rate, GPU time, CPU load and memory.", """
         On its own, it measures what is showing now, otherwise it shows and measures each ITEM in
         turn.
+
+        light, medium or heavy is the GPU time of a frame at 1920 × 1080: under 1 ms, under 3 ms, or
+        more. That's what an effect's file says after //! cost.
 
         It takes 20 seconds each. SECONDS can be 2–600, though measuring stops at 120.
         """, example="wall bench rain model:knot:ink --secs 10"),
@@ -361,10 +395,31 @@ USES = (
     # System
     use("doctor", "[--json]", "System", "nothing",
         "What is wrong with the desktop, and the command that repairs it.", """
-        It looks at the programs, your settings, the installed links and packages, the colours,
-        Hyprland and the sound server, and repairs nothing itself.
+        It looks at the programs, your settings, shortcuts and menu rows, the installed links and
+        packages, the colours, Hyprland and the sound server, and repairs nothing itself. It also
+        names files of Digitalis itself that are edited, which is no fault but can stop an update.
 
         The exit status is 1 if something is wrong. --json is for scripts, with every program in it.
+        """),
+    use("update", "[--check]", "System", "state",
+        "Get the newest version of Digitalis and install it.", """
+        It says what is new and whether to log out, and restarts what still runs the old version.
+        Your settings and own files stay. If you've edited files of Digitalis itself, your changes
+        are merged with the new version, and a branch keeps them as they were. If the two don't go
+        together, or there's no network, everything stays as it was.
+
+        It runs the installer's part too: links, settings files and launcher entries. That asks for
+        your password only if a package that Digitalis needs or a system file of its own is
+        missing. It says which packages first, and without a terminal it stops there.
+
+        --check says what would come, and whether it would go through, and changes nothing.
+        """),
+    use("update", "--set-aside", "System", "state",
+        "Update without your own changes to the files of Digitalis itself.",
+        """
+        For when an update stops because of them. They move to a branch. At the end it says which of
+        your own files each belongs in, and for a shortcut the lines to put there. The rest is as
+        with digitalis update.
         """),
     use("status", "", "System", "nothing",
         "The settings and readings of the desktop, as JSON."),
@@ -455,9 +510,19 @@ USES = (
     # Session maintenance
     use("session", "", "Session maintenance", "session",
         "What Hyprland runs at login: write the settings out and start everything that belongs to the desktop."),
-    use("session", "end logout|reboot|firmware|poweroff", "Session maintenance", "power",
-        "Log out, restart, restart to UEFI setup or shut down.",
-        "Every window is asked to close first. Save your work: not every app reminds you."),
+    use("session", "end reboot --into NAME", "Session maintenance", "power",
+        "Restart into another system, just this once.", """
+        NAME is a part of its name in the list that efibootmgr prints, such as Windows, or its
+        number there. It asks for a password. Without one, or if there's no such system, nothing
+        closes, and a notification says why.
+        """, example="session end reboot --into Windows"),
+    use("session", "end logout|reboot|firmware|poweroff [-- COMMAND ARG…]", "Session maintenance", "power",
+        "Log out, restart, restart to UEFI setup or shut down.", """
+        Every window is asked to close first. Save your work: not every app reminds you.
+
+        COMMAND runs before anything closes, for example to choose what starts next. If it fails, or
+        a password it asks for doesn't come within 60 seconds, the session stays as it is.
+        """),
     use("render", "[MODE]", "Session maintenance", "state",
         "Write the current mode's files again without telling any app.",
         "MODE can only be the mode you're in. digitalis theme MODE switches."),

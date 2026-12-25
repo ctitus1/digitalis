@@ -208,16 +208,26 @@ def layer_decls(layer: lookmeta.LookMeta) -> str:
             + "".join(f"uniform sampler2D uPass_{tag}_{p.name};\n" for p in layer.passes if not p.onto()))
 
 
-def layer_scope(layer: lookmeta.LookMeta, code: str, line: int, close: bool = True) -> str:
+def placed(file: int, *parts: tuple[str, int]) -> str:
+    """Return code of a look's file, with its own line numbers for the driver's log (lookmeta.driver_fault).
+
+    Args:
+        file: The file's number in this program. 0 is for what isn't a look's own code.
+        parts: (code, the line that it starts on).
+    """
+    return "".join(f"#line {line} {file}\n{code}\n" for code, line in parts if code) + "#line 1 0\n"
+
+
+def layer_scope(layer: lookmeta.LookMeta, code: str, close: bool = True) -> str:
     """Return `code` with the layer's names in force, as #defines that are undone after it."""
     names = layer_names(layer)
-    return ("".join(f"#define {a} {b}\n" for a, b in names.items()) + f"#line {line}\n" + code + "\n"
+    return ("".join(f"#define {a} {b}\n" for a, b in names.items()) + code
             + ("".join(f"#undef {a}\n" for a in names) if close else ""))
 
 
-def layers_code(layers) -> str:
-    """Return every layer's code, each in its own names."""
-    return "".join(layer_scope(m, (m.shared + "\n" if m.shared else "") + m.layer, m.layer_line) for m in layers)
+def layers_code(layers, first: int) -> str:
+    """Return every layer's code, each in its own names. The first one's file has the number `first`."""
+    return "".join(layer_scope(m, placed(i, (m.shared, m.shared_line), (m.layer, m.layer_line))) for i, m in enumerate(layers, first))
 
 
 def layers_chain(layers) -> str:
@@ -231,13 +241,21 @@ def layers_pass(layers) -> str:
     """Return a pass that draws the whole stack, for a look that draws the screen in several passes.
 
     It outputs what the layers add and how much of the picture they keep, for blending with ONE,
-    SRC_ALPHA. The vignette and dim are the same as the picture's.
+    SRC_ALPHA. The vignette and dim are the same as the picture's. What they add is dithered, as in
+    finish(), but only where they change the picture: it has its own dither there.
     """
     body = "".join(f"    k = mix(vec4(0.0, 0.0, 0.0, 1.0), layer_{layer_tag(m)}(frag), uL_{layer_tag(m)}_mix); "
                    "add = add * k.a + k.rgb; keep *= k.a;\n" for m in layers)
     return ("\nvoid main() {\n    vec2 frag = gl_FragCoord.xy;\n    vec3 add = vec3(0.0);\n    float keep = 1.0;\n"
             f"    vec4 k;\n{body}    vec2 ndc = frag / uScreen * 2.0 - 1.0;\n"
-            "    outColor = vec4(add * (1.0 - 0.28 * dot(ndc * 0.75, ndc * 0.75)) * uDim, keep);\n}\n")
+            "    add *= (1.0 - 0.28 * dot(ndc * 0.75, ndc * 0.75)) * uDim;\n"
+            "    float much = min(1.0, 255.0 * max(1.0 - keep, max(add.r, max(add.g, add.b))));\n"
+            "    outColor = vec4(add + much * (dither8(add) - add), keep);\n}\n")
+
+
+# A pass to the screen leaves it opaque whatever alpha its code writes: with less than 1, what lies
+# under the wallpaper's window would show through. Blending keeps the alpha itself (LookRunner._state).
+OPAQUE = ("#define main look_main\n", "\n#undef main\nvoid main() { look_main(); outColor.a = 1.0; }\n")
 
 
 def inline_layers(look: lookmeta.LookMeta) -> bool:
@@ -471,6 +489,14 @@ class Target:
         self.texs, self.fbos, self.rbs = [], [], []
 
 
+class ShaderError(RuntimeError):
+    """The driver refused a look's code. `fault` says where, if the log does."""
+
+    def __init__(self, log_: str, fault: lookmeta.Fault | None):
+        super().__init__(log_)
+        self.fault = fault
+
+
 class Built:
     """A look compiled for one context, alone or under a stack of layers: programs and targets.
 
@@ -491,6 +517,7 @@ class Built:
         inline = bool(layers) and inline_layers(look)
         uses = list(dict.fromkeys([u for m in (look, *layers) for u in m.uses]))
         libs = "".join(ctx.lib.get(u, "") + "\n" for u in uses)
+        self.files = [m.path for m in (look, *layers)]      # by the numbers of placed(), from 1
         # Name every pass's texture first: a pass may read a later one's, as the last frame left it.
         plan: list[tuple[lookmeta.LookMeta, lookmeta.Pass, str, str]] = []   # (whose, pass, its name, its target's)
         for m in (*layers, look):
@@ -505,27 +532,34 @@ class Built:
                     decl = ("".join(f"uniform float uP_{q.name};\n" for q in look.params)
                             + "".join(f"uniform sampler2D uPass_{q.name};\n" for q in look.passes
                                       if q.target != "screen" and not q.onto()))
-                    head = decl + ctx.lib["common"] + "\n" + libs + look.shared + "\n"
-                    body_v, body_f = f"#line {p.line}\n" + p.vertex, f"#line {p.line}\n" + p.fragment
+                    head = decl + ctx.lib["common"] + "\n" + libs + placed(1, (look.shared, look.shared_line))
+                    body_v, body_f = placed(1, (p.vertex, p.vertex_line)), placed(1, (p.fragment, p.line))
                     tail = NO_LAYERS
+                    if p.target == "screen" and p.blend == "none":
+                        body_f = OPAQUE[0] + body_f
+                        tail = OPAQUE[1] + tail
                     if inline and p is look.passes[-1]:
                         head = "".join(layer_decls(x) for x in layers) + head
-                        tail = layers_code(layers) + layers_chain(layers)
+                        tail = tail.removesuffix(NO_LAYERS) + layers_code(layers, 2) + layers_chain(layers)
                 else:                                   # a layer's own pass, in the layer's names
                     head = layer_decls(m) + ctx.lib["common"] + "\n" + libs
-                    body_v = layer_scope(m, m.shared + "\n" + p.vertex, p.line, close=False)
-                    body_f = layer_scope(m, m.shared + "\n" + p.fragment, p.line, close=False)
+                    file = 2 + layers.index(m)
+                    body_v, body_f = (layer_scope(m, placed(file, (m.shared, m.shared_line), part), close=False)
+                                      for part in ((p.vertex, p.vertex_line), (p.fragment, p.line)))
                     tail = NO_LAYERS
                 vs = ctx.prelude("VERTEX") + head + body_v if p.vertex else FULLSCREEN_VS
                 vary = "in vec2 vUV;\n" if not p.vertex else ""
                 fs = ctx.prelude("FRAGMENT") + head + vary + "out vec4 outColor;\n" + body_f + "\n" + tail
-                gs = ctx.prelude("GEOMETRY") + head + f"#line {p.line}\n" + p.geometry if p.geometry else ""
+                gs = ctx.prelude("GEOMETRY") + head + placed(1, (p.geometry, p.geometry_line)) if p.geometry else ""
                 self._add(compile_program(ctx.header, vs, fs, gs), outputs, p, target, name)
             if layers and not inline:
                 fs = (ctx.prelude("FRAGMENT") + "".join(layer_decls(x) for x in layers) + ctx.lib["common"] + "\n"
-                      + libs + "out vec4 outColor;\n" + layers_code(layers) + layers_pass(layers) + NO_LAYERS)
+                      + libs + "out vec4 outColor;\n" + layers_code(layers, 2) + layers_pass(layers) + NO_LAYERS)
                 self._add(compile_program(ctx.header, FULLSCREEN_VS, fs), outputs,
                           lookmeta.Pass("layers", "screen", blend="layer"), "layers", "layers")
+        except RuntimeError as e:               # the driver's log
+            self.close()
+            raise ShaderError(str(e), lookmeta.driver_fault(str(e), self.files)) from None
         except Exception:
             self.close()
             raise
@@ -607,7 +641,7 @@ class LookRunner:
         self.ctx = ctx
         self.built: dict[tuple, Built] = {}
         self.on: Built | None = None            # the look drawn last; only it keeps its targets
-        self.broken: dict[tuple, str] = {}
+        self.broken: dict[tuple, ShaderError] = {}
         self.vals: dict[str, object] = {}
         self.arrays: dict[str, object] = {}
         self.hist: dict | None = None           # {"tex", "fbo", "size", "n", "head"}
@@ -626,14 +660,17 @@ class LookRunner:
             self.built[k] = self.built.pop(k)    # to the end: last used
             return b
         if k in self.broken:
-            raise RuntimeError(self.broken[k])
+            raise self.broken[k]
         try:
             b = Built(self.ctx, look, layers)
         except Exception as e:
             what = " + ".join(m.name or m.id for m in (look, *layers))
             log(f"{what}: {e}")
-            self.broken[k] = f"{what} couldn't be drawn. wall.log has the details."
-            raise RuntimeError(self.broken[k]) from None
+            fault = getattr(e, "fault", None)
+            where = f"{fault}" if fault is not None and any(m.user and m.path == fault.path for m in (look, *layers)) \
+                else "wall.log has the details."
+            self.broken[k] = ShaderError(f"{what} couldn't be drawn. {where}", fault)
+            raise self.broken[k] from None
         self.built[k] = b
         while len(self.built) > self.KEEP:
             old = next(iter(self.built))
@@ -910,7 +947,7 @@ class LookRunner:
                     GL.glViewport(0, 0, size[0], size[1])
                     tgt.fresh, tgt.pose = False, frame.pose
                 if p.clear:
-                    GL.glClearColor(0.0, 0.0, 0.0, 0.0)
+                    GL.glClearColor(0.0, 0.0, 0.0, 1.0 if p.target == "screen" else 0.0)
                     deep = ("screen" if p.target == "screen" else tname) in b.deep
                     GL.glClear(GL.GL_COLOR_BUFFER_BIT | (GL.GL_DEPTH_BUFFER_BIT if deep else 0))
                 GL.glUseProgram(prog.id)
@@ -973,7 +1010,8 @@ class LookRunner:
             elif p.blend == "max":
                 GL.glBlendEquation(GL.GL_MAX)
             elif p.blend == "layer":                    # what the stack adds, and how much it keeps
-                GL.glBlendFunc(GL.GL_ONE, GL.GL_SRC_ALPHA)
+                # The screen's own alpha stays: `keep` is no part of it.
+                GL.glBlendFuncSeparate(GL.GL_ONE, GL.GL_SRC_ALPHA, GL.GL_ZERO, GL.GL_ONE)
             else:
                 GL.glBlendFunc(GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
         if p.depth:
@@ -1405,6 +1443,36 @@ class MediaGL:
             GL.glDisable(GL.GL_BLEND)
             GL.glBindVertexArray(was_vao)
 
+    def scene(self, app, w: float, h: float, px: float, dim: float, show: float) -> bool:
+        """Draw the user's own scene with its layers. False if the driver refuses it (MediaState.scene_failed)."""
+        global CURRENT
+        st = app.media
+        look, params = st.scene, st.scene_params
+        CURRENT = self.ctx
+        app.atlas_tex = self.atlas_tex
+        was_vao = gl_int(GL.glGetIntegerv(GL.GL_VERTEX_ARRAY_BINDING))
+        GL.glBindVertexArray(self.vao)
+        self.runner.prof = None
+        frame = Frame(0, working_size(w, h, look), app.clock(), False)
+        try:
+            stack = st.scene_over.now()
+            try:
+                self.runner.run(look, params, frame, app, w, h, px, dim, show, prep=False, layers=stack)
+            except RuntimeError as e:
+                if not stack:
+                    raise
+                self.runner.run(look, params, frame, app, w, h, px, dim, show, prep=False)
+                self._say(str(e))
+                st.scene_over.failed([m for m, _p, _x in stack], str(e))
+        except RuntimeError as e:
+            self._say(str(e))
+            st.scene_failed(str(e))
+            return False
+        finally:
+            GL.glDisable(GL.GL_BLEND)
+            GL.glBindVertexArray(was_vao)
+        return True
+
     def rest(self) -> None:
         """Free the model, frames and textures when a scene is shown. The compiled looks stay."""
         if self.old is None and self.sgl is None:
@@ -1725,6 +1793,7 @@ class TransitionGL:
 def notify(title: str, body: str) -> None:
     """Send a notification without waiting. common.notify.ask() waits for an answer."""
     try:
+        from common.cards import reading_time
         from gi.repository import Gio, GLib
 
         def sent(bus, res):
@@ -1742,8 +1811,7 @@ def notify(title: str, body: str) -> None:
                      "org.freedesktop.Notifications", "Notify",
                      GLib.Variant("(susssasa{sv}i)", ("Wallpaper", 0, "", title, body, [],
                                                           {"desktop-entry": GLib.Variant("s", "digitalis")},
-                                      # Time to read it. `digitalis notify` has the same sum.
-                                                          min(12000, max(2400, 60 * len(title + body))))),
+                                                          reading_time(title + body))),
                      None, Gio.DBusCallFlags.NONE, 5000, None, sent)
         Gio.bus_get(Gio.BusType.SESSION, None, got)
     except Exception as e:  # noqa: BLE001  (never worth a crash)
@@ -2064,6 +2132,10 @@ class MediaState:
         self.over = Stack()                   # the layers over the feed's or mesh's look
         self.scene_over = Stack()             # the layers over a procedural scene
         self.scene_id: str | None = None
+        self.scene: lookmeta.LookMeta | None = None     # the user's own, if it can be drawn
+        self.scene_params: dict = {}
+        self.scene_file: tuple | None = None  # its file, drawn or not (look_file)
+        self.scene_broken: dict[tuple, str] = {}        # those that can't, and why
         # Renders and snapshots wait for each frame, so that the same --time gives the same picture.
         self.sync = bool(getattr(app.args, "render", None) or getattr(app.args, "snapshot", None))
 
@@ -2095,11 +2167,37 @@ class MediaState:
         self.over.failed(layers, why)
 
     def scene_want(self, scene: str | None, given=None, params: dict | None = None) -> None:
-        """Ask for the layers over a scene, or None if none is shown. They fade if it stays."""
+        """Ask for a scene of the user's own and for the layers over any. None if no scene is shown.
+
+        The layers fade if the scene stays.
+        """
         base = lookmeta.scene_base(scene) if scene else None
+        mine = base if base is not None and base.role == "scene" else None
+        self.scene, self.scene_file = mine, look_file(mine) if mine is not None else None
+        self.scene_params = lookmeta.clean(mine, (params or {}).get(mine.id)) if mine is not None else {}
+        if self.scene_file in self.scene_broken:
+            self.scene = None
+        elif mine is not None and mine.error:
+            self.scene_failed(f"{mine.name} couldn't be drawn. {lookmeta.fault(mine)}")
         cut = base is None or self.scene_id is None or self.held
         self.scene_id = scene
         self.scene_over.want("scene", base, given if base is not None else [], params, cut)
+
+    def scene_failed(self, why: str) -> None:
+        """Give up on the user's own scene until its file changes. Rain is drawn, and it's said once."""
+        self.scene, self.scene_broken[self.scene_file] = None, why
+        if ("scene", why) not in self.told and not self.sync:
+            self.told.add(("scene", why))
+            notify("Your scene couldn't be drawn", f"{why}\nShowing Rain · Spectrum for now.")
+
+    @property
+    def scene_error(self) -> str:
+        return self.scene_broken.get(self.scene_file, "")
+
+    def scene_motion(self) -> str:
+        """Return how the user's own scene moves: "none" or "always"."""
+        moves = self.scene is not None and (self.scene.motion != "none" or self.music() and lookmeta.react(self.scene, self.scene_params) > 0)
+        return "always" if moves or self.scene_over.moving(self.music()) else "none"
 
     def look_failed(self, look: lookmeta.LookMeta, why: str) -> None:
         self.broken.add(look_file(look))

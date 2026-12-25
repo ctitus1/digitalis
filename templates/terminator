@@ -1,4 +1,4 @@
-# DIGITALIS generated, mode {{mode}}. Edit templates/terminator in the repo, then `digitalis theme reload`.
+# DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/terminator in ~/.config/digitalis/templates, then `digitalis theme reload`.
 # One process holds every Terminator window. A mode switch makes it read this again over D-Bus
 # (terminator_reload in lib/digitalis/switch.py). The keys are Terminator's own defaults:
 # Ctrl+Shift+O / E split, Alt+arrows move, Ctrl+Shift+W close, Ctrl+Shift+T tab, Ctrl+Shift+F find.

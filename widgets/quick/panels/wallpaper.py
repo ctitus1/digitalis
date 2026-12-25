@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import gi
@@ -44,6 +45,15 @@ STILL = (128, 80)                             # with its 1 px edge, a quarter of
 STILLS = REPO / "widgets" / "wall" / "stills"
 
 
+def picture_of(sid: str) -> Path:
+    """Return the file of a scene's picture. For one of the user's own, that is in the cache once it's drawn."""
+    if (mine := labels.own_scene(sid)) is None:
+        return STILLS / f"{sid}.webp"
+    wall_library()                              # puts widgets/wall on the path
+    import own
+    return own.picture(mine)
+
+
 def still(sid: str) -> tuple[int, int, GLib.Bytes]:
     """Return a scene's picture at twice its size on screen: width, height, pixels.
 
@@ -52,7 +62,7 @@ def still(sid: str) -> tuple[int, int, GLib.Bytes]:
     """
     gi.require_version("GdkPixbuf", "2.0")
     from gi.repository import GdkPixbuf
-    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(STILLS / f"{sid}.webp"), 2 * STILL[0], 2 * STILL[1], False)
+    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(picture_of(sid)), 2 * STILL[0], 2 * STILL[1], False)
     if pb.get_has_alpha():
         raise ValueError("a picture with alpha")
     w, h, step, px = pb.get_width(), pb.get_height(), pb.get_rowstride(), pb.get_pixels()
@@ -92,30 +102,47 @@ class SceneTiles(Gtk.Grid, Lit):
     def __init__(self, pick):
         super().__init__(column_spacing=6, row_spacing=8, column_homogeneous=True)
         self.add_css_class("quick-scenes")
-        self.chips, self.asked = {}, False
-        names = [v for _s, _f, v in labels.SCENES]
-        for i, (sid, family, variant) in enumerate(labels.SCENES):
+        self.chips, self.asked, self.pick, self.own = {}, False, pick, None
+        self.fill()
+
+    def fill(self) -> None:
+        """Lay out the tiles again if the user's own scenes have changed."""
+        own = [(sid, m.name, m.mtime) for sid, m in labels.lookmeta().scenes().items() if not m.error] if labels.own_scene_ids() else []
+        if own == self.own:
+            return
+        self.own, self.asked = own, False
+        for b in self.chips.values():
+            self.remove(b)
+        pick, scenes = self.pick, [*labels.SCENES, *((sid, "", name) for sid, name, _t in own)]
+        names = [v for _s, _f, v in scenes]
+        for i, (sid, family, variant) in enumerate(scenes):
             tile = box(True, 3)
             tile.append(Still(*STILL))
             tile.append(lbl((variant if names.count(variant) == 1 else f"{family} {variant}").upper(), "name", 0.5))
             b = press(tile, lambda s=sid: pick(s), "quick-scene")
-            name_it(b, f"{family}{SEP}{variant}")
+            name_it(b, f"{family}{SEP}{variant}" if family else variant)
             self.chips[sid] = b
             self.attach(b, i % 4, i // 4, 1, 1)
 
     def load(self) -> None:
         """Read the pictures once, as DISPLAY first opens, on a thread. Takes about 60 ms."""
+        self.fill()
         if self.asked:
             return
         self.asked = True
+        own = self.own
 
         def there(got) -> None:
-            for sid, (w, h, px) in got.items() if isinstance(got, dict) else ():
+            for sid, (w, h, px) in got.items() if isinstance(got, dict) and own == self.own else ():
                 self.chips[sid].get_child().get_first_child().picture(Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8, px, w * 3))
 
         def all_of_them() -> dict:
             out = {}
-            for sid in self.chips:
+            if own:
+                wall_library()
+                import own as mine
+                mine.draw_pictures()
+            for sid in list(self.chips):
                 try:
                     out[sid] = still(sid)
                 except (GLib.Error, ValueError) as e:

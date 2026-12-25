@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import signal
 import subprocess
 import sys
+import threading
 import time
+from pathlib import Path
 
-from .base import RUN, SELF, Fail, usage
+from .base import CONF, RUN, SELF, Fail, usage
 from .proc import (
     copies, gone, in_session, notify, pids_named, running_pid, sh, single_instance, spawn, stop_all, terminal,
 )
@@ -20,11 +23,13 @@ from .residents import service
 from .looks import apply_font_rendering
 from .render import render_all
 from .switch import drift_start
-from .bar import bar_strays
+from .bar import bar_restart, bar_strays
 from .closing import CLOSE_WAIT_S, close_windows, end_windows
 
 # The restart or shutdown comes at most this many seconds after it is scheduled.
 SESSION_END_MARGIN = 6
+# How long to wait for a password or another answer.
+ASKS_S = 60.0
 SESSION_END = {"logout": None, "reboot": ["systemctl", "reboot"],
                "firmware": ["systemctl", "reboot", "--firmware-setup"], "poweroff": ["systemctl", "poweroff"]}
 
@@ -71,6 +76,70 @@ def confirm_end(how: str, rest: list[dict], timeout: float = 60.0) -> bool:
                      tag="digitalis-power", expire_ms=int(timeout * 1000), wait=timeout + 5) == "default"
 
 
+def start_entry(name: str) -> tuple[str, str]:
+    """Find what the computer can start by a part of its name, or by its number. Return (number, why not)."""
+    try:
+        r = subprocess.run(["efibootmgr"], capture_output=True, text=True, errors="replace", timeout=10, env={**os.environ, "LC_ALL": "C"})
+    except FileNotFoundError:
+        return "", "efibootmgr isn't installed. It lists what this computer can start: sudo apt install efibootmgr."
+    except (OSError, subprocess.TimeoutExpired):
+        return "", "efibootmgr doesn't answer."
+    # Boot0000* Windows Boot Manager<Tab>HD(…: a star is on an entry that is switched on.
+    there = {m[1]: m[2].strip() for m in re.finditer(r"^Boot([0-9A-F]{4})\*? ([^\t\n]*)", r.stdout, re.M)}
+    if r.returncode or not there:
+        return "", "This computer's firmware has no list of systems to start. It may start in the old BIOS way."
+    if name.upper() in there:
+        return name.upper(), ""
+    found = [n for n, label in there.items() if name.casefold() in label.casefold()]
+    if len(found) == 1:
+        return found[0], ""
+    if not found:
+        return "", f"Nothing called {name} can be started here. There is {and_list(list(dict.fromkeys(there.values())))}."
+    return "", f"More than one is called {name}: {and_list([f'{there[n]} ({n})' for n in found])}. Use the number."
+
+
+def run_first(cmd: list[str], say) -> str:
+    """Run what has to work before the session ends, such as a choice for the next start. Return "" if it did, else why not.
+
+    It may ask for a password, so it comes while every window is still open, and it has ASKS_S for
+    an answer. Then it is ended, and the prompt closes. What it says last is the reason.
+    """
+    say(f"first: {' '.join(cmd)}")
+    name, said = os.path.basename(cmd[0]), []
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+    except OSError as e:
+        return f"{name} can't be started: {e.strerror}."
+
+    def listen() -> None:
+        for ln in p.stderr:
+            if ln.strip():
+                said.append(ln.strip())
+                say(f"{name}: {ln.strip()}")
+    ear = threading.Thread(target=listen, daemon=True)
+    ear.start()
+    for _ in range(2):
+        try:
+            code = p.wait(ASKS_S)
+        except subprocess.TimeoutExpired:
+            # pkexec can be ended while it waits for the password. After that it is root's: let it finish.
+            with contextlib.suppress(PermissionError, ProcessLookupError):
+                os.killpg(p.pid, signal.SIGTERM)
+                return f"{name} had no answer in {ASKS_S:g} seconds."
+            continue
+        say(f"it ended with {code}")
+        if code == 0:
+            return ""
+        ear.join(1)                                  # something it left behind may hold the pipe open
+        # pkexec's own status, also when a script ends with it. A shell has the same two for a program it can't run.
+        if code in (126, 127) and (any("as another user" in ln for ln in said) or not said and (code == 126 or name == "pkexec")):
+            return "The password wasn't given."
+        why = re.sub(r"^(line )?\d+: ", "", said[-1].removeprefix(f"{cmd[0]}: ")) if said else ""      # a shell puts the script first
+        why = why if len(why) <= 200 else why[:199] + "…"
+        return f"{name}: {why}{'' if why[-1] in '.!?…' else '.'}" if why else f"{name} failed (status {code})."
+    return f"{name} doesn't end."
+
+
 def stop_residents() -> None:
     """End what services.py lists, supervisors first, because they would start the rest again.
 
@@ -98,26 +167,60 @@ def stop_residents() -> None:
             os.kill(pid, signal.SIGTERM)
 
 
-def session_end(how: str) -> None:
+def compositor() -> list[int]:
+    """Return the PIDs of this session's Hyprland, of its watchdog and of its Xwayland, in the order to end them.
+
+    Another Hyprland of the user's, a nested one for example, isn't among them.
+    """
+    try:
+        lock = Path(os.environ["XDG_RUNTIME_DIR"], "hypr", os.environ["HYPRLAND_INSTANCE_SIGNATURE"], "hyprland.lock")
+        pid = int(lock.read_text().split()[0])
+        if Path(f"/proc/{pid}/comm").read_text().strip() != "Hyprland":
+            return []                                # an old lock: the PID is another program's
+        parent = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        watched = Path(f"/proc/{parent}/comm").read_text().strip() == "start-hyprland"
+        below = [int(p) for f in Path(f"/proc/{pid}/task").glob("*/children") for p in f.read_text().split()]
+    except (OSError, KeyError, ValueError, IndexError):
+        return []
+    xwayland = []
+    for p in below:
+        with contextlib.suppress(OSError):
+            if Path(f"/proc/{p}/comm").read_text().strip() == "Xwayland":
+                xwayland.append(p)
+    return [*([parent] if watched else []), *xwayland, pid]
+
+
+def session_end(how: str, first: list[str] | None = None, into: str = "") -> None:
     """Log out, restart or shut down.
 
-    Every window closes before Hyprland exits, and Hyprland exits before the computer restarts. In
-    any other order Hyprland 0.53 or its watchdog crashes: docs/decisions/0007-end-of-session.md
-    docs/develop/architecture.md#the-end-of-the-session has the steps.
+    `first` is a command to run before anything closes, and `into` what the computer starts next, just
+    once. If either fails, the session stays as it is.
+    Every window closes before Hyprland exits, and Hyprland exits before the computer restarts, or
+    one of them crashes: docs/decisions/0007-end-of-session.md. The steps are in
+    docs/develop/architecture.md#the-end-of-the-session.
 
-    The first call only starts a process for it. The session goes on if the user doesn't confirm, if
-    Hyprland doesn't answer, or if systemd refuses.
+    The first call only starts a process for it. The session goes on if anyone says no.
     """
     if how not in SESSION_END:
         usage("session end")
     if os.environ.get("DIGITALIS_SESSION_END") != how:
         # Go on in a process of its own: the terminal or menu that asked is about to close.
         RUN.mkdir(parents=True, exist_ok=True)
-        spawn(sys.executable, SELF, "session", "end", how, env={"DIGITALIS_SESSION_END": how}, log=RUN / "session-end.log")
+        spawn(sys.executable, SELF, "session", "end", how, *(["--into", into] if into else ()), *(["--", *first] if first else ()), env={"DIGITALIS_SESSION_END": how}, log=RUN / "session-end.log")
         return
     if not single_instance("session-end"):
+        notify("The session is already ending", "It goes on when you've answered: a password, or an app that asks about unsaved work.",
+               tag="digitalis-power", subject="Power")
         return
     say = lambda text: print(f"{time.strftime('%H:%M:%S')} {text}", file=sys.stderr, flush=True)
+    why = ""
+    if into:
+        number, why = start_entry(into)
+        first = ["pkexec", "efibootmgr", "--quiet", "--bootnext", number]
+    if first and (why := why or run_first(first, say)):
+        say(f"{why} The session stays")
+        notify("Nothing was closed", f"{why} Your session stays open.", urgency="critical", tag="digitalis-power", subject="Power")
+        return
     say(f"{how}: closing the windows")
     with contextlib.suppress(OSError):
         hypr_ipc("keyword animations:enabled 0")     # or a closed window lives until its fade ends
@@ -136,6 +239,8 @@ def session_end(how: str) -> None:
         if not confirm_end(how, rest):
             say("not confirmed: the session stays")
             hyprctl("reload")                        # turns the animations on again
+            if first:
+                notify("Your session stays open", f"{os.path.basename(first[0])} had run already, so what it set stays set.", tag="digitalis-power", subject="Power")
             return
         if rest := end_windows(rest):
             say("would not end: " + ", ".join(sorted({str(c.get("class")) for c in rest})))
@@ -146,8 +251,11 @@ def session_end(how: str) -> None:
         # the session while Hyprland runs, start-hyprland crashes. So schedule the restart, end
         # Hyprland, and then run the command again without a delay, which replaces the schedule. If
         # something blocks the restart, systemd refuses here, before anything has ended.
-        r = subprocess.run([*cmd, f"--when=+{SESSION_END_MARGIN}s"], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        try:
+            r = subprocess.run([*cmd, f"--when=+{SESSION_END_MARGIN}s"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=ASKS_S)
+        except subprocess.TimeoutExpired:        # it asked for a password: somebody else is logged in
+            r = subprocess.CompletedProcess(cmd, 1, "", "no answer")
         if r.returncode:
             say(f"{' '.join(cmd)}: {r.stderr.strip()}")
             if how == "firmware":            # systemctl sets the firmware's flag before it asks
@@ -161,17 +269,25 @@ def session_end(how: str) -> None:
         say(f"{' '.join(cmd)} in {SESSION_END_MARGIN} s at the latest")
     say("stopping the session's daemons")
     stop_residents()
-    sh("systemctl", "--user", "stop", "xdg-desktop-portal-hyprland.service", timeout=5)
-    # Otherwise the next login's units get these, and the portal starts against a dead socket.
+    sh("systemctl", "--user", "stop", *(f"xdg-desktop-portal{x}.service" for x in ("", "-hyprland", "-gtk", "-gnome")), timeout=5)
+    # They outlive the session. In the next one, GNOME's too, each app would wait 25 s for every answer.
+    # The next login's units would also get these variables, and the portal would start against a dead socket.
     sh("systemctl", "--user", "unset-environment", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", timeout=5)
     say("exit")
-    compositor = [p for ps in pids_named("Hyprland", "start-hyprland").values() for p in ps if in_session(p)]
-    dispatch("exit")
+    pids = compositor()
+    # WORKAROUND(aquamarine 0.10, docs/decisions/0007-end-of-session.md): Hyprland crashes in its own exit handlers, and Ubuntu
+    # reports an "internal error" at the next login. Nothing is left to save or to close here, so end it. The watchdog goes first, or it
+    # would start Hyprland again. Xwayland goes before Hyprland, which starts it with -core: it would crash on the lost connection.
+    for pid in pids:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+    if not pids:
+        dispatch("exit")
     if cmd:
         end = time.monotonic() + SESSION_END_MARGIN
-        while time.monotonic() < end and not all(gone(p) for p in compositor):
+        while time.monotonic() < end and not all(gone(p) for p in pids):
             time.sleep(0.05)
-        say("Hyprland has gone" if all(gone(p) for p in compositor) else "Hyprland still there")
+        say("Hyprland has gone" if all(gone(p) for p in pids) else "Hyprland still there")
         subprocess.run([*cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -194,13 +310,41 @@ def check_hyprland() -> None:
                tag="digitalis-version", subject="Hyprland")
 
 
+def drop_lost_plugins() -> None:
+    """Empty the plugins.conf of install/plugins.sh if apt has removed the plugins since.
+
+    Hyprland would otherwise cover the bar with 24 errors, for the settings of a plugin that isn't there.
+    """
+    conf = CONF / "hypr/plugins.conf"
+    try:
+        text = conf.read_text()
+    except OSError:
+        return
+    named = [line.split("=", 1)[1].strip() for line in text.splitlines() if line.startswith("plugin =")]
+    if "written by install/plugins.sh" in text and not conf.is_symlink() and not all(Path(p).exists() for p in named):
+        conf.write_text("# written by install/plugins.sh\n")
+
+
+def tell_started(changed: list[Path]) -> None:
+    """Have mako and the bar take their files, if the login has changed them.
+
+    Hyprland starts both at the same moment as `digitalis session`, so they have read the ones from before.
+    """
+    if CONF / "mako/config" in changed and pids_named("mako")["mako"]:
+        sh("makoctl", "reload")
+    if CONF / "waybar/config.jsonc" in changed:
+        bar_restart()
+
+
 def cmd_session(args: list[str]) -> None:
-    """Handle `digitalis session`, which Hyprland runs once at login, and `session end HOW`.
+    """Handle `digitalis session`, which Hyprland runs once at login, and `session end HOW [--into NAME | -- COMMAND]`.
 
     Render the files, then start the programs that stay. The order matters where a comment says so.
     """
-    if args[:1] == ["end"] and len(args) == 2:
-        return session_end(args[1])
+    if args[:1] == ["end"] and (len(args) == 2 or args[2:3] == ["--"] and len(args) > 3):
+        return session_end(args[1], args[3:])
+    if args[:3] == ["end", "reboot", "--into"] and len(args) == 4 and args[3].strip():
+        return session_end("reboot", into=args[3].strip())
     if args:
         usage("session")
     def no_perf() -> None:                       # never start in performance mode
@@ -210,12 +354,15 @@ def cmd_session(args: list[str]) -> None:
         begin(no_perf)
         # Read the mode here, under the lock: a switch that had it may have changed the mode.
         # This also writes the fragments for effects, performance mode and gaps.
-        begin(lambda: render_all(load_state(sure=True)["mode"], quiet=True))
+        changed: list[Path] = []
+        begin(lambda: render_all(load_state(sure=True)["mode"], quiet=True, wrote=changed))
+    begin(tell_started, changed)
     st = load_state()
     # For every app that Hyprland starts from now on. A reload of its config keeps them.
     for k, v in app_gpu_env().items():
         os.environ[k] = v
         hyprctl("keyword", "env", f"{k},{v}")
+    begin(drop_lost_plugins)
     hyprctl("reload")
     begin(check_hyprland)
     begin(apply_font_rendering)                  # before a GTK widget starts

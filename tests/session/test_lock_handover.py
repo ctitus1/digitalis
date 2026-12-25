@@ -1,3 +1,4 @@
+# long, covers: widgets/lock/ lib/digitalis/lock.py lib/digitalis/guard.py config/hypr/
 """One lock screen replaces another: no frame shows the desktop, and none outlives the lock."""
 import os
 import shutil

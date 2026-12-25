@@ -10,7 +10,7 @@ _Decided 2026-12-10. Seen on Hyprland 0.53.3 in Ubuntu 26.04._
 Hyprland changes its configuration and its dispatchers between minor versions, and a plugin runs only in the exact build it was compiled for.
 [Upgrading](../develop/upgrading.md#what-later-versions-change) lists what 0.54 to 0.57 change.
 
-Ubuntu packages Hyprland together with hyprbars and hyprexpo, and `apt` keeps the three in step.
+Ubuntu packages Hyprland together with its plugins, such as hyprbars for title bars, and `apt` keeps them in step.
 A newer Hyprland from elsewhere would repair several faults that Digitalis works around. In return, the plugins would have to be compiled again for every update of it, on the user's computer.
 If that fails, there are no title bars until it's repaired.
 

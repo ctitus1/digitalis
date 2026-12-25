@@ -30,6 +30,8 @@ if [[ "${1:-}" == --dry-run ]]; then
   if ((${#missing[@]})); then printf '  Would download %s to ~/.local/share/fonts/digitalis\n' "${missing[@]}"; else echo "  All three are installed"; fi
   exit 0
 fi
+# An uninstall in this session may have left them to go at its end: now, then, and not after this.
+systemctl --user stop digitalis-fonts.service 2>/dev/null || true
 dest="${XDG_DATA_HOME:-$HOME/.local/share}/fonts/digitalis"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -40,9 +42,14 @@ failed=()
 # grep stops at the first match, and SIGPIPE ends fc-list.
 have() { fc-list -q "$1"; }
 
+place() {  # place FILE...: into $dest, each one whole or not at all (a cut-off font would count as installed)
+  local f
+  for f; do cp "$f" "$dest/.part" && mv -f "$dest/.part" "$dest/$(basename "$f")" || { rm -f "$dest/.part"; return 1; }; done
+}
+
 fetch() {  # fetch URL FILE: download into $work and check it against SHA; 0 = good
   local name; name="$(basename "$2")"
-  if ! curl -fsSL --retry 2 -o "$2" "$1"; then
+  if ! curl -fsL --retry 2 --connect-timeout 10 --speed-limit 1000 --speed-time 20 -o "$2" "$1"; then
     echo "fonts.sh: $name didn't download." >&2
     return 1
   fi
@@ -57,8 +64,7 @@ if ! have "JetBrainsMono Nerd Font"; then
   mkdir -p "$work/jbm"
   if fetch "$NF_URL/JetBrainsMono.tar.xz" "$work/jbm/JetBrainsMono.tar.xz" &&
      tar -xJf "$work/jbm/JetBrainsMono.tar.xz" -C "$work/jbm" &&
-     [[ -n "$(find "$work/jbm" -name 'JetBrainsMonoNerdFont-*.ttf' -print -quit)" ]]; then
-    find "$work/jbm" -name 'JetBrainsMonoNerdFont-*.ttf' -exec cp {} "$dest/" \;
+     place "$work"/jbm/JetBrainsMonoNerdFont-*.ttf; then :
   else
     failed+=("JetBrainsMono Nerd Font")
   fi
@@ -71,8 +77,7 @@ if ! have "Symbols Nerd Font"; then
   mkdir -p "$work/sym"
   if fetch "$NF_URL/NerdFontsSymbolsOnly.tar.xz" "$work/sym/NerdFontsSymbolsOnly.tar.xz" &&
      tar -xJf "$work/sym/NerdFontsSymbolsOnly.tar.xz" -C "$work/sym" &&
-     [[ -n "$(find "$work/sym" -name SymbolsNerdFont-Regular.ttf -print -quit)" ]]; then
-    find "$work/sym" -name SymbolsNerdFont-Regular.ttf -exec cp {} "$dest/" \;
+     place "$work/sym/SymbolsNerdFont-Regular.ttf"; then :
   else
     failed+=("Symbols Nerd Font")
   fi
@@ -86,14 +91,14 @@ if ! have "Barlow Semi Condensed"; then
     fetch "$GF_URL/BarlowSemiCondensed-$w.ttf" "$work/barlow/BarlowSemiCondensed-$w.ttf" || { ok=0; break; }
   done
   # All five weights or none: the boot art and the bar ask for each by name.
-  if ((ok)); then cp "$work"/barlow/*.ttf "$dest/"; else failed+=("Barlow Semi Condensed"); fi
+  if ((ok)) && place "$work"/barlow/*.ttf; then :; else failed+=("Barlow Semi Condensed"); fi
 fi
 
 fc-cache -f "$dest" >/dev/null
 if ((${#failed[@]})); then
   list="$(printf '%s, ' "${failed[@]}")"
   echo "fonts.sh: Not installed: ${list%, }.
-  Other fonts stand in until install/fonts.sh has run again." >&2
+  Going on: other fonts stand in for them." >&2
   exit 1
 fi
 echo "  JetBrainsMono Nerd Font, Symbols Nerd Font and Barlow Semi Condensed are installed"

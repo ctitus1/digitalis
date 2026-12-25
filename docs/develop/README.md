@@ -17,10 +17,10 @@ The desktop runs from its Git checkout with nothing to build. A change is an edi
 2. Find the place. `python3 tools/docs json` answers from the code, and [Architecture](architecture.md#the-code) says what each folder is for.
    For a new reading, panel, command, effect or setting, start from its [recipe](recipes.md).
 3. Look at it. `tools/dev shot quick:audio --mode neon` takes a picture in a sealed session, away from your desktop.
-4. Prove it. `tools/check.sh quick` runs the checks and the tests of one area. [Testing](testing.md) says which test fits.
+4. Prove it. `tools/check` runs the linters and the short tests in half a minute. [Testing](testing.md) says which test fits a change.
 5. Say it. Commit [one subject at a time](writing.md#commits), and update the page that describes what you changed.
    `python3 tools/docs write` fills in what the pages take from the code.
-6. Run `tools/check.sh` without an area. It has to pass before a merge.
+6. Run `tools/check --changed` before a commit and `tools/check --full` before a merge.
 7. Merge it into `~/digitalis`, then [load it](#load-a-change).
 
 ## Load a change

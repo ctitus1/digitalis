@@ -222,7 +222,7 @@ def cmd_display(args: list[str]) -> None:
     if not args or args == ["status"]:
         d = display_settings()
         live = live_display_mode(outs)
-        print(f"{DISPLAY_NAMES[d['mode']].capitalize()} (Super+P) · resolution {d['res'] or 'default'}"
+        print(f"{DISPLAY_NAMES[d['mode']].capitalize()} · resolution {d['res'] or 'default'}"
               f" · scale {d['scale'] or 'default'}" + ("" if live in (None, d["mode"]) else f"\n  On the screens now: {DISPLAY_NAMES[live]}"))
         names = {str(o.get("id")): o["name"] for o in outs}     # mirrorOf is an ID
         for o in outs:

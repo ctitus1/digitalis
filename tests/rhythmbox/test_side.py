@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The Rhythmbox plugin's side pane (Side in templates/rhythmbox-plugin.py), with stand-ins.
 
-It needs no display and no Rhythmbox.
+It needs no Rhythmbox, but a display: GTK 3 makes no widget without one. It shows no window.
 """
 import sys
 import types
@@ -13,9 +13,13 @@ try:
     gi.require_version("Gtk", "3.0")
     gi.require_version("Peas", "1.0")
 except ValueError as e:
-    print(f"  skipped: {e}")
+    print(f"  skipped: {e} (sudo apt install gir1.2-peas-1.0)")
     sys.exit(0)
 from gi.repository import GLib, Gtk  # noqa: E402
+
+if not Gtk.init_check()[0]:
+    print("  skipped: no display, and GTK 3 makes no widget without one")
+    sys.exit(0)
 
 plugin = types.ModuleType("plugin")
 source = Path(__file__).resolve().parents[2] / "templates" / "rhythmbox-plugin.py"
@@ -81,11 +85,16 @@ while loop.iteration(False):
 assert not side.box.shown and not side.looking, "the last song left: the pane goes"
 side.model.songs = 1
 side.look()
+looks: list = []
+side.look = lambda *_a: looks.append(1)
 side.left()
 side.paned.remove = side.paned.pack2 = side.box.remove = lambda *_a: None
 side.queue, side.packing = None, ()
 side.close()                                     # turned off before that look: it doesn't come any more
-assert not side.looking and not loop.iteration(False)
+for _ in range(20):                              # GTK may have something of its own to do
+    loop.iteration(False)
+assert not side.looking and not looks
+del side.look
 side.box, side.model = Box(), Gtk.ListStore(str)
 wanted["on"] = False                             # the queue as a page of its own
 side.model.append(["a song"])

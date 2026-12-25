@@ -138,6 +138,10 @@ edges = [
 # widgets/common/labels.py, which has their names. The first mode is the default. The last one
 # there, rainbow, has no entry here: `digitalis drift` moves its hue through the spectrum and
 # builds it as a custom mode.
+# For another mode, add its table here, its line in MODES and its name to the loop in
+# config/zsh/.zshrc. Then run palette/build.py and `python3 tools/docs write`. An ID that is one of
+# GNOME's accent names (ADW_ACCENTS in palette/gtktheme.py) gives it that accent.
+# tests/core/test_modes.py names every place that lacks a mode.
 [mode.orange]
 glyph        = "◢"
 anchor       = "#ff8200"   # Flipper orange

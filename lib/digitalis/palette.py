@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 from .base import CURRENT, REPO, Fail
-from .state import BUILTIN_MODES, DRIFT_MODE, load_state, load_themes
+from .state import BUILTIN_MODES, DRIFT_MODE, load_state, load_themes, own_colour
 
 from common.labels import MODE_NAMES, mode_name      # base puts widgets/ on sys.path
 
@@ -61,8 +61,8 @@ def load_palette(sure: bool = False) -> dict:
     pb = palette_builder()
     pal["mode"][DRIFT_MODE] = {**pb.custom_mode(DRIFT_MODE, th["rainbow"]), "label": MODE_NAMES[DRIFT_MODE], "drift": True}
     for name, v in th["saved"].items():
-        pal["mode"][name] = pb.custom_mode(name, v["hue"])
-    pal["mode"]["custom"] = pb.custom_mode("custom", th["hue"])
+        pal["mode"][name] = pb.custom_mode(name, **v)
+    pal["mode"]["custom"] = pb.custom_mode("custom", **own_colour(th))
     return pal
 
 

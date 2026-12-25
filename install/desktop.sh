@@ -56,6 +56,13 @@ folder() {  # folder <id> <path> <icon> <keywords>
   [[ -d "$p" && "$p" != "$HOME" ]] || return 0
   entry "folder-$1" "$(basename "$p")" "$3" "nautilus --new-window \"$p\"" "folder;directory;$4" "${p/#$HOME/\~} in Files"
 }
+# A session creates these folders and names them in its language at its first login. This may run
+# before that, over ssh for one, and would then name them in English for good.
+user_dirs="${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs"
+if ((!DRY)); then xdg-user-dirs-update 2>/dev/null || true
+elif [[ ! -e "$user_dirs.dirs" ]]; then
+  echo "  Would have Ubuntu make Downloads, Documents and the like, and note them in ${user_dirs/#$HOME/\~}.dirs and ${user_dirs/#$HOME/\~}.locale"
+fi
 xdir() { xdg-user-dir "$1" 2>/dev/null || true; }
 folder downloads  "$(xdir DOWNLOAD)"  folder-download  "download;"
 folder documents  "$(xdir DOCUMENTS)" folder-documents "docs;"

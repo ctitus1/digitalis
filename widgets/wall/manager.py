@@ -35,6 +35,8 @@ gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 import library as L  # noqa: E402
+import lookmeta  # noqa: E402
+import own  # noqa: E402
 from manage.base import (  # noqa: E402
     APPLY_MS, APP_ID, CONF, CSS, DROP_ACTIONS, FADE, FX_COLS, GLYPH, KIND_TAB, LIST_W, MEDIA, NARROW, PARAM_HZ,
     PREVIEW_MS, REELS_W, SCENE_W, SEP, SIDE_W, STATE, STRIP_FPS, TABS, TAB_ARGS,
@@ -77,6 +79,8 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         self.lib: dict = {"clips": {}, "models": {}, "reels": {}}
         self.st = clean(None)
         self.keys: dict = {}
+        self.own_sig: tuple = ()                # the user's own effects, layers and scenes, as last checked
+        self.own_faults: dict[Path, str] = {}   # those that can't be drawn, and why
         self.tab = "scenes"
         self.tiles: dict[str, dict[str, Gtk.Widget]] = {t: {} for t, _k in TABS}
         self.edit: dict | None = None            # the picked item, as the panes have it
@@ -466,10 +470,13 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                 keys.append((s.st_mtime_ns, s.st_size))
             except OSError:
                 keys.append(None)
-        keys.append(int(time.time() // 30))
+        keys += [int(time.time() // 30), sig := own.signature()]
         if keys == self.keys.get("all") and not first:
             return
         self.keys["all"] = keys
+        if sig != self.own_sig:
+            self.own_sig = sig
+            bg(lambda: (own.check()[0], own.draw_pictures())[0], lambda faults: self.own_checked(sig, faults))
         was, before = self.lib, self.trouble
         try:
             self.lib = L.load()
@@ -498,6 +505,19 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
             self.sync_selection()
         self.update_undo()
 
+    def own_checked(self, sig: tuple, faults) -> None:
+        """Take what own.check() found in the files as `sig` has them, and show the new pictures."""
+        if self.win is None or sig != self.own_sig or not isinstance(faults, list):
+            return
+        self.own_faults = {f.path: str(f) for f in faults}
+        self.reload(first=True)
+
+    def wrong(self, meta) -> str:
+        """Return why an effect, a layer or a scene can't be drawn: its header, or own.check()'s answer. '' if it can."""
+        if meta is None:
+            return ""
+        return self.own_faults.get(meta.path, "") or str(lookmeta.fault(meta) or "")
+
     def insp_busy(self) -> bool:
         """Return whether a slider or a text field in the settings is in use: don't rebuild it."""
         f = self.win.get_focus() if self.win else None
@@ -511,7 +531,7 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         return bool(self.commit_due or self.committing or self.preview_due or self.param_due or self.insp_busy())
 
     def counts(self) -> None:
-        n = {"scenes": len(labels.SCENES), "feeds": len(self.lib.get("clips", {})),
+        n = {"scenes": len(labels.scene_ids()), "feeds": len(self.lib.get("clips", {})),
              "meshes": len(self.lib.get("models", {})), "reels": len(self.lib.get("reels", {}))}
         for t, (_b, c) in self.tab_btns.items():
             c.set_text("–" if self.trouble and t in MEDIA and not n[t] else f"{n[t]:,}")
@@ -534,6 +554,12 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         if out.get("kind") == "scene" and L.layers("scene"):
             out.setdefault("layers", [])
             out.setdefault("params", {})
+        if not why and self.own_faults:
+            kind = out.get("kind")
+            over = L.layers(kind)
+            for m in (labels.own_scene(out["scene"]) if kind == "scene" else L.looks(kind).get(out.get("look")),
+                      *(over.get(x) for x in out.get("layers") or ())):
+                why = why or self.wrong(m)
         return out, why.partition("\n")[0]          # the command below it is for a terminal
 
     def applied(self) -> dict | None:
@@ -607,10 +633,14 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
 
     def made(self, kind: str, key: str) -> str | None:
         """Return the token of the import that an entry's pictures are of (library.import_of)."""
+        if kind == "scene":
+            return getattr(labels.own_scene(key), "mtime", None)
         return L.import_of(self.entry(kind, key))
 
     def playable(self, kind: str, key: str | None) -> bool:
-        return bool(key) and key != "+add" and (kind == "scene" or self.entry(kind, key).get("state", "ready") == "ready")
+        if kind == "scene":
+            return bool(key) and not self.wrong(labels.own_scene(key))
+        return bool(key) and key != "+add" and self.entry(kind, key).get("state", "ready") == "ready"
 
     def fill_tiles(self) -> None:
         cur = labels.state_item(self.st)
@@ -620,7 +650,7 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                 continue
             fb = self.grids[t]
             have = self.tiles[t]
-            rows = ([(sid, {"fam": fam, "var": var}) for sid, fam, var in labels.SCENES] if kind == "scene"
+            rows = ([(sid, {"fam": fam, "var": var}) for sid, fam, var in labels.scenes()] if kind == "scene"
                     else self.entries(kind))
             want = {k for k, _e in rows} | ({"+add"} if kind != "scene" else set())
             for k in [k for k in have if k not in want]:
@@ -638,7 +668,11 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                 current = on and ((kind == "scene" and cur.get("kind") == "scene" and cur.get("scene") == k) or
                                   (cur.get("kind") == kind and cur.get("clip" if kind == "feed" else "model") == k))
                 if kind == "scene":
-                    tile.fill(e["fam"], e["var"], "", current=current)
+                    mine = labels.own_scene(k)
+                    err = self.wrong(mine)
+                    tile.fill(e["fam"], e["var"], "", "error" if err else "ready", err=err, current=current)
+                    if mine is not None and (tile.pic.tex is None or tile.made != self.made(kind, k)):
+                        self.load_picture(tile, kind, k, e)
                 else:
                     st = e.get("state", "ready")
                     tile.fill("", e.get("name") or k, self.tile_meta(kind, e), st, e.get("stage", ""),

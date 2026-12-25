@@ -12,8 +12,10 @@ from common import hypr
 from manage.base import FOOT_GAP, PEEK_MS, box, btn, clear, lbl
 
 
-def hypr_focus() -> None:
+def hypr_focus(take: bool = False) -> None:
     """Give this window the keyboard if no window has it, and leave the pointer where it is.
+
+    `take` is for after a dialog of this window's own: Hyprland gives the keyboard to the window before it, so take it from there.
 
     Hyprland itself has to do it: an inactive window may not ask through Wayland. Nothing happens if
     another workspace is in view by then. A thread asks up to five times within about 0.8 s.
@@ -26,7 +28,7 @@ def hypr_focus() -> None:
                 active, space, clients, warps = hypr.answers(
                     "activewindow", "activeworkspace", "clients", "getoption cursor:no_warps")
                 here = any(c.get("pid") == os.getpid() and c["workspace"]["id"] == space["id"] for c in clients)
-                if not active.get("address") and here:
+                if active.get("pid") != os.getpid() and (take or not active.get("address")) and here:
                     hypr.batch("keyword cursor:no_warps 1", f"dispatch focuswindow pid:{os.getpid()}",
                                f"keyword cursor:no_warps {int(warps.get('int', 0))}")
                     return

@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from .base import RUN, write_atomic
+from .base import HOME, RUN, write_atomic
 from .services import SERVICE, SUPERVISORS
 
 from common.env import WIDGET_ONLY       # base puts widgets/ on sys.path
@@ -116,7 +116,30 @@ def have(cmd: str) -> bool:
     return shutil.which(cmd) is not None
 
 
+# The inode of the computer's own PID namespace (PROC_PID_INIT_INO in linux/proc_ns.h).
+HOST_PIDS = 0xEFFFFFFC
+
+
+def elsewhere() -> bool:
+    """Return whether this is a try in another home, beside the account's own desktop.
+
+    HOME or XDG_RUNTIME_DIR isn't the account's then, but the processes to be found by name are.
+    None of them may be signalled. A sandbox with processes of its own is a desktop of its own.
+    """
+    import pwd
+    try:
+        if os.stat("/proc/self/ns/pid").st_ino != HOST_PIDS:
+            return False
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except (OSError, KeyError):
+        return False
+    run, real = os.environ.get("XDG_RUNTIME_DIR"), f"/run/user/{os.getuid()}"
+    return os.path.realpath(HOME) != os.path.realpath(home) or bool(run) and os.path.isdir(real) and os.path.realpath(run) != real
+
+
 def signal_proc(name: str, sig: int) -> None:
+    if elsewhere():
+        return
     sh("pkill", f"-{sig}", "-x", name)
 
 
@@ -125,6 +148,8 @@ def pids_of(name: str) -> list[int]:
 
     A desktop under test in a sandbox has its own Waybar and Hyprland. Its processes don't count.
     """
+    if elsewhere():
+        return []
     r = sh("pgrep", "-u", str(os.getuid()), "-x", name, capture=True)
     return [int(x) for x in r.stdout.split() if x.isdigit() and in_session(int(x))] if r else []
 
@@ -141,9 +166,11 @@ def pids_named(*names: str) -> dict[str, list[int]]:
     """Return the user's process IDs for several names, from one pass over /proc (about 2 ms).
 
     Each pgrep or pkill takes 3 to 5 ms, and a mode switch signals six programs. Sandboxed processes
-    are included.
+    are included, and in a try elsewhere() there are none.
     """
     found: dict[str, list[int]] = {n: [] for n in names}
+    if elsewhere():
+        return found
     uid = os.getuid()
     for p in os.listdir("/proc"):
         if p.isdigit():
@@ -160,13 +187,13 @@ def pids_named(*names: str) -> dict[str, list[int]]:
 
 
 def signal_pids(pids: list[int], sig: int) -> None:
-    """Signal other programs. SIGUSR1 and SIGUSR2 go only to those that are ready for them.
+    """Signal other programs. SIGUSR1, SIGUSR2 and SIGHUP go only to those that are ready for them.
 
     They end a process that doesn't catch, ignore or block them. A program sets its handler up to
     0.5 s after it starts, and reads its colours by itself then.
     """
     for pid in pids:
-        if sig in (signal.SIGUSR1, signal.SIGUSR2) and not catches(pid, sig, blocked=True):
+        if sig in (signal.SIGUSR1, signal.SIGUSR2, signal.SIGHUP) and not catches(pid, sig, blocked=True):
             continue
         try:
             os.kill(pid, sig)
@@ -194,6 +221,8 @@ def notify(title: str, body: str = "", icon: str = "", urgency: str = "normal",
            tag: str = "digitalis", subject: str = "") -> None:
     """Show a notification. templates/mako knows these cards by their desktop-entry hint.
 
+    With a body it asks for the time to read it, which counts unless the user has set a time.
+
     Args:
         subject: The heading, such as "Battery". The title needn't repeat it.
         tag: A new card replaces the last one with the same tag, if that had the same subject.
@@ -202,9 +231,9 @@ def notify(title: str, body: str = "", icon: str = "", urgency: str = "normal",
             "-h", f"string:x-canonical-private-synchronous:{tag}"]
     if icon:
         args += ["-i", icon]
-    # Time to read a sentence or two: 60 ms a character. mako's default for these cards is 2.4 s.
     if body and urgency != "critical":
-        args += ["-t", str(min(12000, max(2400, 60 * len(title + body))))]
+        from common.cards import reading_time    # late: few commands say anything
+        args += ["-t", str(reading_time(title + body))]
     sh(*args, title, body)
 
 
@@ -295,7 +324,7 @@ def script_pids(name: str, arg: str) -> list[int]:
     For a program without a PID file of its own. The lock screen's names its supervisor.
     """
     out = []
-    for p in os.listdir("/proc"):
+    for p in () if elsewhere() else os.listdir("/proc"):
         if p.isdigit() and int(p) != os.getpid():
             try:
                 if os.stat(f"/proc/{p}").st_uid != os.getuid():

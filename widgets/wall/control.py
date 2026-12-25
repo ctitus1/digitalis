@@ -149,7 +149,7 @@ class Control:
             m = a.gl.media if a.gl else None
             p = m.prof if m is not None and m.prof is not None and self.view() in MEDIA else a.prof
             if p is not None:
-                report[a.connector or "screen"] = p.report()
+                report[a.connector or "screen"] = {**p.report(), "size": list(getattr(a, "vp_seen", ()))}
         for conn, _end in due:
             self._ctl_send(conn, {"bench": report, "status": self.status()})
         if not self.bench_replies:
@@ -171,7 +171,7 @@ class Control:
                 "look": self.media.look.id if st and self.media.look else "",
                 "layers": [m.id for m in (self.media.layers if st else self.media.scene_over.layers)]
                 if self.media is not None else [],
-                "error": (self.media.error if self.media is not None else "") or "",
+                "error": (self.media.error or self.media.scene_error if self.media is not None else "") or "",
                 "ready": self.view() not in MEDIA or self.media_ready(),
                 "reel": {"id": self.reel.id, "index": self.reel.index, "of": len(self.reel.items),
                          "t": round(self.reel.t, 2)} if self.reel is not None else None}

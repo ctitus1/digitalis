@@ -3,6 +3,15 @@
 Digitalis is a desktop for Ubuntu 26.04: Hyprland's configuration, a set of GTK 4 widgets and a command, `digitalis`, that ties them together.
 It runs from its Git checkout. Nothing is built or installed with pip, and the code uses Ubuntu's Python and packages only.
 
+## Whose change is it?
+
+- **For one person's desktop**, such as a shortcut, a colour, the clock, notifications, a menu row or an app that should follow the mode: it goes in
+  their own files, never in a tracked one, or their next update stops. `docs/reference/files.md` lists the files. Skill: `customize-digitalis`.
+- **For everybody**, or if there's no such place: change the code. Skill: `change-digitalis`.
+- Something is broken, or an update is due: `fix-digitalis`. A wallpaper, an effect or a layer: `make-a-wallpaper`.
+
+The skills are in `.agents/skills/`, each a page of steps in `SKILL.md`. Read the one that fits, if your program doesn't load them by itself.
+
 ## The checkout may be the running desktop
 
 - `~/digitalis` is normally the desktop someone is using. Saving a file there can change it at once. Work in a second checkout or a worktree.
@@ -35,13 +44,12 @@ digitalis doctor --json                  # what is wrong with it, each with the 
 
 ```sh
 tools/dev shot quick:audio --mode neon   # a picture of a panel, from a sealed session with made-up readings
-tools/dev shot hud menu wall:rain        # several at once
-tools/dev shot bar --set kbd_on=false    # with a setting of state.json
-tools/dev shot effect:halftone           # a wallpaper effect or layer, on a model and on a video
-tools/dev run overview                   # one widget in a compositor of its own, with its log
-python3 tests/session/test_start.py      # a login in a sealed session: what doesn't start or open, and what it logged
-tools/check.sh quick docs                # lint and the tests of some areas
-tools/check.sh                           # everything. Needed before a merge
+tools/dev shot bar --hover TEMP          # menus, notifications, effects, scenes, the bar at several widths: tools/dev --help
+tools/dev try --keys super+t             # a person's own files in a sealed session: what each key did, what can't be read
+tools/dev box 'COMMAND'                  # any command or script there. Don't write a rig
+tools/check                              # after each edit: lint, docs and every short test, in half a minute
+tools/check --changed                    # before a commit: also the long tests that cover what you changed
+tools/check --full                       # before a merge: everything. --vm: a new Ubuntu, from the installer to the uninstaller
 tools/dev reload                         # after a merge, from the running checkout: restart what still runs older code
 ```
 

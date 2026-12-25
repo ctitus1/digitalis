@@ -124,6 +124,69 @@ def test_the_order_and_that_it_fits() -> None:
     assert quiet < watcher(1600).plan("eDP-1", 1600, 150)[0]
 
 
+def test_a_wider_clock_takes_its_room() -> None:
+    """On a bar that hasn't been asked yet, and in what is free without asking."""
+    want("title")
+    for width in range(1000, 2100, 20):
+        assert tabs.Watcher(missing=set, extra=60).plan("eDP-1", width + 60, 150) == tabs.Watcher(missing=set).plan("eDP-1", width, 150)
+    tight = []
+    for extra in (0, 60):
+        w = tabs.Watcher(write=lambda *_a: None, missing=set, extra=extra)
+        w.tabs = [{"slot": "1", "label": "01", "keys": [], "rank": 0, "class": ["ws"]}]
+        w.outs = {"eDP-1": tabs.RIGHT_MOST + tabs.LEFT_FIXED + tabs.TRANSPORT + 40.0}
+        w.space.bars = lambda: None
+        w.settle()
+        tight.append(bool(w.tight))
+    assert tight == [False, True]
+
+
+class Drawn:
+    """A bar that shows what `fit` leaves it, with its own idea of each reading's width."""
+    PX = {"kbd": 69, "brt": 71, "llm": 91, "igpu": 78, "dgpu": 90, "temp": 74, "claude": 103, "rates": 49, "system": 153, "net": 57}
+    TEXT = {"kbd": "KBD flow", "brt": "BRT 55%", "llm": "LLM qwen", "claude": "CLAUDE 42%"}
+
+    def __init__(self, width: float, missing=(), own: int = 0, side: str = "left") -> None:
+        self.w = tabs.Watcher(write=lambda _o, lines: self.lines.update(lines), missing=lambda: set(missing))
+        self.lines: dict[str, str] = {}
+        self.width, self.own, self.side = width, own, side
+        self.w.tabs = [{"slot": str(i), "label": f"{i:02d}", "keys": [], "rank": 2 * (i > 1), "class": ["ws"]} for i in range(1, 6)]
+        self.w.outs, self.w.space.bars = {"eDP-1": width}, self.bars
+
+    def out(self) -> list[str]:
+        return json.loads(self.lines.get("fit", '{"out": []}'))["out"]
+
+    def bars(self):
+        here = [k for k in self.PX if k not in self.out()]
+        texts = [(0, self.PX[k], self.TEXT[k]) for k in here if k in self.TEXT]
+        if "system" in here:
+            figures = [k for k in ("temp", "igpu", "dgpu") if k in here]
+            texts.append((0, sum(self.PX[k] for k in ("system", *figures)), "\u200b".join(["CPU 7%", "MEM 40%", *(f"{k.upper()} 9%" for k in figures)])))
+        if "net" in here:
+            texts.append((0, self.PX["net"] + (49 if "rates" in here else 0), "NET \u2193340K \u219112K" if "rates" in here else "NET on"))
+        left, mine = [(0, 114, "DIGITALIS"), (117, 27, "01"), (146, 27, "02")], [(520, self.own, tabs.OWN_MARK + "HOME 42 GiB")]
+        if self.own and "own" not in self.out():
+            (left if self.side == "left" else texts).extend(mine)
+        return [(int(self.width), 545 + sum(w for _x, w, _t in texts), left, texts)]
+
+
+def test_it_settles_at_every_width() -> None:
+    """While nothing else changes, what has given way changes no more after a few looks."""
+    want("title")
+    local = tabs.RUN / "local.json"
+    for missing in ((), ("claude", "llm", "kbd", "brt", "dgpu")):       # and what a machine is said not to have, but the bar shows
+        for own, side in ((0, "left"), (140, "left"), (140, "right"), (320, "right")):
+            local.write_text("{}\n" if own else "")
+            before = 0
+            for width in range(1920, 1100, -7):
+                bar = Drawn(width, missing, own, side)
+                said = [(bar.w.settle(ask=True), bar.out())[1] for _ in range(14)]
+                assert said[6:] == [said[6]] * 8, (width, missing, own, side, said[4:])
+                assert ("own" in said[-1]) == (own > 0 and "own" in tabs.STEPS[:len(said[-1])]) or not own, (width, said[-1])
+                assert len(said[-1]) >= before - 1, (width, said[-1], before)
+                before = len(said[-1])
+    local.unlink()
+
+
 def test_it_does_not_come_and_go() -> None:
     want("")
     w = watcher(1700)
@@ -174,6 +237,36 @@ def test_a_new_reading_is_known_everywhere() -> None:
             for state in ("", ":hover"):
                 assert f"#custom-net{state}" not in rule or f"#custom-{name}{state}" in rule, f"waybar-style.css: #custom-{name}{state} is missing beside #custom-net{state}"
     assert seen >= 2, seen
+
+
+def test_a_system_figure_is_known_everywhere() -> None:
+    """A figure of the system module (SYSTEM) has all that it needs, or this says what is missing."""
+    sys.path[:0] = [str(REPO / "lib"), str(REPO / "tests/session")]
+    from digitalis import bar_modules
+    import _reads
+    parts = {s.key: s for s in tabs.READINGS if s.of == "system"}
+    read = bar_modules.SystemFigures().read()
+    for key, label, least in bar_modules.SYSTEM:
+        assert key in _reads.READS, f"READS in tests/session/_reads.py has no {key!r}: the pictures and tests of the bar need a made-up figure"
+        if key not in ("cpu", "mem"):                                   # those two stay together, as "system"
+            assert key in parts, f'READINGS in widgets/common/tabs.py has no {key!r}, so it never gives way: Step("{key}", "{label} {least}", …, of="system")'
+            assert parts[key].word == label, f"READINGS calls {key!r} {parts[key].word}, and SYSTEM in lib/digitalis/bar_modules.py {label}"
+    assert not (more := set(read) - {key for key, *_ in bar_modules.SYSTEM}), f"SystemFigures.read() gives {more}, which SYSTEM hasn't"
+    assert not (more := set(parts) - {key for key, *_ in bar_modules.SYSTEM}), f"SYSTEM in lib/digitalis/bar_modules.py has no {more}, which READINGS has"
+
+
+def test_the_widths_are_measured() -> None:
+    sys.path.insert(0, str(REPO / "lib"))
+    from digitalis.bar_text import reading_width
+    from digitalis.palette import load_palette
+    for font in (load_palette()["fonts"]["ui"], load_palette()["fonts"]["display"]):
+        if font not in subprocess.run(["fc-match", "-f", "%{family}", font], capture_output=True, text=True).stdout:
+            print(f"  skipped: the widths, without the font {font}")
+            return
+    for step in tabs.READINGS:
+        if step.text and step.of != "net":                              # the rates are what NET has besides "on"
+            px = round(reading_width(step.text))
+            assert abs(step.px - px) <= 3, f"READINGS in widgets/common/tabs.py: {step.key} has {step.px} px, and {step.text!r} takes {px}"
 
 
 def test_two_bars_have_their_own() -> None:

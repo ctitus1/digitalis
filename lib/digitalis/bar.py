@@ -20,10 +20,12 @@ import threading
 import time
 from pathlib import Path
 
-from .base import REPO, RUN, SELF, Fail, hw, usage
+from .base import CONF, REPO, RUN, SELF, Fail, hw, usage
 from .proc import gone, have, notify, open_log, pids_of, running_pid, single_instance, spawn, stop_all, stop_proc
 from .hypr import hypr_json, in_hyprland, ipc
+from .state import load_state, theme_lock
 from .palette import load_palette, palette_builder
+from .own_parts import bar_extra, bar_own, bar_own_px, hold_bar
 from .looks import GTK_STOCK, gtk_tool, interface_now
 from .peek import REMAP_FLAG, REMAP_LIB
 from .kbd import kbd_present
@@ -33,7 +35,7 @@ from .claude import claude_present
 def bar_strays() -> list[int]:
     """Return the processes that a Waybar left behind when it crashed or was killed.
 
-    These are its modules' commands: `digitalis waybar ...`, their `playerctl --follow`, and sed.
+    These are its modules' commands: `digitalis waybar ...`, their `playerctl --follow`, and own.sh.
     A helper is a stray if only helpers stand between it and init. One run by hand has a shell
     above it, and one in use has Waybar.
     """
@@ -54,10 +56,9 @@ def bar_strays() -> list[int]:
         name, rest = os.path.basename(argv[0]), " ".join(argv[1:])
         helper = (name == "playerctl" and "--follow" in argv
                   or name == "sh" and argv[1:2] == ["-c"] and ("playerctl --follow" in rest or "digitalis waybar " in rest
-                                                               or "StatusNotifierWatcher" in rest
-                                                               or "/digitalis/local.json" in rest)
+                                                               or "StatusNotifierWatcher" in rest)
+                  or name == "sh" and argv[1:2] == [f"{REPO}/widgets/bar/own.sh"]
                   or name == "dbus-monitor" and "StatusNotifierWatcher" in rest
-                  or name == "sed" and '{"text":""}' in rest
                   or name in ("tail", "gnutail") and f"{RUN}/" in rest      # only the bar's files, not a user's own log
                   or name.startswith("python") and "waybar" in argv[2:3] and argv[1].endswith("/digitalis"))
         procs[int(p)] = (int(stat[stat.rindex(")") + 2:].split()[1]), helper)
@@ -293,8 +294,30 @@ def absent_readouts() -> set[str]:
     return gone
 
 
+def await_config(seconds: float = 15.0) -> None:
+    """Wait until the bar's config is rendered. The style and the colours are written before it.
+
+    At a first login, `digitalis session` renders it while this starts. Without its own config, Waybar
+    takes the one in /etc/xdg for as long as it runs.
+    """
+    end = time.monotonic() + seconds
+    while not (CONF / "waybar/config.jsonc").exists() and time.monotonic() < end:
+        time.sleep(0.05)
+
+
+def write_bar() -> None:
+    """Write Waybar's files again, with the user's latest changes. A failure leaves the old ones."""
+    from .render import render_all               # late: the supervisor stays, and hardly ever needs it
+    try:
+        with theme_lock():
+            render_all(load_state(sure=True)["mode"], quiet=True, only={"waybar-config.jsonc", "waybar-style.css"})
+    except Fail as e:
+        print(f"digitalis: {e}", file=sys.stderr, flush=True)
+
+
 def bar_restart() -> None:
     """End the supervisor, then its Waybar, and start both again without waiting for them."""
+    write_bar()
     stop_all("bar")
     for pid in pids_of("waybar"):
         stop_proc(pid)
@@ -324,7 +347,10 @@ def cmd_bar(args: list[str]) -> None:
     try:
         sys.path.insert(0, str(REPO / "widgets"))
         from common import tabs
-        tabs.watch(load_palette()["fonts"]["display"], absent_readouts)
+        fonts = load_palette()["fonts"]
+        if bar_own() and not (CONF / "waybar/config.jsonc").exists():
+            write_bar()                          # never rendered yet, and the widths are in that file
+        tabs.watch(fonts["display"], absent_readouts, bar_extra(f"{fonts['ui']} 13px"), bar_own_px())
     except Exception as e:  # noqa: BLE001 - a bar without tabs is still a bar
         print(f"digitalis: The bar's workspace tabs didn't start.\n  {e}", file=sys.stderr)
     ended = threading.Event()
@@ -350,6 +376,7 @@ def cmd_bar(args: list[str]) -> None:
                 if theme:
                     env["DIGITALIS_GTK_THEME"] = theme
             REMAP_FLAG.unlink(missing_ok=True)
+            await_config()
             try:
                 with open(RUN / "waybar.log", "w") as log:
                     bar = subprocess.Popen(["waybar"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, env=env)
@@ -359,6 +386,10 @@ def cmd_bar(args: list[str]) -> None:
                 quick, why = 5, f"{e.strerror or e}."        # say so, and don't retry in a tight loop
         quick = quick + 1 if time.monotonic() - t0 < 10 and not ended.is_set() else 0
         ended.clear()
+        if quick == 2 and hold_bar():
+            write_bar()
+            notify("The bar runs without your changes", "It ended twice with them. digitalis doctor\nnames the file, and waybar.log the reason.",
+                   tag="digitalis-bar", subject="Bar")
         if quick >= 5:
             # The session's watch starts this supervisor again, after longer and longer pauses
             # (RESIDENT_AGAIN in watch.py).

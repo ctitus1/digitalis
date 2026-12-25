@@ -5,6 +5,86 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+**Updating from 0.2.1**
+
+Run `git pull` in your Digitalis folder and then `install/install.sh`. It asks for your password. Log out and back in to start the updated desktop. From
+then on, `digitalis update` does all of that. If your `local.conf` unbinds a digit or the drop-down's key, see **Changed** and **Fixed** below.
+
+Digitalis was installed on new Ubuntu computers, in virtual machines, and most of this comes from there.
+
+### Added
+
+- `digitalis update` gets the newest version, installs it, and says what is new and whether to log out. `--check` only looks. Your own edits are merged
+  in, and a branch keeps them as they were.
+- A colour theme of your own can have a background of its own: `digitalis theme save lagoon 182 --ground 250`, with `--strength` for how much of it.
+- Your own wallpaper can be one GLSL file, with a tile, sliders, layers and a place in playlists: `//! role scene`. `digitalis wall check` names a mistake
+  in it by file and line, and `digitalis wall bench` says how heavy it is.
+- Colour any app from your own files: a template and an entry in `~/.config/digitalis/templates`. A copy of a built-in template there replaces it.
+- Choose where notifications appear and how long they stay, in `~/.config/mako/local`.
+- Give the bar's clock seconds or another format, add readings of your own, and move or hide the bar's parts, in `~/.config/digitalis/bar.local.json`.
+  `only` there names the parts to keep, and hides the rest.
+- Rows of your own in the Power menu, with a question first and a clean end of the session. The guide has "Restart into Windows", which
+  `digitalis session end reboot --into Windows` does by the system's name.
+- Skills for coding agents, in `.agents/skills`: make a wish come true in your own files, change the code, make a wallpaper, and find a fault.
+- `tools/dev try` tries your own shortcuts and files in a session of its own, and says what each key did, which line can't be read and which key does two
+  things. `tools/dev box` runs any command or script there.
+- `tools/dev shot` also takes a panel under the pointer, the bar at several widths, notifications, and a scene at several moments and in
+  several modes on one sheet.
+- `Super+Shift+E` opens emoji and `Super+Ctrl+E` evens out the tiles, for keyboards where `.` or `=` needs Shift.
+- `Super+F1` opens the cheat sheet too. On a German keyboard, among others, `Super+/` never comes.
+- `tools/check --vm` installs Digitalis on a new Ubuntu in a virtual machine and tries it, from the installer to the uninstaller.
+
+### Changed
+
+- `Super+1` to `Super+0` are bound by their place on the keyboard. If your `local.conf` has `unbind = SUPER, 1`, write `SUPER, code:10`, and so on to
+  `code:19` for `0`. `digitalis doctor` names each line.
+- The cheat sheet shows only the keys that your keyboard can type.
+- The system console offers the modes you've saved.
+- If a command before a restart fails, the notification says why in its own words.
+- `digitalis doctor` names a key that is bound twice and the line that is missing, mistakes in your own files, and files of Digitalis that you've edited.
+- `digitalis wall` refuses a setting it can't read and names what it takes. It was silently reset.
+- The installer shows one line of progress in place of a thousand lines of apt's. Those go to `~/.local/state/digitalis/install.log`.
+- `tools/check` is quick after an edit, `--changed` adds the long tests for what you changed, and `--full` runs everything. It was `tools/check.sh`.
+- `install/plugins.sh` gets the title bars alone. The hyprexpo plugin came along with them, without a key.
+
+### Fixed
+
+- `Super+1` to `Super+0` work on French keyboards.
+- Switching the workspace with a menu, the overview, the console or a panel of the bar open could go back to the one before.
+- Esc right after a menu, the overview, the console or a panel opens closes it. It was lost until the card had the keyboard.
+- `Super+Ctrl+Esc` and a newly opened menu close the overview again.
+- `Super+Ctrl+Esc` no longer stops a program that is only slow to let go of the keyboard.
+- A key pressed while a widget restarts after a crash still opens its panel.
+- A mode you saved keeps its colour when an update brings a built-in one of the same name: `red` becomes `red-2`.
+- The battery no longer vanishes from the bar when many programs watch files. Ubuntu allows few of these watches, and the installer now raises that.
+- The bar has its own look at the very first login on every computer.
+- A floating window that's resized to its smallest size stays where it is. It moved to the left, most visibly the wallpaper manager.
+- A change in your own notification or bar settings counts from the next login. Without `digitalis theme reload`, it took two.
+- Logging out after an X11 app has run, such as Steam, no longer leaves a crash report of Xwayland.
+- A layer that covers a scene let the white desktop show through, and soft layers over a scene showed bands.
+- The bar no longer flips between two sets of readings on a narrow screen while a title plays.
+- Only the mode that's on is lit in the console and in DISPLAY, also if it's one of your own.
+- Shortcuts from your `local.conf` work on an empty workspace and with every window out of sight.
+- Hints on the desktop name the key that you have set, not the built-in one.
+- A command before a restart that waits for a password no longer leaves the session half ended.
+- A scene or effect in a playlist keeps the settings you gave it.
+- Files and other GNOME apps start in your own colour, also if it's near a built-in mode's.
+- A Digitalis in another home no longer signals the programs of the desktop beside it when it changes colour.
+- The installer goes on where it stopped or fell silent: while Ubuntu updates itself, after an interrupted update, with a package on hold or broken, with
+  Ubuntu's universe packages switched off, without a network or enough room on the disk. It repairs that, asks, or names the command that does.
+- It works with a sudo that needs no password and without a terminal, and for a second account that may not use sudo.
+- Logging out no longer leaves a crash report of Hyprland, which GNOME showed at the next login.
+- Uninstalling in GNOME's terminal no longer makes that terminal unreadable, and GNOME shows no crash window afterwards.
+- `install/boot.sh` finishes what an interrupted run began. It said that all was done, and GRUB could stop with an error at every start.
+- Recordings play in GNOME's video player on a new Ubuntu. A codec was missing.
+- The drop-down opens with the key left of `1` on every keyboard. If your `local.conf` unbinds `SUPER, grave`, write `SUPER, code:49` there.
+- `sudo` accepts the password in Ghostty on a new Ubuntu, and the prompt has its colours.
+- `digitalis doctor` names fonts that are missing, and leaves a `~/.zshrc` alone that links to dotfiles of yours.
+- **DGPU** on the bar shows the load of a model that Ollama runs, and SYSTEM and the console name the program.
+  They showed only that the card was on, because Ollama's service runs as another user.
+
 ## [0.2.1] - 2026-12-24
 
 **Updating from 0.2.0**

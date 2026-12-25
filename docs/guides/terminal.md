@@ -53,6 +53,8 @@ tab, `Ctrl+Shift+O` and `Ctrl+Shift+E` for a split, `Alt` with an arrow to go to
 - **btop**, if it's on its default theme or the one Digitalis writes. The battery in its corner keeps the colours it has already drawn until you start
   it again.
 - **cava** and **MangoHud** get the mode's colours as well.
+- **Any other terminal** keeps its own colours until you [give it a template](theme-an-app.md), which has Alacritty as its example. What the prompt has
+  printed there keeps its accent, unless you also [name the terminal](theme-an-app.md#have-the-prompt-follow-in-another-terminal).
 
 The terminals are 60% opaque over a blur. The drop-down and btop are nearly solid, because they open over other windows. Opacity, and the padding in
 Ghostty and kitty, are under `[term]` in `palette/spec.toml`.

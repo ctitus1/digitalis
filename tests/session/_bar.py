@@ -9,45 +9,25 @@ import json
 import shutil
 import subprocess
 import sys
+import time
+from collections import Counter
 
+from _reads import NOW, READS
 from _rig import PANEL, REPO, SAY, Path, Session, enter, running, until
 
-NOW = SAY / "bar.json"
 POWER = "/sys/class/power_supply"
-MODULES = "lib/digitalis/bar_modules.py"
+MODULES, TABS = "lib/digitalis/bar_modules.py", "widgets/common/tabs.py"
 CONFIG = "templates/waybar-config.jsonc"
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 SINK = "{ factory.name=support.null-audio-sink node.name=nowhere media.class=Audio/Sink object.linger=true audio.position=[FL FR] }"
-READS = {"cpu": 12, "mem": 35, "temp": 58, "igpu": 18, "dgpu": "off", "net": ["17K", "2K"], "llm": "Qwen3", "week": 67.0, "kbd": True}
-# appended to the box's copy of bar_modules.py: the readings come from NOW, how they are drawn
-# doesn't
-FAKE = f'''
-
-def _now():
-    return json.loads(Path("{NOW}").read_text())
-def _dgpu():
-    v = _now()["dgpu"]
-    return lambda: ("suspended" if v == "off" else "active", [], {{"temp": 60, "util": int(v[:-1])}} if v.endswith("%") else None)
-dgpu_reader = _dgpu
-default_iface = lambda: "lo"
-_turn = [0]
-def rate_short(_bps):
-    _turn[0] += 1
-    return _now()["net"][(_turn[0] - 1) % 2]
-have = lambda name: bool(_now()["llm"]) if name == "ollama" else True
-ollama_loaded = lambda *a: [{{"name": _now()["llm"]}}] if _now()["llm"] != "idle" else []
-kbd_present = lambda: _now()["kbd"]
-running_pid = lambda name: 1
-def _claude():
-    w = _now()["week"]
-    return {{"ok": True, "limits": [{{"name": "WEEK", "pct": w}}], "week": w}}
-claude_present = lambda: _now()["week"] is not None
-claude_usage = _claude
-'''
+# Put at the end of the box's copies: the readings are made up, and the bar is asked for its room more
+# often, so that it settles in a second.
+MADE_UP = "\n\nsys.path.append('{}')\n__import__('_reads').into(sys.modules[__name__])\n"
+SOON = "\n\nRECHECK, RETRY, SCREENS = (0.3, 0.3), 0.2, 0.3\n"
 
 
-def enter_bar(file: str, seconds: float = 90, *writable: str) -> None:
-    enter(file, seconds, writable=(MODULES, *writable), binds={POWER: "power"})
+def enter_bar(file: str, seconds: float = 90, *writable: str, own: bool = False) -> None:
+    enter(file, seconds, writable=(MODULES, TABS, *writable), binds={POWER: "power"}, own=own)
 
 
 def supply(name: str, **said) -> None:
@@ -62,12 +42,9 @@ class Bar(Session):
         self.reads = dict(READS)
         self.stand: subprocess.Popen | None = None
         self.power("Discharging", 68)
-        f = Path.home() / "digitalis" / MODULES
-        text = f.read_text()
-        meter = "            ig = igpu.read()\n"
-        assert text.count(meter) == 1
-        f.write_text(text.replace(meter, meter + '            n = _now()\n            cpu, mem, temp, ig, gpu_at = n["cpu"], n["mem"], n["temp"], (n["igpu"],), 0.0\n').replace(
-            "gpu_at >= 5", "gpu_at >= 0") + FAKE)
+        for name, more in ((MODULES, MADE_UP.format(Path(__file__).parent)), (TABS, SOON)):
+            with open(Path.home() / "digitalis" / name, "a") as f:
+                f.write(more)
         self.say(**reads)
         super().__init__({"kbd_on": True, "kbd": "flow", **(state or {})})
         sys.path.insert(0, str(REPO / "widgets"))
@@ -129,6 +106,40 @@ class Bar(Session):
             return n >= still
         until(same, seconds, 0.25)
         return self.texts()
+
+    def fit(self) -> dict:
+        """Return what the watcher of the tabs says of this bar: its width, and what has given way."""
+        try:
+            return json.loads((self.dg / "ws" / PANEL / "fit").read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def fitted(self, width: float, seconds: float = 12.0, still: float = 1.2) -> bool:
+        """Wait until the bar has the width of the screen, and its readings stand still. `unrest` says why not."""
+        last, since, was = None, 0.0, {}
+        flips, moves = Counter(), Counter()
+
+        def same() -> bool:
+            nonlocal last, since, was
+            frame, fit = self.frame(), self.fit()
+            now = frame and (frame[0], [(x, w) for x, w, _t in frame[3]], fit)
+            if now != last:
+                wide = {t.split()[0]: w for _x, w, t in frame[3] if t.split()} if frame else {}
+                if now and last:
+                    flips.update(set(fit.get("out", ())) ^ set(last[2].get("out", ())))
+                    moves.update(k for k, w in wide.items() if was.get(k, w) != w)
+                last, since, was = now, time.monotonic(), wide
+            return bool(now) and abs(frame[0] - width) < 2 and abs(fit.get("width", 0) - width) < 2 and time.monotonic() - since > still
+        ok, frame, fit = bool(until(same, seconds, 0.1)), self.frame(), self.fit()
+        often = lambda c: ", ".join(k.upper() for k, n in c.most_common() if n > 2)
+        self.unrest = "" if ok else (
+            "there is no bar" if not frame else
+            f"it is too wide: {frame[0]:.0f} px on a screen of {width:.0f}" if frame[0] - width >= 2 else
+            f"it is {frame[0]:.0f} px on a screen of {width:.0f}" if width - frame[0] >= 2 else
+            f"what gives way comes and goes: {often(flips)}" if often(flips) else
+            f"the width of {often(moves)} keeps changing" if often(moves) else
+            f"it has made its room for {fit.get('width', 0):.0f} px, on a screen of {width:.0f}")
+        return ok
 
     def sound(self) -> None:
         """A sound server with nowhere to play, at 40 %: VOL has something to say."""

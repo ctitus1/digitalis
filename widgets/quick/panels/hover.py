@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from gi.repository import Gio, GLib
 
 from common.hypr import Events
-from common.panels import HOVER_WORDS
+from common.panels import CLOCK_MARK, HOVER_WORDS, OWN_MARK
 from common.tabs import TITLE_MARK
 
 from .core import PALETTE, RUN, hypr
@@ -107,6 +107,7 @@ class Hover:
         self.full: set[str] = set()                         # monitors with a fullscreen window
         self.peek: set[str] = set()                         # of those, the ones with the bar on top
         self.covered: dict[str, set] = {}                   # monitor -> layers of COVERS on it
+        self.covers_read = False
         self.covers_due = True                              # read the layers again
         self.closed: frozenset = frozenset()                # COVERS whose last event was closelayer
         self.wake = threading.Event()                       # ends the pause of loop()
@@ -162,10 +163,15 @@ class Hover:
     # the bar's layout ----------------------------------------------------------
     def classify(self, text: str, glyphs: set) -> tuple[str, str] | None:
         t = text.strip()
+        if t.startswith(OWN_MARK):                       # only the panel in quick.local.py is for one
+            first = t.strip(OWN_MARK).split()[:1]
+            return (first[0], HOVER_WORDS[first[0]]) if first and first[0] in HOVER_WORDS else None
         if not t:
             return None
         if t.startswith(TITLE_MARK):                     # a song's title without PLAYING
             return "PLAYING", "media"
+        if t.startswith(CLOCK_MARK):                     # the clock in a format of the user's own
+            return "clock", "calendar"
         # The bar pads PAUSED to the width of PLAYING with a zero-width space (bar_text.pango_gap).
         first = t.split()[0].strip("\u200b")
         if first in HOVER_WORDS:
@@ -392,8 +398,9 @@ class Hover:
         closed = self.closed
         now = {name: {ls.get("namespace") for lv in (mon.get("levels") or {}).values() for ls in lv}
                & {c.decode() for c in COVERS} - closed for name, mon in json.loads(hypr("j/layers")).items()}
-        came = set().union(*now.values()) - set().union(set(), *self.covered.values())
-        self.covered = now
+        # At the start the list can still have a menu that has just closed, so nothing on it came.
+        came = set().union(*now.values()) - set().union(set(), *self.covered.values()) if self.covers_read else set()
+        self.covered, self.covers_read = now, True
         if came & CLOSES:
             GLib.idle_add(lambda: (self.app.close(), False)[1], priority=GLib.PRIORITY_DEFAULT)
 

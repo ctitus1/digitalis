@@ -1,3 +1,4 @@
+# long, covers: widgets/menu/ widgets/common/modal.py lib/digitalis/menus.py config/hypr/
 """The menus over a real session.
 
 A window that closes while its menu is open takes no other with it. An entry of the clipboard
@@ -6,7 +7,6 @@ history pastes as text. GTK's inspector leaves no window behind.
 import json
 import os
 import signal
-import socket
 import subprocess
 from pathlib import Path
 
@@ -49,15 +49,8 @@ check("Force quit ends the window it was opened for", until(lambda: windows() ==
 
 
 # ── what a few typed letters do, and the way back
-def card() -> dict:
-    with socket.socket(socket.AF_UNIX) as c:
-        c.connect(str(s.dg / "menu.sock"))
-        c.sendall(b'{"op": "state"}\n')
-        return json.loads(c.recv(65536))
-
-
 def shows(**want) -> bool:
-    return bool(until(lambda: want.items() <= card().items(), 3))
+    return bool(until(lambda: want.items() <= s.card().items(), 3))
 
 
 def state() -> dict:
@@ -92,7 +85,7 @@ s.open("super+Escape")
 for ch in "bios":
     s.keys.press(ch)
 s.keys.press("Return")
-check(f"bios, Enter: the question, with what is open {card()}", shows(name="power-ask", selected="Cancel",
+check(f"bios, Enter: the question, with what is open {s.card()}", shows(name="power-ask", selected="Cancel",
       lead="Restart to UEFI setup with Bystander open?\nIt'll be asked to close. Save first: not every app reminds you."))
 s.keys.press("BackSpace")
 check("Backspace leaves it unanswered", shows(name="power", selected="Restart to UEFI setup"))

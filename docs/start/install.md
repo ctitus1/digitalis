@@ -18,9 +18,10 @@ GNOME stays installed, but the two share some settings, so it will look a little
 
 Run every script as yourself, without `sudo`. Each one asks for your password when it needs it.
 
-1. Download Digitalis and list what the installer would do. If Git is missing, `sudo apt install git` gets it.
+1. Get Git, which a new Ubuntu doesn't have, download Digitalis, and list what the installer would do.
 
    ```sh
+   sudo apt install git
    git clone https://github.com/ctitus1/digitalis ~/digitalis
    ~/digitalis/install/install.sh --dry-run
    ```
@@ -43,7 +44,8 @@ Run every script as yourself, without `sudo`. Each one asks for your password wh
 | `--with-boot` | The boot and login screens too, for every account. It lists those changes and asks before it makes them. |
 | `--no-boot` | Leave the boot and login screens alone (the default). |
 | `--no-extras` | Leave out the optional packages, such as gamescope, gh and vainfo. |
-| `--yes` | Answer yes to its questions: another Ubuntu release or another system, and the changes of --with-boot. sudo may still want your password. |
+| `--update` | What an update needs, and no more: it asks for your password only if a package or a system file is missing, and leaves out the optional packages. digitalis update runs it. |
+| `--yes` | Answer yes to its questions: another Ubuntu release or another system, Ubuntu's "universe" packages if they're off, and the changes of --with-boot. sudo may still want your password. |
 <!-- /facts -->
 
 With an Intel GPU, the installer also asks for `intel-media-va-driver-non-free`, with or without the extras, because it lets the integrated GPU encode
@@ -67,17 +69,16 @@ Each is a script of its own, for now or later.
 ## Update
 
 ```sh
-cd ~/digitalis && git pull && install/install.sh --dry-run
+digitalis update
 ```
 
-Read the list, then run it for real:
+It gets the newest version, installs it, and says what is new and whether to log out. It asks for your password only if a package or a system file is
+missing. `digitalis update --check` says what would come and changes nothing. [What's new](../../CHANGELOG.md).
 
-```sh
-~/digitalis/install/install.sh
-```
+If you've edited files of Digitalis itself, your changes are merged with the new version, and a branch keeps them as they were. If the two don't go
+together, [it stops and says so](../guides/troubleshooting.md#an-update-stops), with everything as it was.
 
-If you left the extras out, add `--no-extras` to both installer commands again. The installer adds what is new and applies your mode. Then log out and
-back in, because the programs that are running are still the old ones. [What's new](../../CHANGELOG.md).
+With Git alone, or from a version before this command: `cd ~/digitalis && git pull --rebase --autostash && install/install.sh`, then log out and in.
 
 If `~/.config/digitalis/current/env.conf` is missing, the installer takes the account for a new one and sets GNOME's dark style, icons, pointer and
 fonts again.

@@ -1,3 +1,4 @@
+# long, covers: widgets/common/ widgets/wall/ widgets/bar/ widgets/osd/
 """A screen goes and comes back under the same name, and every widget survives it.
 
 One was on that screen, and one is too busy to hear of it in time. Hyprland (seen on 0.53) drops a

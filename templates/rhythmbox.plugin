@@ -1,4 +1,4 @@
-# DIGITALIS generated. Edit templates/rhythmbox.plugin in the repo.
+# DIGITALIS generated. To change it, put a copy of templates/rhythmbox.plugin in ~/.config/digitalis/templates.
 [Plugin]
 Loader=python3
 Module=digitalis

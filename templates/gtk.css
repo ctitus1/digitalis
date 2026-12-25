@@ -1,4 +1,4 @@
-/* DIGITALIS generated, mode {{mode}}. Edit templates/gtk.css (GTK 3 and GTK 4; GTK 4 adds gtk4-vars.css).
+/* DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/gtk.css in ~/.config/digitalis/templates (GTK 3 and GTK 4; GTK 4 adds gtk4-vars.css).
    No colour is written here: an app reads this file once, at its start, so one written in stayed the
    mode the app started in. The colours are names: GTK 3's come from the mode's GTK theme
    (palette/gtktheme.py), selected anew at each switch; GTK 4's from the table in gtk4-vars.css,

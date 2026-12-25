@@ -100,7 +100,7 @@ def test_every_pid_file_has_its_record() -> None:
     there = set()
     for f in [*(REPO / "lib/digitalis").glob("*.py"), *(REPO / "widgets").rglob("*.py")]:
         there |= set(re.findall(r'^[^#\n]*?\b(?:write_pid|single_instance)\("([\w-]+)"', ast.unparse(ast.parse(f.read_text())).replace("'", '"'), re.M))
-    others = {"wall-manager", "session-end", "sleep"}       # a window and two commands: they end by themselves
+    others = {"wall-manager", "session-end", "sleep", "update"}       # a window and three commands: they end by themselves
     script_of_its_own = {"keys"}
     ours = {s.name for s in SERVICES if s.script}
     assert there - others == ours - script_of_its_own, there ^ ours

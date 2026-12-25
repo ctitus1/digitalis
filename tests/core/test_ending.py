@@ -7,8 +7,11 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import signal
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 from _sandbox import digitalis, run, sandbox
 
@@ -46,7 +49,7 @@ def test_no_answer_is_not_closed() -> None:
         assert dg.wait_closed([EDITOR], 2) == []
 
 
-def ending(clients, alive=True) -> dict:
+def ending(clients, alive=True, first=None) -> dict:
     """session_end("logout") with these answers for the clients: what it did."""
     did = {"asked": [], "sent": [], "stopped": 0, "notes": []}
     os.environ["DIGITALIS_SESSION_END"] = "logout"
@@ -56,7 +59,7 @@ def ending(clients, alive=True) -> dict:
                      confirm_end=lambda how, rest: did["asked"].append(rest) or False,
                      stop_residents=lambda: did.update(stopped=1), sh=lambda *a, **k: None,
                      notify=lambda t, *a, **k: did["notes"].append(t), CLOSE_WAIT_S=0.2):
-            dg.session_end("logout")
+            dg.session_end("logout", first)
     finally:
         del os.environ["DIGITALIS_SESSION_END"]
     return did
@@ -73,6 +76,54 @@ def test_a_logout_never_guesses() -> None:
     assert d["stopped"], d
 
 
+def test_what_runs_first_decides() -> None:
+    """`session end HOW -- COMMAND`: until it has worked nothing closes, and it can't wait for ever."""
+    session = sys.modules["digitalis.session"]
+    mark = root / "ran"
+    real, session.ASKS_S = session.ASKS_S, 0.3
+    try:
+        for cmd, why in ((["/bin/sh", "-c", f": > {mark}"], ""), (["/bin/sh", "-c", "exit 1"], "failed (status 1)"), (["/nowhere"], "can't be started"), (["/bin/sleep", "60"], "no answer in")):
+            began = time.monotonic()
+            d = ending(answers([]), first=cmd)
+            assert time.monotonic() - began < 5, cmd
+            assert bool(d["stopped"]) == (why == ""), (cmd, d)
+            if why:
+                assert d["notes"] == ["Nothing was closed"] and not d["sent"], d       # the animations are as they were
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert why in session.run_first(cmd, lambda _t: None), cmd
+    finally:
+        session.ASKS_S = real
+    assert mark.exists()
+
+
+def test_the_reason_is_in_words() -> None:
+    """The card says what the command said last, by its name alone. A password that wasn't given is one, however it was asked for."""
+    session = sys.modules["digitalis.session"]
+    script = root / "next-start"
+    no = "echo 'Error executing command as another user: Not authorized' >&2; echo >&2; echo 'This incident has been reported.' >&2; exit 127"
+    for body, want in (("echo one >&2; echo 'There is no Windows here' >&2; echo >&2; exit 1", "next-start: There is no Windows here."), ("exit 3", "next-start failed (status 3)."),
+                       ("exit 126", "The password wasn't given."), (no, "The password wasn't given."), ("nosuchprogram", "next-start: nosuchprogram: not found."), ("/bin/sleep 5 & echo Why? >&2; exit 1", "next-start: Why?")):
+        script.write_text(f"#!/bin/sh\n{body}\n")
+        script.chmod(0o755)
+        why = session.run_first([str(script)], lambda _t: None)
+        assert why == want, (body, why)
+
+
+def test_the_next_start_by_its_name() -> None:
+    session = sys.modules["digitalis.session"]
+    lister = root / "bin/efibootmgr"
+    out = "BootCurrent: 0001\nBootOrder: 0001,0003\nBoot0001* Ubuntu\tHD(1,GPT,Windows)/File(x)\nBoot0003* Windows Boot Manager\tHD(1)\nBoot000A  Old disk\tHD(2)\n"
+    lister.write_text(f"#!/bin/sh\n/bin/cat <<'X'\n{out}X\n")
+    lister.chmod(0o755)
+    for name, want in (("windows", "0003"), ("000a", "000A"), ("ubuntu", "0001")):
+        assert session.start_entry(name) == (want, ""), (name, session.start_entry(name))
+    assert session.start_entry("macOS") == ("", "Nothing called macOS can be started here. There is Ubuntu, Windows Boot Manager and Old disk.")
+    assert session.start_entry("o")[1] == "More than one is called o: Windows Boot Manager (0003) and Old disk (000A). Use the number."
+    lister.write_text("#!/bin/sh\necho 'EFI variables are not supported on this system.' >&2\nexit 2\n")
+    assert "old BIOS way" in session.start_entry("Windows")[1]
+    lister.unlink()
+
+
 def test_what_is_still_open_by_its_own_name() -> None:
     """A window has the name that every other surface gives it.
 
@@ -87,6 +138,51 @@ def test_what_is_still_open_by_its_own_name() -> None:
     r = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PYTHONPATH": str(dg.REPO / "lib"), "XDG_DATA_HOME": str(root / "data")},
                        capture_output=True, text=True, timeout=30)
     assert r.stdout.strip() == "Pictures|No such app|KeePassQQ|A title", (r.stdout, r.stderr)
+
+
+def test_only_this_sessions_hyprland_is_ended() -> None:
+    """The PIDs come from the instance's own lock file, and count only while they are Hyprland's."""
+    session = sys.modules["digitalis.session"]
+    lock = Path(os.environ["XDG_RUNTIME_DIR"], "hypr/this/hyprland.lock")
+    lock.parent.mkdir(parents=True)
+    lock.write_text(f"{os.getpid()}\nwayland-1\n")
+    assert session.compositor() == [], "no instance is named"
+    os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "this"
+    comm = Path("/proc/self/comm")
+    was = comm.read_text()
+    try:
+        assert session.compositor() == [], "the PID is another program's"
+        comm.write_text("Hyprland")
+        assert session.compositor() == [os.getpid()], "Hyprland without its watchdog"
+        named = Path(os.environ["XDG_RUNTIME_DIR"], "Xwayland")     # a program's name is the file's
+        named.symlink_to(sys.executable)
+        with subprocess.Popen([named, "-c", "input()"], stdin=subprocess.PIPE) as x:
+            assert session.compositor() == [x.pid, os.getpid()], "Xwayland goes first: it dumps core when Hyprland has gone"
+            x.kill()
+        killed = []
+        real, os.kill = os.kill, lambda pid, sig: killed.append((pid, sig))
+        try:
+            d = ending(answers([]))
+        finally:
+            os.kill = real
+        assert killed == [(os.getpid(), signal.SIGKILL)] and "dispatch exit" not in d["sent"], (killed, d)
+    finally:
+        comm.write_text(was)
+        del os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
+
+
+def test_plugins_that_apt_removed() -> None:
+    session = sys.modules["digitalis.session"]
+    conf = dg.CONF / "hypr/plugins.conf"
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    so = root / "libhyprbars.so"
+    so.touch()
+    for text, there, kept in (("# written by install/plugins.sh\nplugin = %s\nsource = x\n", True, True), ("# mine\nplugin = %s\n", False, True),
+                              ("# written by install/plugins.sh\nplugin = %s\nsource = x\n", False, False)):
+        so.touch() if there else so.unlink(missing_ok=True)
+        conf.write_text(text % so)
+        session.drop_lost_plugins()
+        assert (conf.read_text() == text % so) == kept, (text, there)
 
 
 def test_a_logout_ends_only_this_desktop() -> None:

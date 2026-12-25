@@ -176,7 +176,9 @@ def cmd_perf(args: list[str]) -> None:
         for name in ("wall", "kbd"):
             tell(name, signal.SIGUSR1 if now else signal.SIGUSR2)  # USR1 pauses, USR2 resumes
     signal_proc("waybar", signal.SIGRTMIN + BAR_PERF)
-    back = "It ends with the game." if want == "game-start" else "Super+Shift+G brings them back."
+    if on:
+        from common import binds                     # late: only for this text
+        back = "It ends with the game." if want == "game-start" else f"{binds.now().text('Super', 'Shift', 'G') or 'The Digitalis menu'} brings them back."
     notify(f"Performance mode is {'on' if on else 'off'}", f"No blur, shadows or motion.\n{back}" if on else "",
            tag="digitalis-perf", subject="Performance mode")
     print("on" if on else "off")

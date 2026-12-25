@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "menu"))
 import card  # also loads GTK and puts widgets/ on the path
 from card import GLib, Gtk  # noqa: E402
 from common import env as _env
-from common import binds, hypr, modal, resident  # noqa: E402
+from common import binds, hypr, layout, modal, resident  # noqa: E402
 
 HOME = Path.home()
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
@@ -79,7 +79,7 @@ def sections() -> dict[str, str]:
 
 
 def stroke(b: dict) -> binds.Stroke:
-    return binds.stroke({n for bit, n in binds.MODS if b.get("modmask", 0) & bit}, b.get("key", ""))
+    return binds.pressed(b)
 
 
 def words(b: dict) -> str:
@@ -142,13 +142,15 @@ def rows(section: str, description: str, alike: list[dict]) -> list[card.Item]:
     return [family, *(row(name, ways, under=label) for name, ways in members)]
 
 
-def menu(raw: str | None = None) -> card.Menu:
+def menu(raw: str | None = None, names: tuple[str, str, str] | None = None) -> card.Menu:
     """Return the sheet as a menu, in the order and under the headings of binds.conf.
 
-    raw: Hyprland's answer to j/binds, if the caller has it. Otherwise this blocks for the request.
+    raw: Hyprland's answer to j/binds, and names: the keyboard's layout (layout.now), if the caller
+    has them. Otherwise this blocks for the requests.
     """
     try:
-        found = [b for b in json.loads(hypr.request("j/binds") if raw is None else raw) if b.get("has_description")]
+        there = [b for b in json.loads(hypr.request("j/binds") if raw is None else raw) if b.get("has_description")]
+        found = layout.fit(there, layout.now() if names is None else names)
     except (OSError, ValueError) as e:
         print("keys: reading the binds:", repr(e), file=sys.stderr, flush=True)
         found = None
@@ -160,7 +162,7 @@ def menu(raw: str | None = None) -> card.Menu:
     named = sorted(alike, key=lambda d: order.get(sec.get(d, "more"), 99))       # sorted() keeps the file's order in a section
     return card.Menu(tag="CHEAT SHEET", items=[it for d in named for it in rows(sec.get(d, "more"), d, alike[d])], name="keys",
                      noun=("shortcut", "shortcuts"), hints=HINTS, width=720, fill=True, placeholder="What do you want to do?",
-                     empty=empty, nomatch=("No shortcut for that", "Super+Shift+T finds things that have no key."))
+                     empty=empty, nomatch=("No shortcut for that", "The Digitalis menu finds things that have no key."))
 
 
 def family(it: card.Item) -> card.Menu | None:

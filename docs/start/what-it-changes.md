@@ -32,8 +32,10 @@ chosen yourself come before those.
 
 These affect every account on the computer.
 
-- **Packages** from Ubuntu's archive, <!--n:packages-->96<!--/n--> with the optional ones. You'll have many of them already.
+- **Packages** from Ubuntu's archive, <!--n:packages-->97<!--/n--> with the optional ones. You'll have many of them already.
 - **A password check for the lock screen**, `/etc/pam.d/digitalis-lock`.
+- **More file watches for each user**, `/etc/sysctl.d/60-digitalis-inotify.conf`, unless there are enough. Ubuntu's 128 can run out, and then programs
+  fail as they start.
 - **Five services no longer start by themselves in every session**: hypridle, Waybar, mako, hyprpolkitagent and Ghostty. Ubuntu turns them on for all of
   them, GNOME's and the login screen's included, where some crash and others double what GNOME already does. Digitalis starts the ones it needs in its
   own session.
@@ -49,7 +51,7 @@ The boot menu, the boot splash and the login screen change only [if you ask for 
 <!-- facts: packages -->
 | When | Packages |
 |---|---|
-| Always | `hyprland`, `xwayland`, `hyprlock`, `gir1.2-gtk4sessionlock-1.0`, `hypridle`, `hyprpicker`, `hyprpolkitagent`, `hyprland-qtutils`, `xdg-desktop-portal-hyprland`, `xdg-desktop-portal-gtk`, `xdg-desktop-portal-gnome`, `waybar`, `gcc`, `libc6-dev`, `mako-notifier`, `libnotify-bin`, `ghostty`, `kitty`, `terminator`, `zsh`, `zsh-autosuggestions`, `zsh-syntax-highlighting`, `starship`, `fastfetch`, `eza`, `bat`, `fd-find`, `ripgrep`, `fzf`, `zoxide`, `btop`, `cava`, `neovim`, `grim`, `wl-clipboard`, `cliphist`, `playerctl`, `pavucontrol`, `network-manager-gnome`, `blueman`, `wf-recorder`, `showtime`, `wtype`, `gir1.2-gtk-4.0`, `gir1.2-gtk4layershell-1.0`, `libgtk4-layer-shell0`, `gir1.2-polkit-1.0`, `python3-gi`, `python3-gi-cairo`, `python3-opengl`, `python3-numpy`, `python3-psutil`, `python3-pil`, `python3-cairo`, `ffmpeg`, `bubblewrap`, `yaru-theme-gtk`, `libglib2.0-bin`, `dconf-cli`, `papirus-icon-theme`, `bibata-cursor-theme`, `qt6ct`, `qt6-svg-plugins`, `fonts-inter`, `fonts-noto-cjk`, `fonts-jetbrains-mono`, `curl`, `xz-utils`, `fontconfig`, `network-manager`, `bluez`, `rfkill`, `wireplumber`, `pipewire-pulse`, `x11-xserver-utils`, `netcat-openbsd`, `libgtk-3-bin`, `pkexec`, `nautilus`, `gnome-keyring`, `at-spi2-core`, `xdg-user-dirs`, `desktop-file-utils`, `git` |
+| Always | `hyprland`, `xwayland`, `hyprlock`, `gir1.2-gtk4sessionlock-1.0`, `hypridle`, `hyprpicker`, `hyprpolkitagent`, `hyprland-qtutils`, `xdg-desktop-portal-hyprland`, `xdg-desktop-portal-gtk`, `xdg-desktop-portal-gnome`, `waybar`, `gcc`, `libc6-dev`, `mako-notifier`, `libnotify-bin`, `ghostty`, `kitty`, `terminator`, `zsh`, `zsh-autosuggestions`, `zsh-syntax-highlighting`, `starship`, `fastfetch`, `eza`, `bat`, `fd-find`, `ripgrep`, `fzf`, `zoxide`, `btop`, `cava`, `neovim`, `grim`, `wl-clipboard`, `cliphist`, `playerctl`, `pavucontrol`, `network-manager-gnome`, `blueman`, `wf-recorder`, `showtime`, `gstreamer1.0-libav`, `wtype`, `gir1.2-gtk-4.0`, `gir1.2-gtk4layershell-1.0`, `libgtk4-layer-shell0`, `gir1.2-polkit-1.0`, `python3-gi`, `python3-gi-cairo`, `python3-opengl`, `python3-numpy`, `python3-psutil`, `python3-pil`, `python3-cairo`, `ffmpeg`, `bubblewrap`, `yaru-theme-gtk`, `libglib2.0-bin`, `dconf-cli`, `papirus-icon-theme`, `bibata-cursor-theme`, `qt6ct`, `qt6-svg-plugins`, `fonts-inter`, `fonts-noto-cjk`, `fonts-jetbrains-mono`, `curl`, `xz-utils`, `fontconfig`, `network-manager`, `bluez`, `rfkill`, `wireplumber`, `pipewire-pulse`, `x11-xserver-utils`, `netcat-openbsd`, `libgtk-3-bin`, `pkexec`, `nautilus`, `gnome-keyring`, `at-spi2-core`, `xdg-user-dirs`, `desktop-file-utils`, `git` |
 | Unless you say `--no-extras` | `gamemode`, `mangohud`, `gamescope`, `gh`, `pipes-sh`, `tty-clock`, `cbonsai`, `chafa`, `vainfo`, `python3-markdown-it`, `python3-pygments` |
 | With an Intel GPU | `intel-media-va-driver-non-free` |
 <!-- /facts -->

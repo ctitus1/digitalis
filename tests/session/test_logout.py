@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/closing.py lib/digitalis/session.py widgets/menu/
 """Logging out with a window that won't close: the user is asked, also with Do Not Disturb on.
 
 "stay" leaves the session as it was. Once confirmed the session ends, and nothing that it started
@@ -29,7 +30,6 @@ check("it asks about the window that stays", until(asked, 9))
 subprocess.run(["makoctl", "dismiss"])
 check("dismissed: the end is called off", until(lambda: not running("digitalis", "session", "end"), 5))
 check(f"the desktop is as it was (missing: {s.up(2)})", not s.up(0) and s.compositor.poll() is None and s.json("getoption animations:enabled")["int"] == 1)
-subprocess.run(["makoctl", "reload"])                 # at the first login mako starts before its config exists
 subprocess.run(["makoctl", "mode", "-a", "dnd"], stdout=subprocess.DEVNULL)
 for app, urgency in (("other", "critical"), ("digitalis", "critical"), ("digitalis", "normal")):
     subprocess.run(["/usr/bin/notify-send", "-t", "60000", "-h", f"string:desktop-entry:{app}", "-u", urgency, "quiet"])

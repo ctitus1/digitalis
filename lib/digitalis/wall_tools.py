@@ -294,7 +294,9 @@ def wall_bench(args: list[str]) -> None:
             first = next(iter(screens.values()), {}) if screens else {}
             status = ans.get("status") if isinstance(ans.get("status"), dict) else {}
             eng = {k: (after["eng"].get(k, 0) - before["eng"].get(k, 0)) / (dt * 1e9) * 100 for k in after["eng"]}
+            cost, at = labels.lookmeta().cost_of(first["gpu_ms"], first["size"]) if first.get("gpu_ms") and first.get("size") else ("", None)
             rows.append({"item": name, "passes": first.get("passes_ms", {}), "gpu_ms": first.get("gpu_ms"),
+                         "cost": cost, "gpu_ms_1080p": round(at, 2) if at else None,
                          "draw_cpu_ms": first.get("draw_cpu_ms"), "frames": first.get("frames"),
                          "fps": round(first["frames"] / min(secs, BENCH_MAX), 1) if isinstance(first.get("frames"), (int, float)) else status.get("fps"),
                          "backend": status.get("backend", ""), "screens": list(screens),
@@ -312,6 +314,8 @@ def wall_bench(args: list[str]) -> None:
             print(f"digitalis: {r['item']} couldn't be measured.\n  {r['error']}", file=sys.stderr)
             continue
         gpu = f"{r['gpu_ms']:.2f} ms" if isinstance(r["gpu_ms"], (int, float)) else "—"
+        if r["cost"]:
+            gpu += f", {r['cost']} ({r['gpu_ms_1080p']:.2f} ms at 1920 × 1080)"
         fps = f"{r['fps']:.0f} fps" if isinstance(r["fps"], (int, float)) else "—"
         eng = " · ".join(f"{k} {v}%" for k, v in r["engines_pct"].items())
         draw = f" · CPU drawing {r['draw_cpu_ms']:.2f} ms" if isinstance(r.get("draw_cpu_ms"), (int, float)) else ""

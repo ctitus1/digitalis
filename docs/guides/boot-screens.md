@@ -33,14 +33,14 @@ To have only some of them, name them in both commands, as in `~/digitalis/instal
 | Option | What it does |
 |---|---|
 | `--dry-run` | List what it would change, and change nothing. |
-| `--mode` | sodium (the default), radium, argon, neon, lithium or iridium, or current for the mode the desktop is in. |
+| `--mode` | A mode by its name, such as neon, or one you saved. current takes the mode the desktop is in. Without this, it's sodium. |
 | `--size` | The resolution to draw the boot menu for, such as 1920x1080. It takes the screen's own if you leave this out. At least 1024x640. |
 | `--undo` | Give those screens back to the system. |
 <!-- /facts -->
 
 ## Have them in your colour
 
-They're SODIUM unless you say otherwise. `--mode current` takes the mode the desktop is in now, and `--mode argon` or another name that one. Later
+They're SODIUM unless you say otherwise. `--mode current` takes the mode the desktop is in now, and `--mode argon` or another name that one, also a mode you saved. Later
 changes of mode reach the lock screen but not these, so run it again when you've settled on another.
 
 ## What it does to the system

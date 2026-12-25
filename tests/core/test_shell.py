@@ -82,6 +82,10 @@ def test_zshrc_asks_for_it() -> None:
     assert {"da", "uu", "ur", "ux", "mp", "sn", "gm"} <= set(keys), keys
     assert {v.removeprefix("4;") for v in keys.values()} == {f"38;5;{n}" for n in (7, 15, 18, 19, 20, 21)}, keys
     assert "lc=" not in p.stdout.split("EZA ")[0], p.stdout
+    # another terminal has colours by number only where the user says that it has the slots
+    for more, slots in ({}, ""), ({"DIGITALIS_SLOT_TERMS": "foot alacritty"}, "1"), ({"DIGITALIS_SLOT_TERMS": "alacritty-direct"}, ""):
+        p = subprocess.run([ZSH, "-ic", 'print -r -- "SLOTS[$DIGITALIS_SLOTS]"'], env=env | {"TERM": "alacritty"} | more, capture_output=True, text=True, timeout=60)
+        assert f"SLOTS[{slots}]" in p.stdout, (more, p.stdout, p.stderr)
     # a starship.toml of your own keeps its prompt
     (root / "home/.config/starship.toml").write_text("add_newline = false\n")
     p = subprocess.run([ZSH, "-ic", "print -r -- $PROMPT"], env=env | {"TERM": "xterm"}, capture_output=True, text=True, timeout=60)

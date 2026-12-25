@@ -20,10 +20,10 @@ from .kbd import kbd_boot
 from .bar_modules import wb_ollama
 from .wall_core import wall_lib
 
-from common import labels      # base puts widgets/ on sys.path
+from common import binds, labels      # base puts widgets/ on sys.path
 
 
-FIRST_KEYS = "Super opens things · Super+/ lists every key · Super+T changes the colour"
+FIRST_KEYS = ((("Super",), "opens things"), (("Super", "F1"), "lists every key"), (("Super", "T"), "changes the colour"))
 SKIP = "any key skips this"
 
 
@@ -40,6 +40,12 @@ def first_starts() -> bool:
         with contextlib.suppress(OSError):
             write_atomic(STATE_DIR / "boots", f"{n + 1}\n")
     return n < 3
+
+
+def first_keys() -> str:
+    """Return the line with the three keys, as they are bound now. One without a key is left out."""
+    live = binds.now()
+    return " · ".join(f"{key} {does}" for caps, does in FIRST_KEYS if (key := live.text(*caps)))
 
 
 def ready_line(lines: list[tuple[str, str, str]]) -> str:
@@ -100,7 +106,8 @@ def cmd_bootseq(_: list[str]) -> None:
         k = round(frac * n)
         return fg(ACC) + "▰" * k + fg(BRD) + "▱" * (n - k)
 
-    keys = FIRST_KEYS if first_starts() and len(FIRST_KEYS) <= width else ""
+    keys = first_keys() if first_starts() else ""
+    keys = keys if len(keys) <= width else ""
     kbd_done = False
 
     def kbd_bar(frac: float | None) -> None:
@@ -169,7 +176,7 @@ def cmd_bootseq(_: list[str]) -> None:
         at(top + len(lines) + 7, f"{bar(1.0)}  {fg(ACC)}100%")
         kbd_bar(1.0)                                 # full while "Ready" shows
         at(top + len(lines) + 9, f"{fg(FG)}{ready_line(lines).ljust(width)}")
-        skipped(1.4)
+        skipped(6 if keys else 1.4)                  # the first starts: time to read the keys
     finally:
         kbd_bar(None)                                # the keyboard changes to its own lights
         out.write(f"\x1b[0m\x1b[{min(last, rows)};1H\n\x1b[?25h")

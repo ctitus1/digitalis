@@ -229,7 +229,7 @@ class Overview(Gtk.Application):
         LayerShell.set_exclusive_zone(win, -1)
         # close: a menu, the console or a pinned panel over it, or Super+Ctrl+Escape, closes it as
         # Esc does. front=False: on_workspace() handles a workspace switch.
-        modal.keyboard(win, LayerShell.KeyboardMode.NONE, close=lambda: self.command("close"), front=False)
+        modal.keyboard(win, LayerShell.KeyboardMode.NONE, close=lambda: self.command(["close"]), front=False)
         self.view = View(self)
         self.view.set_hexpand(True)
         self.view.set_vexpand(True)

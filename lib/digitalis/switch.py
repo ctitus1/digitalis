@@ -15,35 +15,39 @@ import threading
 import time
 from pathlib import Path
 
-from .base import CURRENT, RUN, SELF, TEMPLATES, Fail
-from .proc import have, pids_named, running_pid, sh, signal_pids, signal_user_cava, spawn, tell
+from .base import CURRENT, RUN, SELF, Fail
+from .proc import elsewhere, have, pids_named, running_pid, sh, signal_pids, signal_user_cava, spawn, tell
 from .services import SERVICES
 from .hypr import hypr_ipc, in_hyprland
 from .state import DRIFT_MODE, Unread, fragment_lock, load_state, state_change
 from .palette import load_palette
 from .looks import (
-    apply_btop, apply_cursor, gtk_looks, interface_confirm, interface_now, interface_set, title_bars_on,
+    apply_btop, apply_cursor, gtk_looks, interface_confirm, interface_now, interface_set, title_bars_on, write_looks,
 )
 from .lock import LOCK_DIR, lock_art, lock_build_later
 from .effects import perf_border, shader_again
-from .render import build_context, render, render_all, write_held
+from .own import apps_of, commands_of, entries, run_commands, signals_of
+from .render import build_context, fill, render_all, write_held
 
 from common.protocol import BAR_MODE, BAR_REC
 
 # ───────────────────────────────────────────────────────────── reload fan-out
-THEMED_APPS = ("waybar", "kitty", "ghostty", "nvim", "cava", "btop")
+def themed_apps() -> tuple[str, ...]:
+    """Return the processes to look for before a change of colours: `app` in the manifests, and the bar."""
+    return ("waybar", *apps_of(entries()[0]))
+
+
 # The wallpaper and the keyboard first: they crossfade together.
 WIDGETS_THEMED = tuple(sorted((s.name for s in SERVICES if s.restyle), key=lambda name: name not in ("wall", "kbd")))
 
 
 def reload_apps(pids: dict[str, list[int]], btop: bool) -> None:
-    """Signal the terminal programs to read their rendered files again, without waiting for them."""
-    signal_pids(pids["ghostty"], signal.SIGUSR2)     # reloads its whole config
-    signal_pids(pids["kitty"], signal.SIGUSR1)       # reloads its config
-    signal_pids(pids["nvim"], signal.SIGUSR1)        # applies the colour scheme again on Signal
-    signal_user_cava(pids["cava"])                   # in a terminal: reloads its colours only
-    if btop:
-        signal_pids(pids["btop"], signal.SIGUSR2)    # reads its config and theme again
+    """Send each running program the signal that its entry in the manifest names, without waiting for it."""
+    for app, sig in signals_of(entries()[0]):
+        if app == "cava":
+            signal_user_cava(pids[app])              # in a terminal: reloads its colours only
+        elif app != "btop" or btop:
+            signal_pids(pids[app], sig)
 
 
 def tell_bar(pids: dict[str, list[int]]) -> None:
@@ -73,10 +77,12 @@ def reload_everything(pids: dict[str, list[int]]) -> list[threading.Thread]:
     work = []
     if have("makoctl"):
         work.append(threading.Thread(target=sh, args=("makoctl", "reload")))
-    if pids["terminator"]:
+    if pids.get("terminator"):
         work.append(threading.Thread(target=terminator_reload))
     for t in work:
         t.start()
+    # The user's commands aren't in the list: no switch waits for them.
+    run_commands(commands_of(entries()[0], pids))
     # Never restart the volume card (widgets/osd) here, or a key pressed meanwhile shows nothing.
     # It watches palette.json, and so follows the hue slider too.
     return work
@@ -131,8 +137,16 @@ def apply_mode(want: str, hypr: bool = True) -> None:
 
     With `hypr` False, Hyprland isn't reloaded even if something needs it (IRIDIUM). This blocks
     until every surface has its colours, usually under half a second. It sends no notification,
-    because the whole screen shows the change.
+    because the whole screen shows the change. In a try elsewhere(), it only writes the files.
     """
+    if elsewhere():
+        write_looks(want, load_palette(sure=True)["mode"][want])       # first: the render names the icons and the pointer
+        render_all(want, quiet=True, apply=False)
+        with state_change() as st:
+            st["mode"] = want
+        print("This home isn't the one of a running desktop, so only the files were written, with the GTK theme, icons and pointer.\n"
+              "  GNOME's settings select those three at the next login there.", file=sys.stderr)
+        return
     # 1. Everything slow, which shows nothing yet. `held` gets the files that programs watch.
     held: list = []
     written = render_all(want, quiet=True, looks=False, held=held, bar_fade="0ms")
@@ -154,8 +168,8 @@ def apply_mode(want: str, hypr: bool = True) -> None:
         # the borders change in one frame. The reload brings it back, or the `finally` below.
         keywords.insert(0, "keyword animation border,0")
     apply_btop()
-    pids = pids_named(*THEMED_APPS, "terminator")
-    btop = bool(pids["btop"]) and btop_reloads()      # starts `btop --version`, so not later
+    pids = pids_named(*themed_apps())
+    btop = bool(pids.get("btop")) and btop_reloads()      # starts `btop --version`, so not later
     # 2. The moment. The terminals come first because they take longest to repaint, then GTK apps,
     # the files that programs watch, and the signals. The fastest wait for BORDERS_AFTER_S.
     t0 = time.monotonic()
@@ -216,13 +230,13 @@ def hypr_colour_keywords(ctx: dict) -> list[str]:
     """
     out = []
     for src in ("hyprland-colors.conf", "hypr-plugins.conf"):
-        tmpl = (TEMPLATES / src).read_text()
+        tmpl, rendered, _faults = fill(src, ctx)
         path: list[str] = []
         block: list[tuple[str, str]] = []          # a window rule's colours, until its name is known
         name = ""
         # Pair each rendered line with the template's. A token's value never holds a newline. Cut
         # comments from the rendered line: in the template, `mix(#000000,0.5)` isn't one.
-        for raw, done in zip(tmpl.splitlines(), render(tmpl, ctx, src).splitlines()):
+        for raw, done in zip(tmpl.splitlines(), rendered.splitlines()):
             line = done.split("#", 1)[0].strip()
             if line.endswith("{"):
                 path.append(line[:-1].strip())

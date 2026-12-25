@@ -13,6 +13,7 @@ import library as L
 from common import labels
 from common import env as _env
 from manage.base import DG, DROP_ACTIONS, TAB_KIND, TRASH_MS, bg, clear, drop_action, media_kind, reason, run_dg
+from manage.keys import hypr_focus
 
 
 class Files:
@@ -42,6 +43,7 @@ class Files:
             dlg.set_initial_folder(Gio.File.new_for_path(str(start)))
 
         def done(d, res) -> None:
+            hypr_focus(take=True)
             try:
                 files = d.open_multiple_finish(res)
             except GLib.Error:                  # cancelled
@@ -196,6 +198,7 @@ class Files:
         word = self.ref(key)                        # now: another tab may show when a file is chosen
 
         def done(d, res) -> None:
+            hypr_focus(take=True)
             try:
                 f = d.open_finish(res)
             except GLib.Error:

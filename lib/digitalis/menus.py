@@ -15,17 +15,19 @@ A row's "do" is a list of steps, which the menus carry out in order once the car
 from __future__ import annotations
 
 import json
+import os
 import re
 import signal
 import socket
 import subprocess
+import sys
 import time
 
-from .base import RUN, SELF, STATE_DIR, Fail, hw, usage
+from .base import RUN, SELF, STATE_DIR, Fail, hw, near, usage
 from .proc import TERMINAL, have, notify, running_pid, sh, tell, terminal
 from .hypr import hypr_json, ipc
 from .state import (
-    BUILTIN_MODES, DRIFT_MODE, FX_NAMES, FX_ORDER, WALL_NAMES, WALL_SCENES, idle_settings, kbd_layers, load_state, load_themes,
+    BUILTIN_MODES, DRIFT_MODE, FX_NAMES, FX_ORDER, idle_settings, kbd_layers, load_state, load_themes,
 )
 from .palette import load_palette, mode_name
 from .kbd import kbd_present
@@ -33,10 +35,10 @@ from .residents import VERBS, menu_tell, service
 from .windows import opencode_exe
 from .wall_core import wall_lib, wall_running_kinds
 
-from common import labels      # base has put widgets/ on sys.path
+from common import binds, labels      # base has put widgets/ on sys.path
 from common.ollama import url as ollama_url
 
-LOCAL_MENU = STATE_DIR / "menu.local.json"  # the user's own rows for the Digitalis menu
+LOCAL_MENU = STATE_DIR / "menu.local.json"  # the user's own rows for the Digitalis and the Power menu
 
 
 def menu_ask(msg: dict) -> dict:
@@ -139,7 +141,7 @@ def menu_win(addr: str = "") -> dict | None:
     w = (next((c for c in hypr_json("clients") or [] if c.get("address") == addr), {}) if addr else hypr_json("activewindow")) or {}
     addr = w.get("address")
     if not addr:
-        notify("No window to act on", "Click one, then press Super+M.", subject="Windows", tag="digitalis-win")
+        notify("No window to act on", "Click one, then open its options again.", subject="Windows", tag="digitalis-win")
         return None
     target = f"address:{addr}"
     floating, pinned, fs = w.get("floating"), w.get("pinned"), w.get("fullscreen", 0)
@@ -174,7 +176,7 @@ def menu_win(addr: str = "") -> dict | None:
     ]
     if ws != "special:scratch":                      # there, Move to workspace… takes it out
         rows += [row("Move to the scratchpad", [["dispatch", "movetoworkspacesilent", f"special:scratch,{target}"]],
-                     section="Move", words="window hide", about="Out of sight until you press Super+S.")]
+                     section="Move", words="window hide", about="Out of sight until you open the scratchpad.")]
     rows += [
         row("Screenshot", [focus, ["wait", 0.15], ["digitalis", "shot", "window"]],
             "Super", "PrtSc", section="More", words="take a screenshot of the window capture"),
@@ -308,7 +310,7 @@ def menu_control() -> dict:
          "do": [["spawn", TERMINAL if have(TERMINAL) else "kitty", "--class=digitalis.boot", "-e", SELF, "bootseq"]]},
         dg_row("Repaint everything", ["theme", "reload"], words="reapply current mode", section="System", under="System",
                about="For an app that missed the last colour change."),
-        *local_menu_rows(),
+        *own_part("menu"),
     ]
     return {"tag": "DIGITALIS", "placeholder": "Mode, wallpaper, screen effect…", "rows": rows}
 
@@ -343,7 +345,7 @@ def mode_rows(st: dict) -> list[dict]:
     custom = {"current": True, "hint": f"Hue {themes['hue']}°"} if st["mode"] == "custom" else {}
     return [*map(row, BUILTIN_MODES), *(row(n, hint=f"Hue {v['hue']}°") for n, v in themes["saved"].items()),
             dg_row("Custom colour…", ["quick", "display"], words="hue", glyph=pal[BUILTIN_MODES[0]]["glyph"],
-                   about="Any hue. Save it and it joins Super+T.", **custom)]
+                   about="Any hue. Save it and it joins the other modes.", **custom)]
 
 
 def wall_index() -> tuple:
@@ -365,9 +367,9 @@ def menu_wall() -> dict:
 def wall_rows(st: dict) -> list[dict]:
     """Return the scenes, the videos and models used last, and the playlists."""
     on, cur = bool(running_pid("wall")), labels.state_item(st)
-    rows = [dg_row(WALL_NAMES[sc], ["wall", sc], current=on and sc == cur.get("scene"), about=labels.SCENE_ABOUT[sc],
+    rows = [dg_row(labels.scene_name(sc), ["wall", sc], current=on and sc == cur.get("scene"), about=labels.scene_about(sc),
                    words=" ".join([sc, *(a for a, i in labels.WALL_ALIASES.items() if i == sc), "scene"]))
-            for sc in WALL_SCENES]
+            for sc in labels.scene_ids()]
     lib, index = wall_index()
     kinds = wall_running_kinds() if lib else ()
     for kind, table, key in (("feed", "clips", "clip"), ("mesh", "models", "model")):
@@ -418,32 +420,104 @@ def kbd_rows(st: dict) -> list[dict]:
             dg_row("All lighting…", ["quick", "lighting"], words="open the panel", about="Every layer, with brightness and speed.")]
 
 
-def local_menu_rows() -> list[dict]:
-    """Return the user's own rows for the Digitalis menu, from menu.local.json.
+OWN_FIELDS = {"label": str, "do": list, "menu": str, "ask": (bool, str), "section": str, "about": str, "hint": str, "glyph": str, "caps": list, "words": str}
+OWN_MENUS = {"digitalis": "menu", "power": "power"}
+# Commands that end the session under its open windows or sleep unlocked, and what does it well.
+ROUGH = {"reboot": "session end reboot", "poweroff": "session end poweroff", "halt": "session end poweroff", "shutdown": "session end poweroff",
+         "suspend": "sleep"}
 
-    They have label, section, hint, glyph and caps as other rows do, and `do`, whose steps may
-    only `spawn` a command or run `digitalis`. Skip what isn't valid: the file is written by hand.
+
+def own_rows() -> tuple[list[dict], list[tuple[int, str, str]]]:
+    """Read menu.local.json. Return its rows, and what is wrong as (line, text, menu).
+
+    A mistake takes only its own row out. The menu is "" if the mistake is in the file as a whole.
     """
     try:
-        raw = json.loads(LOCAL_MENU.read_text())
-    except (OSError, ValueError):
-        return []
-    rows = []
-    for r in raw if isinstance(raw, list) else ():
-        if not isinstance(r, dict) or not isinstance(r.get("label"), str) or not r["label"].strip():
-            continue
-        steps = r.get("do")
-        if not isinstance(steps, list) or not steps or not all(
-                isinstance(s, list) and len(s) > 1 and s[0] in ("spawn", "digitalis")
-                and all(isinstance(a, str) for a in s) for s in steps):
-            continue
-        row = {"label": r["label"], "section": r["section"] if isinstance(r.get("section"), str) else "Local",
-               "do": steps}
-        row |= {k: r[k] for k in ("hint", "glyph") if isinstance(r.get(k), str)}
-        if isinstance(r.get("caps"), list) and all(isinstance(c, str) for c in r["caps"]):
-            row["caps"] = r["caps"]
-        rows.append(row)
-    return rows
+        text = LOCAL_MENU.read_text()
+    except FileNotFoundError:
+        return [], []
+    except (OSError, ValueError) as e:
+        return [], [(0, f"It can't be read: {e}.", "")]
+    line = lambda at: text.count("\n", 0, at) + 1
+    skip = lambda at: re.compile(r"\s*").match(text, at).end()
+    rows, wrong, decoder = [], [], json.JSONDecoder()
+    at = skip(0)
+    if text[at:at + 1] != "[":
+        return [], [(line(at), "The file is a list of rows, and begins with [.", "")]
+    at = skip(at + 1)
+    while text[at:at + 1] != "]":
+        try:
+            raw, end = decoder.raw_decode(text, at)
+        except ValueError as e:
+            return rows, [*wrong, (getattr(e, "lineno", line(at)), "This isn't JSON any more. Look for a comma or a quote mark, here or just before.", "")]
+        row, said = own_row(raw)
+        menu = OWN_MENUS.get(str(raw.get("menu", "digitalis")) if isinstance(raw, dict) else "", "")
+        rows += [row] if row else []
+        wrong += [(line(at), said, menu)] if said else []
+        at = skip(end)
+        if text[at:at + 1] == ",":
+            at = skip(at + 1)
+            if text[at:at + 1] == "]":
+                return rows, [*wrong, (line(at), "The last row has a comma after it. Take it out.", "")]
+        elif text[at:at + 1] != "]":
+            return rows, [*wrong, (line(at), "There's a comma missing between two rows, or the ] at the end.", "")]
+    return rows, wrong
+
+
+def own_row(raw: object) -> tuple[dict | None, str]:
+    """Return a row of the user's as the menus take it, or None, and what is wrong with it, or ""."""
+    if not isinstance(raw, dict):
+        return None, 'A row is written in braces: {"label": "…", "do": […]}.'
+    label, steps, menu = raw.get("label"), raw.get("do"), raw.get("menu", "digitalis")
+    if not isinstance(label, str) or not label.strip():
+        return None, "The row has no label."
+    if not isinstance(menu, str) or menu not in OWN_MENUS:
+        return None, f"{label}: menu can be \"digitalis\" or \"power\"."
+    if not isinstance(steps, list) or not steps or not all(isinstance(s, list) and all(isinstance(a, str) for a in s) for s in steps):
+        return None, f'{label}: do is a list of steps, and each step a list of words: [["spawn", "ghostty"]].'
+    for s in steps:
+        if len(s) < 2 or s[0] not in ("spawn", "digitalis"):
+            return None, f"{label}: a step begins with \"spawn\" and a program, or with \"digitalis\" and a command."
+    from .commands import USES
+    if bad := next((s[1] for s in steps if s[0] == "digitalis" and s[1] not in {u.command for u in USES}), ""):
+        return None, f"{label}: there's no command called digitalis {bad}."
+    steps = [[os.path.expanduser(a) if a.startswith("~/") else a for a in s] for s in steps]      # there's no shell to do it
+    kinds = {k: v for k, v in raw.items() if k in OWN_FIELDS and isinstance(v, OWN_FIELDS[k])}
+    ends = any(s[1:3] == ["session", "end"] and s[0] == "digitalis" for s in steps)
+    row = {"label": label, "own": True, "in": OWN_MENUS[menu], "text": f"{label} {kinds.get('words', '')}", "do": steps, "ends": ends,
+           "section": kinds.get("section", "" if menu == "power" else "Local"), **{k: kinds[k] for k in ("hint", "glyph", "about") if k in kinds}}
+    if all(isinstance(c, str) for c in kinds.get("caps", ())):
+        row["caps"] = kinds.get("caps", [])
+    if asks := kinds.get("ask", ends):
+        row |= {"ask": asks, "more": True, "do": [["menu", f"{OWN_MENUS[menu]}-ask", label]], "then": steps}
+    if odd := next((k for k in raw if k not in kinds), ""):
+        return row, f"{label}: {odd} isn't a field." + near(odd, list(OWN_FIELDS)) if odd not in OWN_FIELDS else f"{label}: {odd} can't be {raw[odd]!r}."
+    if rough := next((r for s in steps if s[0] == "spawn" and (r := ROUGH.get(s[2] if s[1] == "systemctl" and s[2:] else s[1]))), ""):
+        return row, f"{label}: that {'can sleep unlocked' if rough == 'sleep' else 'leaves no app time to save'}. Use digitalis {rough}."
+    return row, ""
+
+
+def own_part(menu: str) -> list[dict]:
+    """Return the user's rows for one menu, and a row that says so if the file has a mistake."""
+    rows, wrong = own_rows()
+    found = [r for r in rows if r["in"] == menu]
+    if mine := [(line, what) for line, what, where in wrong if where in ("", menu)]:
+        at, what = mine[0]
+        print(f"menu.local.json, line {at}: {what}", file=sys.stderr, flush=True)
+        found.append({"label": f"menu.local.json has a mistake in line {at}" if at else "menu.local.json can't be read", "own": True, "about": what,
+                      "section": "" if menu == "power" else "Local", "do": [["spawn", "xdg-open", str(LOCAL_MENU)]]})
+    return found
+
+
+def own_ask(menu: str, label: str) -> dict | None:
+    """Return the question before a row of the user's own, with the apps that are open if it ends the session."""
+    r = next((r for r in own_rows()[0] if r["in"] == menu and r["label"] == label and "then" in r), None)
+    if r is None:                                    # the file was changed while the menu was open
+        return None
+    said = r["ask"] if isinstance(r["ask"], str) else ""
+    lead = end_question(label, open_apps(), said) if r["ends"] else said or f"{label}?"
+    return {"tag": "POWER" if menu == "power" else "DIGITALIS", "lead": lead, "back": ["menu", menu],
+            "rows": [{"glyph": "󰜺", "label": "Cancel", "do": []}, {"glyph": r.get("glyph", ""), "label": label, "do": r["then"]}]}
 
 
 def cmd_power(_: list[str]) -> None:
@@ -476,6 +550,7 @@ def menu_power() -> dict:
         asks = cmd[1] == "session"
         rows.append({"glyph": glyph, "label": label, "caps": caps, "more": asks, "text": f"{label} {words}", "about": about,
                      "do": [["menu", "power-ask", i]] if asks else [power_step(cmd)]})
+    rows += own_part("power")
     rows.append(dg_row("Lock and sleep times…", ["quick", "power"], glyph="󰒲", words="open settings idle timers", about=idle_words()))
     return {"tag": "POWER", "rows": rows}
 
@@ -510,19 +585,27 @@ def open_apps() -> list[str] | None:
     return list(dict.fromkeys(names))
 
 
-def end_question(verb: str, apps: list[str] | None) -> str:
-    """Return the Power menu's question, with what happens to open work on a second line."""
+def end_question(verb: str, apps: list[str] | None, own: str = "") -> str:
+    """Return the Power menu's question, with what happens to open work on a second line.
+
+    `own` is a question of the user's, which then stands on the first.
+    """
     care = "Save first: not every app reminds you."
     if apps is None:
-        return f"{verb}?\nOpen apps will be asked to close. {care}"
+        return f"{own or verb + '?'}\nOpen apps will be asked to close. {care}"
     if not apps:
-        return f"{verb} now?"
+        return own or f"{verb} now?"
     named = f"{len(apps)} apps" if len(apps) > 3 else " and ".join(filter(None, (", ".join(apps[:-1]), apps[-1])))
+    if own:
+        return f"{own}\n{named[:1].upper()}{named[1:]} will be asked to close. {care}"
     return f"{verb} with {named} open?\n{'They' if len(apps) > 1 else 'It'}'ll be asked to close. {care}"
 
 
-def menu_power_ask(i: int) -> dict:
-    glyph, label, cmd, *_ = POWER[int(i)]
+def menu_power_ask(which: int | str) -> dict | None:
+    """Return the question before a row of POWER, by its place, or before one of the user's, by its label."""
+    if isinstance(which, str):
+        return own_ask("power", which)
+    glyph, label, cmd, *_ = POWER[which]
     return {"tag": "POWER", "lead": end_question(label, open_apps()), "back": ["menu", "power"],
             "rows": [{"glyph": "󰜺", "label": "Cancel", "do": []}, {"glyph": glyph, "label": label, "do": [power_step(cmd)]}]}
 
@@ -575,8 +658,21 @@ def menu_clip() -> dict | None:
     return {"tag": "CLIPBOARD HISTORY", "rows": rows, "noun": ["entry", "entries"], "verb": "copy", "width": 720}
 
 
+def as_bound(build):
+    """Return a builder whose rows show the keys that are bound now, not those of binds.conf."""
+    def built(*args) -> dict | None:
+        spec = build(*args)
+        rows = [r for r in (spec or {}).get("rows", ()) if r.get("caps") and not r.get("own")]
+        if rows:
+            live = binds.now()
+            for r in rows:
+                r["caps"] = live.caps(*r["caps"])
+        return spec
+    return built
+
+
 # Each menu's builder. A key or a command opens the first four. NAME-... opens from NAME, and the
 # key of NAME closes it.
-MENUS = {"win": menu_win, "menu": menu_control, "power": menu_power, "clip": menu_clip,
-         "win-move": menu_win_move, "power-ask": menu_power_ask,
-         "menu-mode": menu_mode, "menu-wall": menu_wall, "menu-fx": menu_fx, "menu-kbd": menu_kbd}
+MENUS = {"win": as_bound(menu_win), "menu": as_bound(menu_control), "power": as_bound(menu_power), "clip": menu_clip,
+         "win-move": as_bound(menu_win_move), "power-ask": menu_power_ask, "menu-ask": lambda label: own_ask("menu", label),
+         "menu-mode": menu_mode, "menu-wall": as_bound(menu_wall), "menu-fx": menu_fx, "menu-kbd": menu_kbd}

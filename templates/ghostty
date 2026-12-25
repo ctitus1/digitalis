@@ -1,4 +1,4 @@
-# DIGITALIS generated, mode {{mode}}. Edit templates/ghostty in the repo, then `digitalis theme reload`.
+# DIGITALIS generated, mode {{mode}}. Your own settings go in ~/.config/ghostty/local, then `digitalis theme reload`.
 font-family            = {{fonts.mono}}
 font-size              = {{fonts.size}}
 font-feature           = calt
@@ -8,7 +8,10 @@ adjust-cell-height     = 8%
 # No `command`: Ghostty runs your login shell. For the prompt and colours of config/zsh/.zshrc, that
 # is zsh (chsh -s /usr/bin/zsh).
 shell-integration      = detect
-shell-integration-features = cursor,sudo,title
+# Without `sudo`, which adds an option that Ubuntu's sudo refuses together with -v and -k.
+shell-integration-features = cursor,title
+# Ubuntu's ~/.bashrc colours the prompt only for terminals it knows by name, unless this is set.
+env = force_color_prompt=yes
 
 background             = {{bg}}
 foreground             = {{fg}}

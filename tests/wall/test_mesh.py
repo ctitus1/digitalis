@@ -15,6 +15,7 @@ from pathlib import Path
 
 WALL = Path(__file__).resolve().parents[2] / "widgets" / "wall"
 sys.path.insert(0, str(WALL))
+import _models  # noqa: E402
 import lookmeta  # noqa: E402
 import mesh  # noqa: E402
 import rigs  # noqa: E402
@@ -224,17 +225,14 @@ def test_edge_density():
 
 
 def test_animation_frames():
-    fox = Path.home() / ".local/share/digitalis/wall/media/models/test/fox/Fox.glb"
-    if not fox.exists():
-        return
-    dst = TMP / "fox.dgmesh"
-    subprocess.run([sys.executable, "-I", str(WALL / "meshbake.py"), str(fox), str(dst)], check=True,
+    dst = TMP / "walker.dgmesh"
+    subprocess.run([sys.executable, "-I", str(WALL / "meshbake.py"), str(_models.walker(TMP / "walker.glb")), str(dst)], check=True,
                    capture_output=True, timeout=120)
     s = mesh.MeshSource()
-    s.open({"kind": "mesh", "model": "fox", "path": str(dst), "rig": "orbit"}, {})
-    assert s.joints == 24 and len(s.anims) == 3
+    s.open({"kind": "mesh", "model": "walker", "path": str(dst), "rig": "orbit"}, {})
+    assert s.joints == 5 and len(s.anims) == 3
     rows = s.joint_rows()
-    assert len(rows) == 24 * 12
+    assert len(rows) == 5 * 12
     seen = set()
     for k in range(60):
         s.clock = k * 0.5
@@ -249,7 +247,7 @@ def test_animation_frames():
     import rigs as _r
     assert _r.clean_params({"anim": "3"})["anim"] == "3" and _r.clean_params({"anim": "x"})["anim"] == "cycle"
     s.update({**s.item, "params": {"rig": {"anim": "off"}}})
-    assert s.anim_frame() is None and len(s.joint_rows()) == 24 * 12     # the rest pose
+    assert s.anim_frame() is None and len(s.joint_rows()) == 5 * 12     # the rest pose
     s.close()
 
 

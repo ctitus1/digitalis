@@ -1,9 +1,10 @@
+# long, covers: config/hypr/ widgets/common/ widgets/menu/ widgets/quick/ widgets/overview/ widgets/hud/
 """Press keys and run commands in any order, faster than a person.
 
 Now and then the session is locked and checked: commands finished, the keyboard free, one of each
 resident process, state.json whole, a bar on every screen, nothing in the logs.
 
-`test_monkey.py SEED STEPS` gives another run than the one of tools/check.sh. A failure names its
+`test_monkey.py SEED STEPS` gives another run than the one of tools/check. A failure names its
 seed and what came before it.
 """
 import json

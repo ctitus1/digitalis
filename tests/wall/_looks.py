@@ -1,10 +1,10 @@
-"""Draw every image look on both test clips in one mode, without a window (wall.py --render-batch).
+"""Draw every image look on two clips (_clips.py) in one mode, without a window (wall.py --render-batch).
 
 Each look compiles and draws something, and no pixel is black from a NaN. Every pixel with an OKLCH
 chroma over 0.04 is within 25 degrees of the mode's accent hue, except with GRADE at pull 0. The
 same --time gives the same picture twice.
 
-There is one test file a mode (test_looks_*.py), so that check.sh runs them side by side. Each clip
+There is one test file a mode (test_looks_*.py), so that tools/check runs them side by side. Each clip
 has a process here, because a render mostly waits for its decoder.
 """
 from __future__ import annotations
@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WALL = ROOT / "widgets" / "wall"
 sys.path.insert(0, str(WALL))
 sys.path.insert(0, str(ROOT / "widgets"))
-CLIPS = Path.home() / ".local" / "share" / "digitalis" / "wall" / "media" / "videos" / "test"
+import _clips  # noqa: E402
+
 PALETTE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "digitalis" / "current" / "palette.json"
 
 
@@ -45,9 +46,8 @@ def check(mode: str) -> int:
     except ImportError:
         print("skipped: no numpy/PIL")
         return 0
-    clips = [CLIPS / "badapple_1080p60_h264.mp4", CLIPS / "bbb_meadow_1080p60_h264.mp4"]
-    if not os.environ.get("WAYLAND_DISPLAY") or not all(c.exists() for c in clips) or not PALETTE.exists():
-        print("skipped: no Wayland display, test clips or palette")
+    if not os.environ.get("WAYLAND_DISPLAY") or not _clips.here() or not PALETTE.exists():
+        print("skipped: no Wayland display, ffmpeg or palette")
         return 0
     import lookmeta
     import video
@@ -59,12 +59,12 @@ def check(mode: str) -> int:
     out = Path(tempfile.mkdtemp(prefix="dg-render-"))
     batches = []
     try:
-        for clip in clips:
+        for clip in (_clips.make(out / "flat.mp4", _clips.FLAT), _clips.make(out / "colour.mp4", _clips.COLOUR)):
             jobs = [{"item": {"kind": "feed", "path": str(clip), "look": look}, "size": "640x400",
-                     "out": str(out / f"{clip.stem[:3]}-{look}.png"), "frames": 2, "fps": 4, "mode": mode, "time": 3.0}
+                     "out": str(out / f"{clip.stem}-{look}.png"), "frames": 2, "fps": 4, "mode": mode, "time": 3.0}
                     for look in looks]
-            jobs.append(dict(jobs[-1], out=str(out / f"{clip.stem[:3]}-again.png")))
-            f = out / f"{clip.stem[:3]}.json"
+            jobs.append(dict(jobs[-1], out=str(out / f"{clip.stem}-again.png")))
+            f = out / f"{clip.stem}.json"
             f.write_text(json.dumps(jobs))
             with open(f.with_suffix(".log"), "w") as log:
                 batches.append((jobs, f, subprocess.Popen([sys.executable, str(WALL / "wall.py"), "--render-batch", str(f)],

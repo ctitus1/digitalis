@@ -1,4 +1,4 @@
-# DIGITALIS generated. Edit templates/cursor-default.theme in the repo.
+# DIGITALIS generated. To change it, put a copy of templates/cursor-default.theme in ~/.config/digitalis/templates.
 # The "default" cursor theme, for an app that is told no theme's name, such as Steam's interface in its
 # own runtime. Without it, such an app draws X's old core cursors. Ubuntu's own default, in
 # /usr/share/icons/default, is Adwaita.

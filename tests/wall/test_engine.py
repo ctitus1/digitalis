@@ -1,3 +1,4 @@
+# long, covers: widgets/wall/
 """The wallpaper's engine off screen (_engine.py), through the wall's own frame chain.
 
   - A feed started in performance mode rests on its first frame.
@@ -23,6 +24,7 @@ import threading
 import time
 from pathlib import Path
 
+import _clips
 import _engine
 
 
@@ -548,7 +550,7 @@ def not_imported(root, clip) -> None:
     """
     import video
     if video.gst_va() is None:
-        print("skipped zero copy: not installed")
+        print("skipped: zero copy:", _clips.why_no_gst(video))
         return
     app = _engine.app(scene="rain")
     area = _engine.Area(app)

@@ -6,7 +6,6 @@ and a playlist "reel". labels.WALL_WORDS translates what is typed.
 from __future__ import annotations
 
 import json
-import math
 import os
 import shutil
 import signal
@@ -17,7 +16,7 @@ from pathlib import Path
 from .base import REPO, RUN, Fail, near, usage
 from .proc import stopped_mark, tell
 from .residents import service
-from .state import WALL_NAMES, WALL_SCENES, load_state, state_change
+from .state import load_state, state_change
 
 from common import labels      # base has put widgets/ on sys.path
 
@@ -55,7 +54,7 @@ def wall_show(change, start: bool = True) -> dict:
     """
     with state_change() as st:
         change(st)
-        if st["wall"] in WALL_SCENES:
+        if st["wall"] in labels.scene_ids():
             st["wall_scene"] = st["wall"]
         st["wall_on"] = True
     stopped_mark("wall", False)
@@ -86,25 +85,30 @@ def wall_sock(req: dict, timeout: float = 2.0) -> dict | None:
         return None
 
 
-def wall_value(v: str):
-    """Return the value of KEY=VALUE: a number, a boolean for on and off, else the word."""
-    low = v.strip().lower()
-    if low in ("on", "true", "yes"):
-        return True
-    if low in ("off", "false", "no"):
-        return False
-    try:
-        f = float(low)
-        return f if math.isfinite(f) else v
-    except ValueError:
-        return v.strip()
+def wall_values(name: str, specs: tuple, given: dict[str, str]) -> dict:
+    """Return the settings typed for an effect, a layer or the camera, read by its own list of them.
+
+    A setting that it doesn't have is refused, and so is a value that can't be read or is out of range.
+    """
+    known = {p.name.lower(): p for p in specs}
+    out = {}
+    for key, text in given.items():
+        if not known:
+            raise Fail(f"{name} has no settings.")
+        if key not in known:
+            raise Fail(f"{name} has no setting called {key!r}.{near(key, {k: k for k in known})}\n  It has {', '.join(known)}.")
+        try:
+            out[known[key].name] = labels.lookmeta().read(known[key], text)
+        except ValueError as e:
+            raise Fail(f"{name}: {e}") from None
+    return out
 
 
 def wall_opts(args: list[str], keys: dict[str, tuple]) -> tuple[dict, dict, list[str]]:
     """Split words such as `effect glyph fit panel density=0.4 camera.speed=1.5 bunny`.
 
-    Return the options, the settings by group ("" is the effect's own, "rig" the camera's) and the
-    other words.
+    Return the options, the settings by group ("" is the effect's own, "rig" the camera's) as they
+    were typed, and the other words.
 
     Args:
         keys: Each option's choices. () allows any word.
@@ -126,7 +130,7 @@ def wall_opts(args: list[str], keys: dict[str, tuple]) -> tuple[dict, dict, list
             k, _, v = a.partition("=")
             group, _, name = k.rpartition(".")
             group = labels.WALL_WORDS.get(group.strip().lower(), group.strip().lower())
-            params.setdefault(group or "", {})[name.strip().lower()] = wall_value(v)
+            params.setdefault(group or "", {})[name.strip().lower()] = v.strip()
         else:
             rest.append(a)
         i += 1
@@ -235,6 +239,8 @@ def wall_params(item: dict, params: dict) -> None:
     """Put KEY=VALUE settings into the item, under the ID of its effect, "rig" or a layer's ID."""
     if not params:
         return
+    L = wall_lib()
+    looks, over = L.looks(item["kind"]), L.layers(item["kind"])
     item["params"] = dict(item.get("params") or {})
     layers = [x for x in item.get("layers") or [] if isinstance(x, str)]
     for group, vals in params.items():
@@ -242,14 +248,22 @@ def wall_params(item: dict, params: dict) -> None:
             raise Fail(f"{group!r} isn't in use here, so it has no settings to change.\n"
                        "  KEY=VALUE is for the effect, LAYER.KEY=VALUE for a layer, camera.KEY=VALUE for a model's camera.\n"
                        f"  Layers in use: {', '.join(layers) or 'none'}")
-        g = group or (item.get("look") or "")
-        item["params"][g] = {**(item["params"].get(g) or {}), **vals}
+        g = group or item.get("look") or L.resolve(item)[0]["look"]
+        if g in layers and g not in over:
+            continue                                # refused with the item, where all of them are named
+        if g == "rig":
+            name, specs = "The camera", tuple(labels.lookmeta().Param(*p) for p in L.rig_params())
+        elif meta := (over if g in layers else looks).get(g):
+            name, specs = meta.name, meta.params
+        else:                                       # cycle or shuffle, whose effects have their own
+            raise Fail(f"{g.capitalize()} has no settings. Choose one effect, then set it.\n  digitalis wall list effects shows them.")
+        item["params"][g] = {**(item["params"].get(g) or {}), **wall_values(name, specs, vals)}
 
 
 def wall_playing_media(what: str) -> str:
     st = load_state()
     if st["wall"] not in ("feed", "mesh"):
-        raise Fail(f"{WALL_NAMES.get(st['wall']) or 'A playlist'} doesn't take {what}.\n"
+        raise Fail(f"{'A playlist' if st['wall'] == 'reel' else labels.scene_name(st['wall'])} doesn't take {what}.\n"
                    "  Switch to a video or a model first, with digitalis wall video or digitalis wall model.")
     return st["wall"]
 
@@ -263,39 +277,67 @@ def wall_no_layers(dropped: list[str], over: str) -> Fail:
     return Fail(why + "\n  digitalis wall list layers shows them all, and what each goes over.")
 
 
-def wall_scene_layers(scene: str, args: list[str], st: dict) -> dict | None:
-    """Return wall_layers for state.json, from the words after a scene, or None if there are none.
+def wall_own_faults(keep: bool = True) -> tuple[list, bool]:
+    """Return the mistakes in the user's own effects, layers and scenes (widgets/wall/own.py: check)."""
+    wall_lib()                                  # puts widgets/wall on the path
+    import own
+    return own.check(keep)
 
-    The words are `[layers A+B|none] [LAYER.KEY=VALUE…]`. wall_layers holds the layers over the
-    scenes, with their settings.
+
+def wall_refuse(metas) -> None:
+    """Raise Fail if the graphics driver refuses one of these files of the user's own."""
+    mine = {m.path: m for m in metas if m is not None and m.user}
+    for fault in wall_own_faults()[0] if mine else ():
+        if fault.path in mine:
+            raise Fail(f"{mine[fault.path].name} can't be drawn, so nothing changed.\n  {fault.path}\n"
+                       f"  {f'Line {fault.line}: ' if fault.line else ''}{fault.what}")
+
+
+def wall_scene_state(scene: str, args: list[str], st: dict) -> dict:
+    """Return what state.json gets from the words after a scene: wall_layers, and wall_scenes for an own one.
+
+    The words are `[KEY=VALUE…] [layers A+B|none] [LAYER.KEY=VALUE…]`. wall_layers holds the layers
+    over the scenes with their settings, and wall_scenes the settings of each scene of the user's own.
     """
     opts, params, rest = wall_opts(args, {"layers": ()})
     if rest or (not opts and not params):
         usage("wall SCENE")
-    was = labels.state_item({"wall": scene, "wall_layers": st.get("wall_layers")})
+    mine = labels.own_scene(scene)
+    was = labels.state_item({"wall": scene, "wall_layers": st.get("wall_layers"), "wall_scenes": st.get("wall_scenes")})
     ids = was.get("layers") or []
     if "layers" in opts:
         ids = [] if opts["layers"] in ("none", "off") else [w for w in opts["layers"].split("+") if w]
     given = {k: dict(v) for k, v in (was.get("params") or {}).items() if isinstance(v, dict)}
     for group, vals in params.items():
+        if mine is not None and group in ("", scene):
+            given[scene] = {**given.get(scene, {}), **wall_values(mine.name, mine.params, vals)}
+            continue
         if group not in ids:
-            raise Fail((f"{group!r} isn't one of the layers in use." if group else "A scene has no settings of its own, only its layers have.")
+            raise Fail((f"{group!r} isn't one of the layers in use." if group else "A built-in scene has no settings of its own, only its layers have.")
                        + f"\n  LAYER.KEY=VALUE sets one. Layers in use: {', '.join(ids) or 'none'}")
-        given[group] = {**given.get(group, {}), **vals}
+        if meta := wall_lib().layers("scene").get(group):       # one that isn't there is refused below
+            given[group] = {**given.get(group, {}), **wall_values(meta.name, meta.params, vals)}
     clean, why = wall_lib().resolve({"kind": "scene", "scene": scene, "layers": ids, "params": given})
     if why:
         raise Fail(why)
     dropped = [x for x in ids if x not in (clean.get("layers") or [])]
     if dropped:
-        raise wall_no_layers(dropped, WALL_NAMES[scene])
-    return {"layers": clean.get("layers") or [], "params": clean.get("params") or {}}
+        raise wall_no_layers(dropped, labels.scene_name(scene))
+    known = wall_lib().layers("scene")
+    wall_refuse([mine, *(known.get(x) for x in clean.get("layers") or [])])
+    params = clean.get("params") or {}
+    out = {"wall_layers": {"layers": clean.get("layers") or [], "params": {k: v for k, v in params.items() if k != scene}}}
+    if mine is not None:
+        out["wall_scenes"] = {**(st.get("wall_scenes") or {}), scene: params.get(scene, {})}
+    return out
 
 
 def wall_reel_item(word: str, lib, st: dict) -> dict:
     """Return the playlist item that a word on the command line stands for.
 
     That is a scene, video:ID[:EFFECT[+LAYER…]], model:ID[:EFFECT[:CAMERA]] or current. After an @
-    comes how long it plays: seconds, 2m, clip, rig or 2x. The default is 60 s.
+    comes how long it plays: seconds, 2m, clip, rig or 2x. The default is 60 s. A scene comes with
+    the layers over the scenes, and an effect with what was last set for it, as either would show now.
     """
     L = wall_lib()
     word, _, dur = word.partition("@")
@@ -304,8 +346,8 @@ def wall_reel_item(word: str, lib, st: dict) -> dict:
         item = labels.state_item(st)
         if item["kind"] == "reel":
             raise Fail("A playlist is what's playing, and one can't hold another.\n  Name a scene, a video or a model.")
-    elif labels.wall_id(parts[0]) in WALL_SCENES and len(parts) == 1:
-        item = {"kind": "scene", "scene": labels.wall_id(parts[0])}
+    elif labels.wall_id(parts[0]) in labels.scene_ids() and len(parts) == 1:
+        item = labels.state_item({"wall": labels.wall_id(parts[0]), "wall_layers": st.get("wall_layers"), "wall_scenes": st.get("wall_scenes")})
     elif labels.wall_id(parts[0]) in ("feed", "mesh") and len(parts) >= 2:
         kind = labels.wall_id(parts[0])
         table, key = ("clips", "clip") if kind == "feed" else ("models", "model")
@@ -320,7 +362,7 @@ def wall_reel_item(word: str, lib, st: dict) -> dict:
         if kind == "mesh" and len(parts) > 3 and parts[3]:
             item["rig"] = parts[3]
     else:
-        raise Fail(f"There's no wallpaper called {word!r}.{near(word, {**{n: n for n in WALL_SCENES}, **{a: a for a in labels.WALL_ALIASES}})}\n"
+        raise Fail(f"There's no wallpaper called {word!r}.{near(word, {**{n: n for n in labels.scene_ids()}, **{a: a for a in labels.WALL_ALIASES}})}\n"
                    "  Write a scene, video:ID[:EFFECT], model:ID[:EFFECT[:CAMERA]] or current.")
     if dur:
         if L.clean_dur(dur) is None:
@@ -330,6 +372,10 @@ def wall_reel_item(word: str, lib, st: dict) -> dict:
     clean, why = L.resolve(item, lib)
     if why:
         raise Fail(why)
+    if parts[0] != "current" and item["kind"] in ("feed", "mesh"):
+        last = (st.get(f"wall_{item['kind']}") or {}).get("params") or {}
+        used = (clean["look"], *clean.get("layers", ()), *(("rig",) if "rig" in item else ()))
+        clean, _ = L.resolve({**item, "params": {k: v for k, v in last.items() if k in used}}, lib)
     clean.setdefault("dur", 60)
     return clean
 

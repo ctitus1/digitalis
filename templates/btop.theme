@@ -1,4 +1,4 @@
-# DIGITALIS generated, mode {{mode}}. Edit templates/btop.theme
+# DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/btop.theme in ~/.config/digitalis/templates
 theme[main_bg]="{{bg}}"
 theme[main_fg]="{{fg}}"
 theme[title]="{{fg}}"

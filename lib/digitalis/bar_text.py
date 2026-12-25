@@ -162,7 +162,22 @@ def pango_gap(px: float, edge: str = "") -> str:
 
 def text_width(text: str) -> float:
     """Return the width of a value on the bar in px, or an estimate if Pango can't be loaded."""
-    if text not in _WIDTHS:
+    return markup_width(html.escape(text), text)
+
+
+def reading_width(text: str) -> float:
+    """Return the px that a reading such as "TEMP 88°" takes on the bar, with the room beside it.
+
+    A word in capitals is a label, drawn as one. Each label begins another figure of the same module.
+    """
+    figures = re.sub(r"(?<=\S) (?=[A-Z]{2,} )", "\n", text).split("\n")
+    drawn = [re.sub(r"^([A-Z]{2,})(?= |$)", lambda m: wb_label(m[1]), html.escape(one)) for one in figures]
+    return sum(markup_width(markup, one) + 16 for markup, one in zip(drawn, figures, strict=True))
+
+
+def markup_width(markup: str, text: str) -> float:
+    """Return the width of Pango markup in the bar's own font. `text` is what it says."""
+    if markup not in _WIDTHS:
         try:
             import gi
             gi.require_version("Pango", "1.0")
@@ -171,11 +186,11 @@ def text_width(text: str) -> float:
             from gi.repository import Pango, PangoCairo
             layout = PangoCairo.create_layout(cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 4, 4)))
             layout.set_font_description(Pango.FontDescription.from_string(f"{load_palette()['fonts']['ui']}, 13px"))
-            layout.set_markup(f"<span font_features='tnum'>{html.escape(text)}</span>", -1)
-            _WIDTHS[text] = layout.get_extents()[1].width / Pango.SCALE
+            layout.set_markup(f"<span font_features='tnum'>{markup}</span>", -1)
+            _WIDTHS[markup] = layout.get_extents()[1].width / Pango.SCALE
         except Exception:  # noqa: BLE001 - a wrong width only moves the text a little
-            _WIDTHS[text] = 8.2 * len(text)
-    return _WIDTHS[text]
+            _WIDTHS[markup] = 8.2 * len(text)
+    return _WIDTHS[markup]
 
 
 _WIDTHS: dict[str, float] = {}

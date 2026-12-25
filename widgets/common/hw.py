@@ -16,6 +16,8 @@ DRM = Path("/sys/class/drm")
 PCI = Path("/sys/bus/pci/devices")
 POWER = Path("/sys/class/power_supply")
 VENDORS = {"0x8086": "intel", "0x10de": "nvidia", "0x1002": "amd"}
+# The kernel binds a virtual machine's GPU through the bus, and names that driver, not the one of the GPU.
+DRIVER_NAMES = {"virtio-pci": "virtio_gpu"}
 MESA_DRIVERS = ("i915", "xe", "amdgpu", "radeon", "nouveau", "virtio_gpu", "vmwgfx")
 PANEL_CONNECTORS = ("eDP", "LVDS", "DSI")      # how a built-in screen's port begins
 
@@ -53,7 +55,7 @@ def gpus() -> tuple[dict, ...]:
             "pci": pci,
             "card": card.name,
             "vendor": VENDORS.get(_read(dev / "vendor"), _read(dev / "vendor")),
-            "driver": driver,
+            "driver": DRIVER_NAMES.get(driver, driver),
             "boot_vga": _read(dev / "boot_vga") == "1",
             "panel": any(c.startswith(PANEL_CONNECTORS) for c in connected),
             "connected": connected,

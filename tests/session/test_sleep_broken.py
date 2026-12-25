@@ -1,3 +1,4 @@
+# long, covers: widgets/lock/ lib/digitalis/lock.py lib/digitalis/guard.py config/hypr/ lib/digitalis/idle.py
 """Lock screens fail while the machine is asked to sleep.
 
 It sleeps behind the next one, or not at all.

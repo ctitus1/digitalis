@@ -437,3 +437,9 @@ Scales (OKLCH L / C / h):
 Every hue the custom slider can give is built and checked: the rows above, and the status colours at least 30° from the accent and 25° from each other.
 
 All 360 pass.
+
+## backgrounds of their own
+
+A saved mode can have a background of another hue, with a chroma of at most 0.03. At that strength, the rows above are checked for an accent every 6° with a background every 15°.
+
+All pass.

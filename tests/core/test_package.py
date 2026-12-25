@@ -80,7 +80,7 @@ def test_loaded_by_path_as_the_menus_do() -> None:
     loader = importlib.machinery.SourceFileLoader("digitalis_cli", str(REPO / "bin" / "digitalis"))
     m = importlib.util.module_from_spec(importlib.util.spec_from_loader("digitalis_cli", loader))
     loader.exec_module(m)
-    assert set(m.MENUS) == {"win", "menu", "power", "clip", "win-move", "power-ask", "menu-mode", "menu-wall", "menu-fx", "menu-kbd"} and m.MENUS["power"]()["tag"] == "POWER"
+    assert set(m.MENUS) == {"win", "menu", "power", "clip", "win-move", "power-ask", "menu-ask", "menu-mode", "menu-wall", "menu-fx", "menu-kbd"} and m.MENUS["power"]()["tag"] == "POWER"
     for gone in ("no_such_name", "__path__"):
         assert not hasattr(m, gone)
 

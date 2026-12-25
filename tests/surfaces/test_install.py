@@ -21,6 +21,9 @@ repo, root, sysfs = tmp / "repo", tmp / "root", tmp / "sys"
 (repo / "boot" / "grub").mkdir(parents=True)
 for f in ("install/boot.sh", "boot/grub/05_digitalis"):
     shutil.copy2(_rig.REPO / f, repo / f)
+(repo / "widgets/common").mkdir(parents=True)
+for f in ("labels.py", "hw.py"):                               # the names of the modes
+    shutil.copy2(_rig.REPO / "widgets/common" / f, repo / "widgets/common" / f)
 # the art, made up (drawing it takes a while): generate.py writes boot/build
 (repo / "boot" / "generate.py").write_text('''
 import pathlib, sys
@@ -45,13 +48,13 @@ case "$1" in --query) echo "Status: manual"; echo "Value: $(cat {chosen})" ;; --
 # a full disk, or a cut: `mv`, `install` and `awk` fail where FAIL says, half done
 for name, half in (("mv", ""), ("install", 'for f; do :; done; echo half > "$f"; '), ("awk", "echo half; ")):
     (shims / name).write_text(f'''#!/bin/sh
-case " $FAIL " in *" {name} "*) for w in $FAIL; do case "$*" in *$w*) {half}exit 2 ;; esac; done ;; esac
+case " $FAIL " in *" {name} "*) for w in ${{FAIL#{name}}}; do case "$*" in *$w*) {half}exit 2 ;; esac; done ;; esac
 exec /usr/bin/{name} "$@"
 ''')
 for name in ("update-alternatives", "mv", "install", "awk"):
     (shims / name).chmod(0o755)
 # numpy and Pillow are only for the real pictures
-(shims / "python3").write_text(f'#!/bin/sh\n[ "$1" = -c ] && exit 0\nexec {sys.executable} "$@"\n')
+(shims / "python3").write_text(f'#!/bin/sh\ncase "$1 $2" in "-c import numpy"*) exit 0 ;; esac\nexec {sys.executable} "$@"\n')
 (shims / "python3").chmod(0o755)
 
 
@@ -70,7 +73,7 @@ write(sysfs / "class/drm/card0/device/vendor", "0x10de\n")
 (sysfs / "drivers/i915").mkdir(parents=True)
 (panel / "device/device").mkdir(parents=True)
 (panel / "device/device/driver").symlink_to(sysfs / "drivers/i915")
-env = {**os.environ, "PATH": f"{shims}:/usr/bin:/bin", "DIGITALIS_ROOT": str(root), "DIGITALIS_SYSFS": str(sysfs)}
+env = {**os.environ, "PATH": f"{shims}:/usr/bin:/bin", "DIGITALIS_ROOT": str(root), "DIGITALIS_SYSFS": str(sysfs), "XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}
 
 
 def boot(*args, fail=""):
@@ -87,6 +90,9 @@ chosen.write_text(STOCK + "\n")
 before = tree()
 r = boot("--dry-run")
 check("a dry run changes nothing", r.returncode == 0 and tree() == before)
+for given, name in ((), "SODIUM"), (("--mode", "blue"), "NEON"), (("--mode", "Argon"), "ARGON"), (("--mode", "mine"), "MINE"):
+    said = boot("--dry-run", *given).stdout
+    check(f"it says {name}", f" in {name}, at 2560x1600" in said)
 r = boot()
 installed = tree()
 theme = "boot/grub/themes/digitalis/theme.txt"
@@ -100,6 +106,22 @@ chosen.write_text(OURS + "\n")
 r = boot()
 check("again, it has nothing to do", r.returncode == 0 and tree() == installed and "up to date" in r.stdout and
       "update-grub" not in r.stdout and "initramfs already has it" in r.stdout)
+
+# a run that was cut off by the power: every file is in place, and GRUB and the initramfs don't know yet
+marks = [root / "var/lib/digitalis" / f"unfinished-{x}" for x in ("grub", "plymouth")]
+check("a finished run leaves no mark", not any(m.exists() for m in marks))
+for args in ((), ("--undo",), ()):
+    if args:
+        chosen.write_text(STOCK + "\n")
+        boot("--undo")
+    for m in marks:
+        write(m, "")
+    r = boot(*args)
+    check(f"after a cut, {args or 'installing'} rebuilds both", r.returncode == 0 and "update-grub" in r.stdout and "update-initramfs" in r.stdout
+          and not any(m.exists() for m in marks))
+    boot()
+    chosen.write_text(OURS + "\n")
+check("(it's installed again)", tree() == installed)
 
 # a step that fails (a full disk; here a file that can't be read)
 build = repo / "boot/build"
@@ -200,6 +222,7 @@ def bookmarks(home, old, runs=2, forget=False, uninstalls=1):
     for _ in range(uninstalls):
         r = subprocess.run([str(repo / "install/uninstall.sh"), "--yes"], env=e, capture_output=True, text=True, timeout=30)
         check(f"uninstall goes through to its end {r.stderr}", r.returncode == 0 and "Digitalis is uninstalled. Log out" in r.stdout)
+        (home / "said").write_text(r.stdout)
     return mid, f.read_text().replace(str(home), "~").splitlines()
 
 
@@ -224,6 +247,27 @@ check("the list is never swapped for another file", bookmarks(home, [mine])[1] =
       and (home / ".config/gtk-3.0/bookmarks.tmp").read_text() == "file:///other Other\n")
 check("a list that is a link stays one", (home / ".config/gtk-3.0/bookmarks").is_symlink()
       and [p.name for p in (home / "dotfiles").iterdir()] == ["bookmarks"])
+
+# What the record says about packages: their services stay off, and the login shell stays.
+home = tmp / "h9"
+unit = home / ".local/state/digitalis/install.state"
+(shims / "dpkg-query").write_text("#!/bin/sh\ncase \"$*\" in *hypridle*) echo 'hypridle: /usr/lib/systemd/user/hypridle.service' ;; *) echo 'other: /x' ;; esac\n")
+(shims / "getent").write_text("#!/bin/sh\necho 'me:x:1000:1000::/home/me:/usr/bin/zsh'\n")
+for name in ("dpkg-query", "getent"):
+    (shims / name).chmod(0o755)
+write(unit, "package hypridle\npackage zsh\npackage waybar\nunit-disabled hypridle.service\nunit-disabled mine.service\n")
+bookmarks(home, [mine])
+said = (home / "said").read_text()
+apt = said[said.index("sudo apt remove hypridle"):].split("\n\n")[0] if "sudo apt remove hypridle" in said else ""
+check("a service of a package it added stays off, one of yours goes on again", "mine.service" in said and "hypridle.service" not in said)
+check("the login shell isn't in the apt line, and the others are", "waybar" in apt and " zsh " not in f" {apt.splitlines()[0]} " and "chsh" in said)
+check("the packages stay on record for the next uninstall", unit.read_text().splitlines() == ["package hypridle", "package zsh", "package waybar"])
+env["XDG_CURRENT_DESKTOP"] = "Hyprland"
+r = subprocess.run([str(repo / "install/uninstall.sh"), "--yes"], env={**env, "HOME": str(home)}, capture_output=True, text=True, timeout=30)
+check("inside Hyprland it says how to log out without a menu", "hyprctl dispatch exit" in r.stdout)
+env["XDG_CURRENT_DESKTOP"] = "ubuntu:GNOME"
+for name in ("dpkg-query", "getent"):
+    (shims / name).unlink()
 
 # an install from before the record, updated: whose they are nobody can say, so they stay
 home = tmp / "h6"

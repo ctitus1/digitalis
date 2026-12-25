@@ -645,9 +645,14 @@ def resolve(item: dict, lib: dict | None = None) -> tuple[dict, str]:
     kind = item.get("kind", "scene")
     if kind == "scene":
         sid = labels.wall_id(item.get("scene", ""))
-        if sid not in dict(labels.WALLS):
+        if not sid or sid in ("feed", "mesh", "reel"):
             return {"kind": "scene", "scene": labels.SCENES[0][0]}, f"There's no scene called {item.get('scene')!r}.\n  digitalis wall list scenes shows them all."
         out = {"kind": "scene", "scene": sid}
+        params = item.get("params") if isinstance(item.get("params"), dict) else {}
+        if (mine := labels.own_scene(sid)) is not None:
+            if mine.error:
+                return out, f"{mine.name} can't be drawn.\n  {_lookmeta().fault(mine)}"
+            out["params"] = {sid: _lookmeta().clean(mine, params.get(sid))}
         # The layers over a scene, by the wallpaper's own rule. Without any, it keeps its two keys.
         stack = getattr(_lookmeta(), "clean_stack", None)
         given = item.get("layers")
@@ -655,12 +660,12 @@ def resolve(item: dict, lib: dict | None = None) -> tuple[dict, str]:
             [str(w) for w in given if isinstance(w, str)] if isinstance(given, (list, tuple)) else []
         if stack is not None and given and layers("scene"):
             try:
-                ids, lp = stack("scene", sid, given, item.get("params") if isinstance(item.get("params"), dict) else {})
+                ids, lp = stack("scene", sid, given, params)
             except Exception:
                 ids, lp = [], {}
             if ids:
                 out["layers"] = list(ids)
-                out["params"] = {k: v for k, v in lp.items() if k in ids}
+                out["params"] = {**out.get("params", {}), **{k: v for k, v in lp.items() if k in ids}}
         return _reel_fields(item, out), ""
     if kind == "reel":
         rid = str(item.get("name") or item.get("reel") or "")

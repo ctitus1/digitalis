@@ -39,7 +39,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(1, str(HERE.parent / "keys"))
 import card  # noqa: E402
 from card import Gio, GLib, Gtk, Item, Menu  # noqa: E402
-from common import hypr, modal, resident, xpopup  # card.py has put widgets/ on the path
+from common import hypr, layout, modal, resident, xpopup  # card.py has put widgets/ on the path
 
 # What starts from here must not inherit the driver settings that this widget draws with
 # (widget_env in lib/digitalis/gpu.py). Use CLEAN_ENV.
@@ -504,7 +504,7 @@ class Emoji:
             except subprocess.TimeoutExpired:
                 ok = False
             try:
-                subprocess.run(["notify-send", "-a", "Clipboard", "-t", "2500", "-h", "string:desktop-entry:digitalis", "-h",
+                subprocess.run(["notify-send", "-a", "Clipboard", "-h", "string:desktop-entry:digitalis", "-h",
                                 "string:x-canonical-private-synchronous:digitalis-emoji", f"Copied {ch}" if ok else f"{ch} wasn't copied"], env=CLEAN_ENV, cwd=home,
                                check=False)
             except OSError as e:
@@ -834,13 +834,14 @@ class App(Gtk.Application):
             keys.run_bind(it.data)
 
     def keys_menu(self) -> Menu:
-        """Return the cheat sheet, made anew only if the shortcuts changed."""
+        """Return the cheat sheet, made anew only if the shortcuts or the keyboard's layout changed."""
         try:
             raw = hypr.request("j/binds")
         except OSError:
             raw = ""
-        if self.keys_cache is None or self.keys_cache[0] != raw:
-            self.keys_cache = (raw, keys.menu(raw))
+        names = layout.now()
+        if self.keys_cache is None or self.keys_cache[0] != (raw, names):
+            self.keys_cache = ((raw, names), keys.menu(raw, names))
         return self.keys_cache[1]
 
     # the CLI's menus ------------------------------------------------------------

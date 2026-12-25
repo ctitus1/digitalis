@@ -13,7 +13,7 @@ write it, and what they write takes effect at once. It's here for scripts that r
 |---|---|---|---|---|
 | `mode` | The mode: a built-in one, `custom`, or one you saved | `"orange"` | a name | `digitalis theme` |
 | `fx` | The screen effect | `"off"` | `off`, `crt`, `phosphor`, `chroma`, `glitch` | `digitalis fx` |
-| `wall` | The wallpaper: a scene, or `feed` for a video, `mesh` for a model, `reel` for a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `sound-city`, `sound-highway`, `descent`, `signal`, `field`, `feed`, `mesh`, `reel` | `digitalis wall` |
+| `wall` | The wallpaper: a scene, also one of your own, or `feed` for a video, `mesh` for a model, `reel` for a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `sound-city`, `sound-highway`, `descent`, `signal`, `field`, `feed`, `mesh`, `reel` | `digitalis wall` |
 | `wall_scene` | The scene to go back to from a video, a model or a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `sound-city`, `sound-highway`, `descent`, `signal`, `field` | `digitalis wall` |
 | `wall_on` | Whether there's a wallpaper | `true` | `true`, `false` | `digitalis wall` |
 | `perf` | Performance mode | `false` | `true`, `false` | `digitalis perf` |
@@ -33,6 +33,7 @@ write it, and what they write takes effect at once. It's here for scripts that r
 | `wall_mesh` | The last model, with its effect and its camera | none | an object | `digitalis wall model` |
 | `wall_reel` | The last playlist | none | an object | `digitalis wall playlist` |
 | `wall_layers` | The layers over the scenes | none | a list, or an object | `digitalis wall layers` |
+| `wall_scenes` | The settings of your own scenes | none | an object | `digitalis wall` |
 <!-- /facts -->
 
 A value that isn't one of the choices is read as the default, and a number outside its range as the nearest one in it. `mode` is the first of a mode's
@@ -42,7 +43,8 @@ default is *none* is only written once you've chosen something, such as a
 
 Only `bootseq` is set by hand, [while you're logged out](menus.md#start-up-check).
 
-Hues are in a file of their own, `themes.json`: the custom one, where IRIDIUM stands, and the modes you saved.
+Hues are in a file of their own, `themes.json`: the custom one, where IRIDIUM stands, and the modes you saved, with
+[their backgrounds](colours.md#the-modes).
 
 ## Recording
 

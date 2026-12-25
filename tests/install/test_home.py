@@ -1,3 +1,4 @@
+# long, covers: install/ templates/manifest.toml lib/digitalis/render.py lib/digitalis/looks.py
 """The installer on a made-up home: install/install.sh twice, then uninstall.sh.
 
 The home is then as it was, and a later run leaves what the user changed since. It also runs from a
@@ -44,8 +45,8 @@ put(repo / "boot/lock.py", "raise SystemExit(1)\n")
 shims = tmp / "bin"
 SHIMS = {
     # apt can't refresh one source; the rest of what root would do is only written down
-    "sudo": 'echo "$*" >>"$LOG"; case "$*" in *"apt-get update"*) exit 100 ;; tee*) cat >/dev/null ;; esac; exit 0',
-    "pkexec": "exit 1", "systemctl": "exit 1", "curl": "exit 6", "hyprctl": "exit 0", "update-desktop-database": "exit 0",
+    "sudo": 'echo "$*" >>"$LOG"; case "$*" in *"apt-get "*" update "*) echo "Hit:1 http://archive.ubuntu.com"; exit 100 ;; tee*) cat >/dev/null ;; esac; exit 0',
+    "pkexec": "exit 1", "systemctl": "exit 1", "curl": "exit 6", "hyprctl": '[ "$1" != plugin ] || echo hyprbars', "update-desktop-database": "exit 0",
     "fc-cache": "exit 0", "dpkg-query": "echo installed", "xdg-user-dir": 'echo "$HOME"',
     "dpkg": "echo /usr/lib/hyprland/libhyprbars.so",
 }
@@ -58,13 +59,19 @@ from pathlib import Path
 d, a = Path(os.environ["GS"]), sys.argv[1:]
 def put(k, v):
     (d / k).write_text(v if v[:1] == "'" else f"'{v}'")
+def stock(k):
+    f = d.with_name("gs-stock") / k
+    return f.read_text() if f.exists() else None
 if a[0] == "get":
     f = d / a[2]
     print(f.read_text()) if f.exists() else sys.exit(1)
 elif a[0] == "set":
     put(a[2], a[3])
 elif a[0] == "reset":
-    put(a[2], "stock")
+    put(a[2], stock(a[2]) or "stock")
+elif a[0] == "read":                             # says nothing of a key that was never set
+    f = d / a[1].rpartition("/")[2]
+    if f.exists() and f.read_text() != stock(f.name): print(f.read_text())
 elif a[0] == "dump":
     print("[/]", *(f"{f.name}={f.read_text()}" for f in d.iterdir()), sep="\\n")
 elif a[0] == "load":
@@ -79,6 +86,8 @@ STOCK = {"color-scheme": "default", "gtk-theme": "Yaru", "icon-theme": "Yaru", "
          "accent-color": "blue", "button-layout": "appmenu:close"}
 for k, v in STOCK.items():
     put(tmp / "gs" / k, f"'{v}'")
+    put(tmp / "gs-stock" / k, f"'{v}'")
+put(tmp / "gs/icon-theme", "'Papirus'")          # one that the user has set
 
 home, here = tmp / "home", tmp / "here"
 here.mkdir()
@@ -133,7 +142,7 @@ UNSET = {f"XDG_{v}_HOME": "" for v in ("CONFIG", "DATA", "STATE", "CACHE")}     
 r = run("install.sh", "--dry-run", "--with-boot", "--yes", **UNSET)
 said = r.stdout
 check("its dry run changes nothing and asks for no password", r.returncode == 0 and files() == before and not (tmp / "root.log").exists()
-      and all(setting(k) == v for k, v in STOCK.items()), r.stderr[-600:])
+      and all(setting(k) == v for k, v in (STOCK | {"icon-theme": "Papirus"}).items()), r.stderr[-600:])
 check("it is one list, with one end", said.count("Nothing changed.") == 1 and said.count("dry run") == 1 and "\033" not in said and "Would run " not in said.split("Boot and login")[0], said)
 wanted = ["Would link ~/.config/hypr/binds.conf", "Your ~/.zshrc stays"]
 wanted += [f"Would move your ~/{f} aside" for f in (".config/hypr/hyprland.conf", ".local/bin/prime-run",
@@ -162,7 +171,8 @@ check("GNOME's settings are ours", setting("font-name").startswith("Inter ") and
       and setting("cursor-theme") == "Digitalis-Cursor" and setting("accent-color") != "blue")
 check("nothing is written through a link that leads nowhere", not (home / "dotfiles/not-yet.conf").exists())
 record = (home / ".local/state/digitalis/install.state").read_text()
-check("and as they were in the record", all(f" {k} '{v}'\n" in record for k, v in STOCK.items()), record)
+check("and as they were in the record: a value of yours, or that there was none", " icon-theme 'Papirus'\n" in record
+      and all(f" {k} (default)\n" in record for k in STOCK if k != "icon-theme"), record)
 
 # ── again, as an update does ──
 (tmp / "gs/font-name").write_text("'Cantarell 13'")
@@ -175,6 +185,28 @@ time.sleep(0.5)                                      # the cursor's is set by a 
 check("a font, a style and a cursor you chose since stay", setting("font-name") == "Cantarell 13" and setting("color-scheme") == "default"
       and setting("cursor-theme") == "Mine", setting("cursor-theme"))
 
+# what `digitalis update` runs: nothing for root to do, so sudo isn't even tried
+script = (repo / "install/install.sh").read_text()
+put(tmp / "pam", script.partition("pam_text='")[2].partition("'")[0] + "\n")
+put(repo / "install/install.sh", script.replace("PAM_LOCK=/etc/pam.d/digitalis-lock", f"PAM_LOCK={tmp}/pam")
+    .replace("WATCHES=/etc/sysctl.d/60-digitalis-inotify.conf", f"WATCHES={tmp}/watches").replace("WATCHES_NOW=/proc/sys/fs/inotify/max_user_instances", f"WATCHES_NOW={tmp}/now"),
+    0o755)
+put(tmp / "now", "1024\n")
+(tmp / "root.log").unlink(missing_ok=True)
+r = run("install.sh", "--update")
+check("an update needs no password when nothing is missing", r.returncode == 0 and not (tmp / "root.log").exists() and "Log out" not in r.stdout, r.stdout, r.stderr[-300:])
+r = run("install.sh", "--update", "--dry-run")
+check("and its dry run says so", r.returncode == 0 and "Everything it needs is here" in r.stdout and "apt" not in r.stdout, r.stdout)
+(tmp / "pam").unlink()
+r = run("install.sh", "--update", "--dry-run")
+check("the dry run too says what a missing system file needs", "Would write" in r.stdout and "Would refresh apt" in r.stdout and not (tmp / "root.log").exists(), r.stdout)
+put(tmp / "now", "128\n")
+r = run("install.sh", "--dry-run")
+check("too few file watches are raised", f"Would write {tmp}/watches" in r.stdout, r.stdout)
+r = run("install.sh", "--update")
+check("and asks for it when a system file is", (tmp / "root.log").exists(), r.stdout)
+put(repo / "install/install.sh", script, 0o755)
+
 r = run("plugins.sh", HYPRLAND_INSTANCE_SIGNATURE="none")
 aside = list((home / ".config/hypr").glob("plugins.conf.pre-digitalis.*"))
 check("title bars keep plugins of your own aside", r.returncode == 0 and [f.read_text() for f in aside] == ["plugin = /mine.so\n"], r.stderr[-300:])
@@ -184,7 +216,12 @@ check("title bars keep plugins of your own aside", r.returncode == 0 and [f.read
 # stays for the next run
 put(tmp / "root/etc/udev/rules.d/70-digitalis-mysticlight.rules", "")
 put(repo / "install/keyboard.sh", "#!/bin/sh\nexit 1\n", 0o755)
+# a template of your own, whose file is over one of yours
+put(home / ".config/digitalis/templates/manifest.toml", '[[t]]\nsrc = "app"\nout = "~/.config/own-app/colours"\n')
+put(home / ".config/own-app/colours", "# DIGITALIS\n")
 r = run("uninstall.sh", "--yes")
+check("what your own template wrote goes, and the template stays", not (home / ".config/own-app/colours").exists()
+      and (home / ".config/digitalis/templates/manifest.toml").exists())
 check("a cancelled step is said, and doesn't stop the rest", r.returncode == 1 and "The keyboard's rule may still be there" in r.stderr
       and "What stays" in r.stdout and (home / ".local/state/digitalis/install.state").exists(), r.stdout[-400:], r.stderr[-600:])
 put(repo / "install/keyboard.sh", "#!/bin/sh\n", 0o755)
@@ -193,10 +230,10 @@ after = files()
 check("it uninstalls", r.returncode == 0, r.stdout[-400:], r.stderr[-600:])
 check("only this home's boot screens are looked for", "boot screens" not in r.stdout + r.stderr and "Nothing of Digitalis here" not in r.stdout, r.stdout[-600:])
 check("your files are back", {k: after.get(k) for k in before} == before, [k for k in before if after.get(k) != before[k]])
-KEPT = (".config/btop/btop.conf", ".config/hypr/local.conf", ".config/digitalis/state.json")
+KEPT = (".config/btop/btop.conf", ".config/hypr/local.conf", ".config/digitalis/state.json", ".config/digitalis/templates/", ".config/user-dirs.")  # (the last is Ubuntu's own record of Pictures and the like)
 check("and nothing of ours is left but what it says it leaves", not [k for k in after if k not in before and not k.startswith(KEPT)],
       [k for k in after if k not in before and not k.startswith(KEPT)])
-check("GNOME's settings too", setting("gtk-theme") == "Yaru" and setting("font-name") == "Cantarell 13")
+check("GNOME's settings too", setting("gtk-theme") == "Yaru" and setting("icon-theme") == "Papirus" and setting("font-name") == "Cantarell 13")
 check("and the accent", setting("accent-color") == "blue", setting("accent-color"))
 check("a cursor of yours stays", setting("cursor-theme") == "Mine")
 

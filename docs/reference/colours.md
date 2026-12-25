@@ -18,11 +18,25 @@ To change the colour or mix your own, start with [the guide](../guides/colour.md
 <!-- /facts -->
 
 The accent here is `primary`, the one on lines and borders. The colour a mode's whole scale is built from is its `anchor` in
-[`spec.toml`](../../palette/spec.toml). The greys lean the same way: a little warm in SODIUM, violet in ARGON, cool in NEON, neutral in RADIUM and
-LITHIUM.
+[`spec.toml`](../../palette/spec.toml). The greys lean the same way, most in ARGON and hardly at all in RADIUM.
 
 **CUSTOM** is the hue you mix yourself, and it stands outside the round: from there `Super+T` takes you to SODIUM, and a step back to the last mode.
 It starts at 200° until you move it.
+
+A colour of your own has two parts, which [`digitalis theme save`](commands.md#look) takes and `themes.json` keeps:
+
+| Part | What it colours | Values |
+|---|---|---|
+| Hue | The accent | 0 to 359 degrees |
+| `--ground` | The background and every grey: panels, borders and text | 0 to 359 degrees. Without it, the greys lean to the accent |
+| `--strength` | How much colour the background has | 0 is pure grey, 20 is usual, 40 is the default with `--ground`, and 100 is the most |
+
+At 100, all text still passes [the contrast checks](../../palette/report.md): only the colour of a grey changes, never its lightness. The
+background is always dark. Both hues are read in OKLCH, where 25 is red, 55 orange, 90 yellow,
+140 green, 180 teal, 250 blue, 300 violet and 350 pink.
+
+If you edit `themes.json` by hand, an entry without a usable hue is skipped, and one without a usable `ground` gets greys that lean to its accent.
+[`digitalis theme reload`](commands.md#look) shows the change.
 
 Warnings and errors have colours that are never the accent. In SODIUM a warning is yellow and an error a deeper red, in LITHIUM an error is
 red-orange, and with a custom hue both move out of its way.
@@ -59,8 +73,9 @@ GTK apps wear Yaru-dark, Ubuntu's own dark theme, recoloured: what was orange or
 alerts use its warning and error colours. The theme is called `Digitalis-` and the mode.
 
 Files, Text Editor and the other libadwaita apps can't be given any colour you like, because GNOME knows only ten accents. Each built-in mode has its
-own among them. A custom hue and IRIDIUM take the nearest, so an app that is running may show a slightly different colour. If the nearest belongs to a
-built-in mode, the app keeps that mode's colour even after a restart. If not, an app started after the change gets yours.
+own among them. A mode you saved, a custom hue and IRIDIUM take the nearest. An app that you start afterwards has exactly your colours. One that was
+running may show a slightly different one until you start it again. The same goes for a switch between a colour of your own and the built-in mode nearest
+to it, as both have the same accent for GNOME.
 
 Digitalis replaces a theme only if it was the default, Adwaita, Yaru or a Digitalis one. One you picked yourself stays. The accent is different: it's
 GNOME's own setting, so it changes in a GNOME session too.
@@ -137,7 +152,7 @@ calculated from the hue as you use them.
 python3 palette/build.py
 ```
 
-The build checks every pair in the built-in modes and in all 360 custom hues before it replaces `palette/digitalis.toml`, the
+The build checks every pair in the built-in modes, in all 360 custom hues and with the strongest backgrounds before it replaces `palette/digitalis.toml`, the
 [report](../../palette/report.md) and the [style sheet](../style/index.html). If a pair fails, it exits with 1 and leaves the files alone, unless you
 add `--force`. The report has the APCA scores for text, the WCAG 2 ratios and the lightness differences for edges.
 

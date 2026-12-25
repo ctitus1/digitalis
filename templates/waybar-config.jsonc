@@ -1,4 +1,4 @@
-// DIGITALIS generated. Edit templates/waybar-config.jsonc
+// DIGITALIS generated. Your own changes go in ~/.config/digitalis/bar.local.json
 {
   // The bottom layer, waybar's default. On the top or overlay layer, Hyprland's title-bar plugin
   // loses the button's release over the bar, and a window dragged there sticks to the pointer.
@@ -380,18 +380,15 @@
   // Your own readout, beside what is playing. Your program writes one line of JSON to
   // $XDG_RUNTIME_DIR/digitalis/local.json when its reading changes: {"alt": "LABEL", "text":
   // "value", "class": "idle"}. The classes idle and off are dim, warn and crit are coloured.
-  // ~/.config/digitalis/quick.local.py can add a panel for it.
+  // ~/.config/digitalis/quick.local.py can add a panel for it. More readouts of your own go in
+  // bar.local.json (docs/guides/extend.md).
   //
-  // If the file is removed, the readout goes, because tail reports that on stderr. Any other line
-  // that isn't JSON is dropped, so that a stray write can't upset the bar.
-  //
-  // setpriv ties the tail to its shell, or each bar that ends would leave one behind. The inner sh
-  // first compares its parent, because nothing reports a shell that ended before setpriv. The file
-  // is made first and empty: if tail finds none, it looks only every 5 s from then on (follow.sh).
+  // The format starts with an invisible U+2064 (OWN_MARK in widgets/common/panels.py), by which the
+  // bar knows a readout of the user's.
   "custom/local": {
-    "exec": "mkdir -p \"$XDG_RUNTIME_DIR/digitalis\"; [ -e \"$XDG_RUNTIME_DIR/digitalis/local.json\" ] || : >> \"$XDG_RUNTIME_DIR/digitalis/local.json\"; $(command -v setpriv >/dev/null && echo setpriv --pdeathsig TERM) sh -c '[ $PPID = $0 ] && exec $(command -v gnutail || echo tail) -n 1 -F \"$XDG_RUNTIME_DIR/digitalis/local.json\"' $$ 2>&1 | sed -u -e '/^{/b' -e '/inaccessible/c {\"text\":\"\"}' -e d",
+    "exec": "exec {{repo}}/widgets/bar/own.sh file",
     "return-type": "json", "restart-interval": 5,
-    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>{alt}</span> {}",
+    "format": "\u2064<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>{alt}</span> {}",
     "hide-empty-text": true,
     "tooltip": false,
     "on-click": "~/.config/hypr/scripts/dg.sh quick local"

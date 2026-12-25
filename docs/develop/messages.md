@@ -183,6 +183,7 @@ Take one with `resident.on_signal(sig, handler, stay=True)`. A plain GLib callba
 | `SIGUSR1` | `peek` | Bring the bar over a fullscreen window, or put it back |
 | `SIGUSR1` | `waybar` | Change between the bar's two layers. Only `peek` sends it |
 | `SIGRTMIN+1` | `waybar` | Read **CLAUDE** again |
+| `SIGRTMIN+2` | `waybar` | Run the user's own readings again |
 | `SIGRTMIN+7` | `waybar` | Read **KBD** again |
 | `SIGRTMIN+8` | `waybar` | Read **PERF** again |
 | `SIGRTMIN+9` | `waybar` | Read the mode tab again |

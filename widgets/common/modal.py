@@ -20,10 +20,12 @@ import atexit
 import contextlib
 import fcntl
 import os
+import re
 import select
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 try:
@@ -50,6 +52,11 @@ THAW_CLASS = "digitalis-thaw"           # widgets/thaw's 10 ms window: it change
 # under the pointer gets focus if the pointer moved within the last 0.5 s.
 FOLLOW_S = 0.6
 SETTLE_S = 0.05                         # for the frame with the new keyboard mode to reach Hyprland
+
+
+# How long a release after a change of view waits for Hyprland to see ON_DEMAND. It sees it with a
+# frame, and that took up to 0.9 s on a busy computer and on a virtual graphics card.
+SEEN_S = 1.5
 
 
 def hypr(command: str, timeout: float = 2.0) -> str:
@@ -172,6 +179,53 @@ def _wanted(held: bool, dim: bool, refocus: bool = False) -> tuple[str, list[str
     return (SUBMAP if held else VOID if stale else "default"), cmds
 
 
+# What a shortcut may do while the window with the focus is out of sight: nothing that acts on it.
+FREE = frozenset(("exec", "execr", "workspace", "focusworkspaceoncurrentmonitor", "togglespecialworkspace", "focusmonitor",
+                  "movecurrentworkspacetomonitor", "moveworkspacetomonitor", "swapactiveworkspaces", "renameworkspace",
+                  "global", "pass", "dpms", "exit", "forcerendererreload"))
+ON_WINDOW = re.compile(r"(?:dg\.sh|digitalis)\s+(?:close|snap|equalize)\b")
+BITS = ((64, "SUPER"), (4, "CTRL"), (8, "ALT"), (1, "SHIFT"), (2, "CAPS"), (16, "MOD2"), (32, "MOD3"), (128, "MOD5"))
+FLAGS = (("locked", "l"), ("release", "r"), ("longPress", "o"), ("repeat", "e"), ("non_consuming", "n"))
+
+
+def _free(b: dict) -> bool:
+    """Return whether a bind, as `hyprctl -j binds` has it, leaves the window with the focus alone."""
+    arg = b.get("arg") or ""
+    return (not b.get("mouse") and not b.get("catch_all") and bool(b.get("key") or b.get("keycode")) and b.get("dispatcher") in FREE
+            and not ON_WINDOW.search(arg) and all(d in FREE for d in re.findall(r"\bhyprctl\b[^;&|]*?\bdispatch\s+([\w:]+)", arg)))
+
+
+def _void_binds(binds: list[dict]) -> list[str]:
+    """Return the requests that give the submap `void` the shortcuts it lacks, the user's own too.
+
+    They are read from the live ones, so a key that was replaced or taken off is so in here as well.
+    A reload drops them, and the next sync() brings them back. A universal bind needs no copy: it
+    would run twice.
+    """
+    def line(b: dict) -> str:
+        mods = " ".join(name for bit, name in BITS if b.get("modmask", 0) & bit)
+        # A "#" would begin a comment, and Hyprland takes "##" for one that doesn't.
+        arg = (b.get("arg") or "").replace("#", "##")
+        flags = "".join(letter for field, letter in FLAGS if b.get(field))
+        return f"keyword bind{flags} {mods}, {b.get('key') or 'code:%d' % b['keycode']}, {b['dispatcher']}, {arg}"
+    there = {line(b) for b in binds if b.get("submap") == VOID}
+    lacking = [line(b) for b in binds if not b.get("submap") and str(b.get("submap_universal")).lower() != "true" and _free(b)]
+    return [ln for ln in dict.fromkeys(lacking) if ln not in there]
+
+
+def _fill_void() -> None:
+    """Bring the binds of `void` up to date. Call it before the submap is entered."""
+    lacking = _void_binds(_batch("binds")[0])
+    # In one request each time, so that nobody else's `keyword bind` lands in this submap. A batch
+    # would cut a command at its ";", so such a one is sent alone.
+    into, out = "keyword submap " + VOID, "keyword submap reset"
+    if plain := [ln for ln in lacking if ";" not in ln]:
+        hypr("[[BATCH]]" + ";".join([into, *plain, out]))
+    if odd := [ln for ln in lacking if ";" in ln]:
+        for request in (into, *odd, out):
+            hypr(request)
+
+
 def _record(holding: bool | None, covers: bool = False, since: int = 0, kind: str = "modal") -> None:
     """Write this process's record (True), remove it (False) or leave it alone (None).
 
@@ -259,7 +313,10 @@ def sync(holding: bool | None = None, wait: float = 2.0, covers: bool = False, r
         try:
             want, cmds = _wanted(held, dim, refocus)
             now = hypr("submap").strip()
-            if want != now and now != LOCKING:
+            if want == VOID and now != LOCKING:
+                _fill_void()
+            # A submap of the user's own stays while nothing here needs another.
+            if want != now and now != LOCKING and (want != "default" or now in (SUBMAP, VOID)):
                 cmds.append(f"dispatch submap {'reset' if want == 'default' else want}")
             if cmds:
                 hypr("[[BATCH]]" + ";".join(cmds))
@@ -278,6 +335,7 @@ _stay: set = set()         # windows given front=False
 _inert: set = set()        # mapped windows without pointer input
 _letting: dict = {}        # window -> number of its latest let_go()
 _moved: dict = {}          # window -> time.monotonic() of the pointer's last move
+_active: dict = {}         # window -> time.monotonic() when it last got the keys
 _at: dict = {}             # window -> the pointer's last position on it
 _held = (False, False)     # (holding, only covering windows), as last recorded
 _since = 0                 # when this process took the keyboard (time.monotonic_ns)
@@ -337,6 +395,7 @@ class _Front(threading.Thread):
     object, so a thread that ends late can't change what the next hold knows.
     """
     EVENTS = (b"workspacev2>>", b"activespecialv2>>", b"moveworkspacev2>>", b"monitorremovedv2>>")
+    ESCAPE = b"custom>>digitalis:escape"
 
     def __init__(self, mon: str | None) -> None:
         super().__init__(daemon=True, name="modal-front")
@@ -344,12 +403,14 @@ class _Front(threading.Thread):
         self.moved = False                     # the view changed during this hold: let_go() needs to know
         self.over = False
         self.ev: _hypr.Events | None = None
+        with contextlib.suppress(OSError):     # now, not on the thread: the submap must come later
+            self.ev = _hypr.Events()
         self.start()
 
     def stop(self) -> None:
         self.over = True                           # first: follow() reads it after it sets self.ev
-        if self.ev is not None:
-            self.ev.stop()
+        if (ev := self.ev) is not None:
+            ev.stop()
 
     def run(self) -> None:
         start: list = []                           # what the screen showed when the hold began
@@ -376,7 +437,9 @@ class _Front(threading.Thread):
 
         Raises OSError if the connection drops. The next call then finds what was missed.
         """
-        self.ev = ev = _hypr.Events()
+        ev = self.ev
+        if ev is None:
+            self.ev = ev = _hypr.Events()
         try:
             if self.over:
                 return
@@ -385,11 +448,20 @@ class _Front(threading.Thread):
             if not start:
                 start.append(fronts.get(self.mon))
             while fronts.get(self.mon) == start[0]:
-                while not any(ln.startswith(self.EVENTS) for ln in ev.lines()):
+                while not any(ln.startswith(self.EVENTS) for ln in self.lines(ev)):
                     pass
                 fronts = _fronts()[0]
         finally:
+            self.ev = None
             ev.close()
+
+    def lines(self, ev: _hypr.Events) -> list[bytes]:
+        """Return the next events. An Escape among them closes a holder that doesn't get the keys yet."""
+        got = list(ev.lines())
+        if any(ln.startswith(self.ESCAPE) for ln in got):
+            from gi.repository import GLib
+            GLib.idle_add(_early_escape, self, time.monotonic())
+        return got
 
 
 _front: _Front | None = None                       # the present hold, or the last one
@@ -403,8 +475,9 @@ def _holding() -> list:
 def _give_way(why: str) -> None:
     """Close this process's layers that hold the keyboard, each as Esc would.
 
-    why: "newer" (another process took the keyboard), "moved" (its screen shows something else) or
-    "release" (Super+Ctrl+Escape, which closes system layers too).
+    why: "newer" (another process took the keyboard), "moved" (its screen shows something else),
+    "escape" (pressed before the layer had the keys) or "release" (Super+Ctrl+Escape, which closes
+    system layers too).
     """
     from gi.repository import GLib
     for w in _holding():
@@ -418,6 +491,13 @@ def _give_way(why: str) -> None:
 def _front_moved(hold: _Front) -> bool:
     if not hold.over and _held[0]:
         _give_way("moved")
+    return False
+
+
+def _early_escape(hold: _Front, pressed: float) -> bool:
+    """Close a holder whose layer got no keys when Escape was pressed: the window behind had it."""
+    if not hold.over and _held[0] and not any(w.is_active() and _active.get(w, 0.0) <= pressed for w in _holding()):
+        _give_way("escape")
     return False
 
 
@@ -490,6 +570,10 @@ def _update(*_a) -> None:
         return
     took = now[0] and not _held[0]
     _held = now
+    if took:                                       # before the record, which others answer with the submap
+        from gi.repository import Gtk4LayerShell as LayerShell
+        mon = LayerShell.get_monitor(holding[0])
+        _front = _Front(mon.get_connector() if mon is not None else None)
     try:
         if now[0]:
             if took:
@@ -499,11 +583,7 @@ def _update(*_a) -> None:
             _record(False)
     except OSError as e:
         print(f"modal: {HOLDERS}: {e!r}", file=sys.stderr, flush=True)
-    if took:
-        from gi.repository import Gtk4LayerShell as LayerShell
-        mon = LayerShell.get_monitor(holding[0])
-        _front = _Front(mon.get_connector() if mon is not None else None)
-    elif not now[0] and _front is not None:
+    if not now[0] and _front is not None:
         _front.stop()
     _syncer.request()
 
@@ -573,9 +653,10 @@ def keyboard(win, mode, covers: bool = False, close=None, *, system: bool = Fals
         # GTK's inspector (Ctrl+Shift+I or D) asks first, in a window that would stay on the
         # desktop. Refuse it.
         win.connect("enable-debugging", lambda w, _t: w.stop_emission_by_name("enable-debugging") or True)
+        win.connect("notify::is-active", lambda w, _p: _active.__setitem__(w, time.monotonic()) if w.is_active() else None)
         win.connect("map", _update)
         win.connect("unmap", _update)
-        win.connect("destroy", lambda w: (_modes.pop(w, None), _closers.pop(w, None), _letting.pop(w, None),
+        win.connect("destroy", lambda w: (_modes.pop(w, None), _closers.pop(w, None), _letting.pop(w, None), _active.pop(w, None),
                                           _moved.pop(w, None), _at.pop(w, None), _covering.discard(w), _inert.discard(w),
                                           _system.discard(w), _stay.discard(w), _update()))
     _modes[win] = mode
@@ -638,6 +719,25 @@ def focus_in_front(addr: str) -> None:
         hypr("[[BATCH]]" + ";".join(cmds))
 
 
+def view_moved() -> bool:
+    """Return whether the screen shows something else than when this process took the keyboard."""
+    return _front is not None and _front.moved
+
+
+def focus_until(target: Callable[[], str | None], still: Callable[[], bool] = lambda: True) -> None:
+    """Focus the window that target() names until it names none, for up to SEEN_S. Blocks.
+
+    Hyprland refuses the focus until it has seen ON_DEMAND. target() chooses again each time, because
+    the user may have switched again. Stops early if still() is false.
+    """
+    end = time.monotonic() + SEEN_S
+    while time.monotonic() < end:
+        time.sleep(0.02)
+        if not still() or not (want := target()):
+            break
+        focus_in_front(want)
+
+
 def let_go(win, done=None, moved: bool = False) -> None:
     """Release the keyboard for a closing window, then call done() on the main loop.
 
@@ -652,7 +752,7 @@ def let_go(win, done=None, moved: bool = False) -> None:
     global _turn
     _turn += 1
     turn = _letting[win] = _turn
-    moved = (moved or _front is not None and _front.moved) and win in _holding()
+    moved = (moved or view_moved()) and win in _holding()
 
     def finish() -> bool:
         if _letting.get(win) == turn:
@@ -692,16 +792,11 @@ def let_go(win, done=None, moved: bool = False) -> None:
         if due[0] == 0:
             settle()
         return False
-    after_frame(win, ready)
+    after_seen(win, ready)
 
     def work() -> None:
         try:
-            for _try in range(10):
-                time.sleep(0.02)                   # Hyprland refuses focus until it sees ON_DEMAND
-                # Choose again each time: the user may have switched back meanwhile.
-                if _letting.get(win) != turn or not (want := _target()):
-                    break
-                focus_in_front(want)
+            focus_until(_target, lambda: _letting.get(win) == turn)
         except Exception as e:  # noqa: BLE001  the release must go on whatever fails
             print(f"modal: handing back: {e!r}", file=sys.stderr, flush=True)
         finally:
@@ -709,7 +804,17 @@ def let_go(win, done=None, moved: bool = False) -> None:
     threading.Thread(target=work, daemon=True, name="modal-let-go").start()
 
 
-def after_frame(win, fn, wait_ms: int = 100) -> None:
+def after_seen(win, fn) -> None:
+    """Call fn() once Hyprland has shown a frame with the window's present mode, or after SEEN_S.
+
+    The first paint can belong to the frame that was under way, and the second one takes the mode out.
+    GTK paints a third time only when Hyprland has shown the second.
+    """
+    win.queue_draw()
+    after_frame(win, fn, int(SEEN_S * 1000), paints=3)
+
+
+def after_frame(win, fn, wait_ms: int = 100, paints: int = 2) -> None:
     """Call fn() on the main loop once a whole new frame of the window is out, or after wait_ms.
 
     Wait for two paints: the first can belong to the frame that was under way.
@@ -727,7 +832,7 @@ def after_frame(win, fn, wait_ms: int = 100) -> None:
 
     def painted(_clock) -> None:
         st["frames"] += 1
-        if st["frames"] >= 2:
+        if st["frames"] >= paints:
             fire()
         else:
             win.queue_draw()                       # asks for a frame even if nothing changed

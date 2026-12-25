@@ -6,7 +6,9 @@ asked at once.
 """
 from __future__ import annotations
 
+import ast
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -20,18 +22,26 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .base import CONF, CURRENT, HOME, REPO, RUN, TEMPLATES, Fail, usage
+from .checkout import Edit, checkout, edits
 from .proc import copies, have, in_session, pids_named, running_pid, sh, starting
 from .services import SERVICES, Service
 from .hypr import hypr_json, in_hyprland
 from .state import DRIFT_MODE, STATE_FILE, THEMES_FILE, load_state
 from .palette import PALETTE, load_palette, read_toml
 from .iridium import drift_held
-from .render import RENDERED, expand
+from .own import OWN_MANIFEST, commands_of, entries, expand, failures, own_sources, replaced
+from .own_parts import BAR_LOCAL, MAKO_LOCAL, bar_held, bar_own
+from .render import RENDERED, build_context, filled
 from .residents import stock_agent_up
 from .watch import STARTS, resident_wanted
+from .menus import LOCAL_MENU, own_rows
+from .media import LOCAL_PANEL
+from .wall_core import wall_own_faults
 from .session import and_list
 
-from common.labels import MODE_ALIASES
+from common import binds
+from common.labels import MODE_ALIASES, OWN_LOOKS
+from common.panels import HOVER_WORDS
 from common.settings import BY_KEY, checked
 
 # A program that needs longer is frozen, and one that is being started again is back by then.
@@ -85,15 +95,6 @@ def short(path: Path | str) -> str:
     path = str(path)
     home = f"{HOME}/"
     return "~/" + shlex.quote(path.removeprefix(home)) if path.startswith(home) else shlex.quote(path)
-
-
-def checkout() -> Path:
-    """Return the checkout that the desktop runs from.
-
-    It is the one that the `digitalis` command leads to, else this one.
-    """
-    link = (HOME / ".local/bin/digitalis").resolve()
-    return link.parents[1] if link.name in ("dg", "digitalis") and link.is_file() else REPO
 
 
 def capital(text: str) -> str:
@@ -212,7 +213,8 @@ def look() -> list[Seen]:
         if s.script:
             files = max(changed[tree_of(s, pid) / folder] for folder in s.loads)
         else:
-            files = bar_file.stat().st_mtime - LOGIN_S if s.name == "waybar" and bar_file.exists() else 0.0
+            # What the user changes on the bar shows after its restart, which writes the file.
+            files = max((f.stat().st_mtime for f in (bar_file, BAR_LOCAL) if f.exists()), default=LOGIN_S) - LOGIN_S if s.name == "waybar" else 0.0
         state = "frozen" if letter in "Tt" else answers(s.socket) if s.socket else "running"
         if state == "unreachable" and (time.time() - since < ANSWER_S or files > since):
             state = "running"                               # it listens in a moment, or older code did it elsewhere
@@ -373,14 +375,14 @@ def settings() -> list[Finding]:
 def links() -> list[Finding]:
     """Return the links into the checkout that are missing or lead elsewhere.
 
-    ~/.zshrc may be a file of the user's.
+    ~/.zshrc may be the user's own: a file, or a link into a folder of dotfiles.
     """
     tree, bad = checkout(), []
     for f in read_toml(TEMPLATES / "manifest.toml")["file"]:
         if f["place"] != "linked":
             continue
         path = expand(f["path"])
-        if path.resolve() != (tree / f["to"]).resolve() and (path.name != ".zshrc" or path.is_symlink()):
+        if path.resolve() != (tree / f["to"]).resolve() and (path.name != ".zshrc" or path.is_symlink() and not path.exists()):
             bad.append((path, "isn't there" if not path.is_symlink() and not path.exists() else "leads nowhere" if not path.exists() else "is another file"))
     if not bad:
         return []
@@ -389,26 +391,39 @@ def links() -> list[Finding]:
                     short(tree / "install/link.sh"), tuple(short(path) for path, _how in bad))]
 
 
-def packages() -> list[Finding]:
-    """Return the packages of the [core] group that aren't there.
+def lacking(listed: str) -> list[str]:
+    """Return the packages that aren't there, of the [core] group of a packages.txt.
 
     A program that came some other way counts.
     """
-    try:
-        core = (REPO / "install/packages.txt").read_text().partition("\n[core]\n")[2].partition("\n[")[0]
-    except OSError:
-        return []
+    core = listed.partition("\n[core]\n")[2].partition("\n[")[0]
     names = [line.strip() for line in core.splitlines() if line.strip() and not line.startswith("#")]
     r = sh("dpkg-query", "-W", "-f=${db:Status-Status} ${Package}\n", *names, capture=True)
     if r is None or not r.stdout:                           # another system, or dpkg is busy
         return []
     there = {line.partition(" ")[2] for line in r.stdout.splitlines() if line.startswith("installed ")}
-    gone = [name for name in names if name not in there and not have(name)]
+    return [name for name in names if name not in there and not have(name)]
+
+
+def packages() -> list[Finding]:
+    """Return the packages that Digitalis needs and that aren't there."""
+    try:
+        gone = lacking((REPO / "install/packages.txt").read_text())
+    except OSError:
+        gone = []
     if not gone:
         return []
     what = (f"{gone[0]} isn't installed, and Digitalis needs it." if len(gone) == 1 else
             f"{len(gone)} packages that Digitalis needs aren't installed: {and_list(gone)}.")
     return [Finding("packages", what, f"sudo apt install {' '.join(gone)}", tuple(gone))]
+
+
+def fonts() -> list[Finding]:
+    """Return the fonts of install/fonts.sh that aren't there: icons are boxes without them."""
+    gone = [f for f in ("JetBrainsMono Nerd Font", "Symbols Nerd Font", "Barlow Semi Condensed") if sh("fc-list", "-q", f) is not None and sh("fc-list", "-q", f).returncode]
+    if not gone:
+        return []
+    return [Finding("fonts", f"{and_list(gone)} {'is' if len(gone) == 1 else 'are'} missing, so some icons are boxes.", short(checkout() / "install/fonts.sh"), tuple(gone))]
 
 
 def colours() -> list[Finding]:
@@ -437,7 +452,104 @@ def colours() -> list[Finding]:
     sources = [f for d in (checkout() / "templates", checkout() / "palette") for f in d.rglob("*") if f.suffix != ".pyc" and f.is_file()]
     if RENDERED.exists() and max(f.stat().st_mtime for f in sources) > RENDERED.stat().st_mtime:
         return [Finding("templates", "The templates have changed since the apps' settings were last written.", "digitalis theme reload")]
+    mine = [f for f in (*own_sources(), MAKO_LOCAL) if f.is_file()]
+    if RENDERED.exists() and mine and max(f.stat().st_mtime for f in mine) > RENDERED.stat().st_mtime:
+        return [Finding("templates", "Your own templates or settings have changed since the apps' settings were last written.", "digitalis theme reload")]
     return []
+
+
+def additions() -> list[Finding]:
+    """Return the mistakes in what the user adds: templates, settings for notifications and the bar, commands."""
+    if not (own_sources() or MAKO_LOCAL.exists() or BAR_LOCAL.exists()):
+        return []
+    try:
+        _jobs, faults = filled(build_context(load_palette(), load_state()["mode"]))
+        wanted = {shlex.join(c) for c in commands_of([e._replace(app="") for e in entries()[0]], {})}
+    except Fail:                                            # something built in, which colours() reports
+        return []
+    found = [Finding("own", f.what + ("" if f.what.endswith((".", "?")) else "."), edit(f.path, f.line), (short(f.path),)) for f in dict.fromkeys(faults)]
+    found += [Finding("own-command", f"Your command {name} failed when the colours last changed: {why}.", edit(OWN_MANIFEST), (short(OWN_MANIFEST),))
+              for name, why in failures().items() if name in wanted]
+    if bar_held():
+        mine = [short(f) for f in bar_own()]
+        found.append(Finding("own-bar", f"The bar runs without {and_list(mine)}, because it ended twice with {'it' if len(mine) == 1 else 'them'}. "
+                             "It's tried again once you've changed something there.", f"nano {mine[0]}", tuple(mine), short(RUN / "waybar.log")))
+    return found
+
+
+def own_panel() -> list[Finding]:
+    """Return what is certainly wrong with quick.local.py. This doesn't run the file."""
+    if not LOCAL_PANEL.is_file():
+        return []
+    again = 'hyprctl dispatch exec "~/.local/bin/digitalis quick restart"'
+    try:
+        tree = compile(LOCAL_PANEL.read_bytes(), str(LOCAL_PANEL), "exec", ast.PyCF_ONLY_AST)
+        compile(tree, str(LOCAL_PANEL), "exec")              # finds a return outside a function, for example
+    except (OSError, SyntaxError, ValueError) as e:
+        why, line = getattr(e, "strerror", None) or getattr(e, "msg", None) or e, getattr(e, "lineno", 0) or 0
+        return [Finding("own-panel", f"Your panel is left out: {why}{f' in line {line}' if line else ''}. After the repair, run {again}.",
+                        edit(LOCAL_PANEL, line), (short(LOCAL_PANEL),))]
+    for st in (st for c in tree.body if isinstance(c, ast.ClassDef) and c.name == "Local" for st in c.body):
+        if (isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "word" for t in st.targets)
+                and isinstance(st.value, ast.Constant) and (of := HOVER_WORDS.get(str(st.value.value).strip()))):
+            return [Finding("own-panel", f"Your panel's word is {st.value.value}, which a reading of Digitalis begins with. Yours opens there in place of its panel, {of}. "
+                            f"Take another word, then run {again}.", edit(LOCAL_PANEL, st.lineno), (short(LOCAL_PANEL),))]
+    return []
+
+
+def twice() -> list[Finding]:
+    """Return the keys that have a built-in shortcut and one of the user's own, since both run, and unbinds that miss.
+
+    It reads the files, so it also works outside the desktop.
+    """
+    known: dict[str, str] = {}
+    folder, own = checkout() / "config/hypr", CONF / "hypr/local.conf"
+    for file in (folder / "hyprland.conf", folder / "binds.conf"):
+        with contextlib.suppress(OSError):
+            known |= dict(re.findall(r"^\$(\w+)\s*=\s*([^#\n]*?)\s*(?:#.*)?$", file.read_text(), re.M))
+    # Those that only send an event are listeners, made to run beside another.
+    built_in = [b for b in binds.lines(folder / "binds.conf", dict(known)) if b.flags is not None and ("d" in b.flags or b.dispatcher != "event")]
+    all_of, theirs, taken = built_in, [], []
+    for b in binds.lines(own, known):
+        if b.flags is not None:
+            theirs.append(b)
+        elif b.mask == 0 and b.key == "" and not b.does:            # unbind = all
+            built_in, theirs = [], []
+        else:                                                       # Hyprland tells T from t here
+            if not any((x.mask, x.key) == (b.mask, b.key) for x in [*built_in, *theirs]):
+                taken.append(b)
+            built_in, theirs = ([x for x in there if (x.mask, x.key) != (b.mask, b.key)] for there in (built_in, theirs))
+    found, told = [], set()
+    for b in theirs:
+        if not (same := [x for x in built_in if x.chord == b.chord]):
+            continue
+        s = binds.stroke({m for bit, m in binds.MODS if b.mask & bit}, b.key)
+        keys = "+".join([*s.mods, binds.name(s.key).text])
+        told.add(b.chord[:2])
+        spelt = " An unbind has to spell the key in just that way." if any(x.chord[:2] == b.chord[:2] for x in taken) else ""
+        found.append(Finding("key", f"{keys} is bound twice, and both run: “{same[0].does}” from Digitalis and “{b.does}” from {short(b.file)}. To keep only yours, "
+                             f"put this line above it: unbind = {same[0].written}.{spelt}", edit(b.file, b.line), (keys,)))
+    # An unbind that takes nothing off, because Digitalis spells the key in another way, perhaps since an update.
+    left = {b.chord[:2]: b for b in built_in}
+    for b in taken:
+        if (x := left.get(b.chord[:2])) and x in all_of and b.chord[:2] not in told:
+            found.append(Finding("key", f"unbind = {b.written} in {short(b.file)} takes nothing off, so “{x.does}” still runs. Write it as Digitalis does: unbind = {x.written}",
+                                 edit(b.file, b.line), (b.written,)))
+    return found
+
+
+def menu_rows() -> list[Finding]:
+    """Return the mistakes in the user's own rows for the menus."""
+    return [Finding("menu", f"{LOCAL_MENU.name}, line {line}: {what}" if line else f"{LOCAL_MENU.name}: {what}", edit(LOCAL_MENU, line), (short(LOCAL_MENU),))
+            for line, what, _menu in own_rows()[1]]
+
+
+def effects() -> list[Finding]:
+    """Return the mistakes in the user's own wallpaper effects, layers and scenes."""
+    if not any(OWN_LOOKS.glob("*.glsl")):
+        return []
+    return [Finding("effect", f"{f.path.name}{f', line {f.line}' if f.line else ''}, can't be drawn on the wallpaper: {f.what.rstrip('.')}.",
+                    edit(f.path, f.line), (short(f.path),)) for f in wall_own_faults(keep=False)[0]]
 
 
 def hyprland() -> list[Finding]:
@@ -470,18 +582,63 @@ def sound() -> list[Finding]:
                     "systemctl --user restart pipewire pipewire-pulse wireplumber", tuple(gone))]
 
 
+def stand_ins() -> list[str]:
+    """Return replaced(), or nothing if the manifest can't be read."""
+    try:
+        return replaced()
+    except (Fail, OSError, ValueError, KeyError):
+        return []
+
+
+def unnamed() -> list[str]:
+    """Return a line for each app of the user's that doesn't seem to read the file made for it.
+
+    Only an app with a folder of its own in ~/.config can be judged: something in there has to name
+    the file. An app can take it in another way, so this is a note.
+    """
+    try:
+        mine = [e for e in entries()[0] if e.own and e.app and e.out.startswith("@current/")]
+    except Fail:
+        return []
+    notes = []
+    for e in mine:
+        folder, name = CONF / e.app, e.out.removeprefix("@current/").encode()
+        if folder.is_dir():
+            files = [f for f in itertools.islice(folder.rglob("*"), 500) if f.is_file() and f.stat().st_size < 1 << 20]
+            if not any(name in read_bytes(f) for f in files):
+                notes.append(f"Nothing in {short(folder)} names {short(expand(e.out))}, so {e.app} may not read it (docs/guides/theme-an-app.md).")
+    return notes
+
+
+def read_bytes(f: Path) -> bytes:
+    try:
+        return f.read_bytes()
+    except OSError:
+        return b""
+
+
 # ── the report
 def examine() -> tuple[list[Finding], list[Seen]]:
     """Return what is wrong, causes before what they cause, and the programs."""
-    found = [*packages(), *settings(), *links(), *colours()]
+    found = [*packages(), *fonts(), *settings(), *links(), *colours(), *additions(), *own_panel(), *twice(), *menu_rows(), *effects()]
     if not in_hyprland():
         return found, []
     seen = look()
     return [*found, *hyprland(), *sound(), *programs(seen), *doubles(seen), *leftovers(seen)], seen
 
 
-def report(found: list[Finding], seen: list[Seen]) -> str:
-    """Return the findings as text, or the one line of a desktop that is well."""
+def edited(files: list[Edit]) -> list[str]:
+    """Return what to say of files of the checkout that are edited. It is no fault, but it can stop an update."""
+    if not files:
+        return []
+    some = [f"  {e.file}" + (f"   (your own lines go in {e.own})" if e.own else "") for e in files[:8]]
+    more = [f"  and {len(files) - 8} more"] if len(files) > 8 else []
+    return [f"{'A file' if len(files) == 1 else f'{len(files)} files'} of Digitalis itself {'is' if len(files) == 1 else 'are'} edited, which can stop an update:",
+            *some, *more, "  digitalis update --check says whether it does."]
+
+
+def report(found: list[Finding], seen: list[Seen], files: list[Edit] | None = None) -> str:
+    """Return the findings as text, or the one line of a desktop that is well. Notes come after."""
     asked = sum(bool(s.socket) for s, x in zip(SERVICES, seen) if x.pid)
     records = {s.name: s for s in SERVICES}
     out = [f"{len(found)} things are wrong." if len(found) > 1 else "One thing is wrong." if found else
@@ -492,8 +649,12 @@ def report(found: list[Finding], seen: list[Seen]) -> str:
     notes = []
     if off := [records[x.name].called for x in seen if x.state == "stopped"]:
         notes.append(f"Stopped on purpose: {and_list(off)}.")
+    if theirs := stand_ins():
+        notes.append(f"Yours in place of the built-in ones: {and_list(theirs)}. An update doesn't change these.")
+    notes += unnamed()
     if not seen:
         notes.append("This isn't a Digitalis session, so only the files were checked.")
+    notes += edited(files or [])
     return "\n".join([*out, *([""] if found and notes else []), *notes])
 
 
@@ -502,12 +663,14 @@ def cmd_doctor(args: list[str]) -> None:
     if args not in ([], ["--json"]):
         usage("doctor")
     found, seen = examine()
+    files = edits(checkout())
     if args:
         records = {s.name: s for s in SERVICES}
         print(json.dumps({"ok": not found, "checkout": str(checkout()), "findings": [f._asdict() for f in found],
+                          "replaced": stand_ins(), "unnamed": unnamed(), "edited": [e._asdict() for e in files],
                           "programs": [x._asdict() | {"restart": restart(records[x.name], x.pid) if x.pid else ""} for x in seen]},
                          ensure_ascii=False, indent=1))
     else:
-        print(report(found, seen))
+        print(report(found, seen, files))
     if found:
         sys.exit(1)

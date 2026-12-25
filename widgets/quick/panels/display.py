@@ -1,7 +1,6 @@
 """DISPLAY: brightness, the mode and the custom colour, the wallpaper, screen effects and gaps."""
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 import threading
@@ -11,6 +10,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from common import env as _env, hw, labels
 from common.labels import BUILTIN_MODES, PANEL_MS, SEP
+from common.settings import json_object, own_colour, saved_modes
 
 from .core import CONF, DG, REPO, bg, last_line, Latest, read, run, state
 from .ui import (G, Arm, box, button, Held, lbl, legacy_event, mode_markup, name_it, note, press, rule, section, Seg,
@@ -42,22 +42,9 @@ def palette_builder():
 
 
 def load_themes() -> dict:
-    try:
-        th = json.loads(THEMES.read_text())
-    except (OSError, ValueError):
-        th = {}
-    if not isinstance(th, dict):
-        th = {}
-
-    def hue(v, default=None):
-        try:
-            return int(v) % 360
-        except (TypeError, ValueError):
-            return default
-    # The user can edit this file. Skip an entry without a usable hue.
-    saved = th.get("saved") if isinstance(th.get("saved"), dict) else {}
-    saved = {str(k): {"hue": hue(v.get("hue"))} for k, v in saved.items() if isinstance(v, dict)}
-    return {"hue": hue(th.get("hue"), 200), "saved": {k: v for k, v in saved.items() if v["hue"] is not None}}
+    """Return the custom colour, and the saved modes that have a usable one: the user can edit the file."""
+    th = json_object(THEMES)
+    return {**(own_colour(th) or {"hue": 200}), "saved": saved_modes(THEMES)}
 
 
 class Display(Panel):
@@ -148,7 +135,19 @@ class Display(Panel):
         srow.append(self.name_entry)
         srow.append(button("SAVE", "quick-btn", self.save))
         self.save_msg = note(bad=True)
-        for w in (row, self.strip, srow, self.save_msg):
+        # Only for a colour with a background of its own, which `digitalis theme` gives it.
+        self.ground: dict = {}                     # its ground and strength
+        self.ground_row = box(spacing=8, cls="quick-ground")
+        self.ground_said = lbl("", "quick-note under-row", 0.0)
+        self.ground_said.set_hexpand(True)
+        self.ground_row.append(self.ground_said)
+        x = Gtk.Button(label="×")
+        x.add_css_class("quick-chip-x")
+        x.set_cursor_from_name("pointer")
+        name_it(x, "Let the background follow the accent")
+        x.connect("clicked", lambda _b: self.dg("theme", "hue", str(round(self.hue.get_value())), css=True))
+        self.ground_row.append(x)
+        for w in (row, self.strip, self.ground_row, srow, self.save_msg):
             b.append(w)
         return b
 
@@ -162,6 +161,12 @@ class Display(Panel):
         self.mode.relabel({"custom": labels.mode_markup(tok, "custom")})
         self.hue_val.set_text(f"{h}°")
         self.strip.queue_draw()
+
+    def show_ground(self, ground: dict) -> None:
+        self.ground = ground
+        self.ground_row.set_visible(bool(ground))
+        if ground:
+            self.ground_said.set_text(f"Background {ground['ground']}°{SEP}{ground['strength']}%")
 
     def draw_strip(self, _area, cr, w: int, h: int) -> None:
         if not self.hue_scale:
@@ -281,7 +286,8 @@ class Display(Panel):
             else:
                 self.say(last_line(out) or "The mode wasn't saved.")
             self.refresh()
-        bg(lambda: run(DG, "theme", "save", name, str(h)), done)
+        ground = [word for k, v in self.ground.items() for word in (f"--{k}", str(v))]
+        bg(lambda: run(DG, "theme", "save", name, str(h), *ground), done)
 
     def say(self, text: str) -> None:
         self.save_msg.set_text(text)
@@ -290,7 +296,7 @@ class Display(Panel):
 
     # saved custom modes ------------------------------------------------------------
     def chips(self, saved: dict, current: str) -> None:
-        sig = (tuple((k, v["hue"]) for k, v in saved.items()), current)
+        sig = (tuple((k, tuple(v.items())) for k, v in saved.items()), current)
         if sig == self.saved_sig:
             return
         self.saved_sig = sig
@@ -300,7 +306,7 @@ class Display(Panel):
         for name, v in saved.items():
             chip = box(cls="quick-chip")
             # A saved colour is a mode: its glyph and name in its accent, as on the bar.
-            tok = pb.custom_mode(name, v["hue"])
+            tok = pb.custom_mode(name, **v)
             accent = f'<span foreground="{tok["primary_text"]}">%s</span>'
             dot = lbl("", "dot", 0.5)
             dot.set_markup(accent % (tok.get("glyph") or "◢"))
@@ -346,8 +352,7 @@ class Display(Panel):
             GLib.source_remove(self.hue_settle)
             self.hue_settle, self.hue_sent = 0, None
             self.app.steady(False)
-        # A saved colour is a custom mode: CUSTOM is lit, and the chip shows which.
-        self.mode.set(m if m in (*BUILTIN_MODES, "custom") else "custom")
+        self.mode.set(m)                       # a saved one isn't among these: its chip is lit
         self.mark_saved(m)
         self.custom.set_reveal_child(m not in BUILTIN_MODES)
         self.picked = m
@@ -415,10 +420,12 @@ class Display(Panel):
             mode = self.picked or mode
         self.mode.relabel({m: mode_markup(m, mode) for m in BUILTIN_MODES})     # its name and colour are from the palette
         if not dragging:
-            self.mode.set(mode if mode in BUILTIN_MODES else "custom")
+            self.mode.set(mode)
             self.custom.set_reveal_child(mode not in BUILTIN_MODES)
             self.hue_sync = True
-            hue = th["saved"][mode]["hue"] if mode in th["saved"] else th["hue"]
+            colour = th["saved"].get(mode, th)
+            hue = colour["hue"]
+            self.show_ground({k: colour[k] for k in ("ground", "strength") if k in colour})
             if round(self.hue.get_value()) != hue or not self.hue_scale:
                 self.hue.set_value(hue)
                 self.show_hue(hue)

@@ -11,11 +11,11 @@ import sys
 import time
 from pathlib import Path
 
-from .base import CURRENT, HOME, REPO, RUN, TEMPLATES, backup_once, Fail, NoSuch, usage, write_atomic
-from .proc import sh
+from .base import CURRENT, HOME, REPO, RUN, TEMPLATES, backup_once, Fail, NoSuch, near, usage, write_atomic
+from .proc import elsewhere, sh
 from .hypr import in_hyprland
 from .state import MODE_ALIASES, all_modes, fragment_lock, load_state, theme_lock
-from .palette import bar_mode, load_palette, palette_builder, read_toml
+from .palette import bar_mode, load_palette, palette_builder
 from .gpu import write_gpu_conf
 from .looks import (
     CURSOR_SIZE, apply_looks, cursor_theme_name, gtk_tool, interface_now, interface_set, mode_icons,
@@ -23,6 +23,8 @@ from .looks import (
 from .lock import lock_art
 from .display import display_sync, write_display_conf
 from .effects import write_fx, write_gaps, write_perf
+from .own import MARK, OWN, OWN_MANIFEST, Entry, Fault, entries, expand, replaced, say_faults, watched
+from .own_parts import BAR_FILES, bar_config, bar_held, bar_style, mako_tokens, objection
 
 
 # ───────────────────────────────────────────────────────────── colour filters
@@ -86,7 +88,17 @@ def build_context(pal: dict, mode: str, build: bool = False) -> dict:
     # XCURSOR_THEME for the apps started at login: the mode's, once it is built
     ctx["cursor_theme"] = cursor_theme_name()
     ctx["cursor_size"] = str(CURSOR_SIZE)
+    ctx["bar_fade"] = "120ms"                    # render_all has another at times
     return ctx
+
+
+class Faulty(Fail):
+    """A template that can't be filled. `line` is where, and `path` the file, if it's the user's."""
+    path: Path | None = None
+
+    def __init__(self, what: str, line: int) -> None:
+        super().__init__(what)
+        self.line = line
 
 
 LEFTOVER = re.compile(r"\{\{[^{}\n]*\}\}")
@@ -95,13 +107,16 @@ LEFTOVER = re.compile(r"\{\{[^{}\n]*\}\}")
 def render(text: str, ctx: dict, src: str = "") -> str:
     """Replace every {{token|filter}} in a template's text.
 
-    For a token, filter or argument that doesn't resolve, raise Fail with the template's name. The
+    For a token, filter or argument that doesn't resolve, raise Faulty with the template's name. The
     same goes for a {{...}} that isn't a token. Nothing is written from a faulty template.
     """
+    def wrong(m: re.Match, what: str) -> Faulty:
+        return Faulty(f"{src}: {what}", m.string.count("\n", 0, m.start()) + 1)
+
     def sub(m: re.Match) -> str:
         key, chain = m.group(1), m.group(2)
         if key not in ctx:
-            raise Fail(f"{src}: unknown token '{key}'")
+            raise wrong(m, f"unknown token '{key}'.{near(key, list(ctx))}".rstrip("."))
         val = ctx[key]
         for fm in FILTER.finditer(chain):
             name, args = fm.group(1), fm.group(2)
@@ -109,21 +124,87 @@ def render(text: str, ctx: dict, src: str = "") -> str:
             # An argument can be a token's name too, as in mix(primary, 0.3).
             argv = [ctx.get(a, a) for a in argv]
             if name not in FILTERS:
-                raise Fail(f"{src}: unknown filter '{name}' on '{key}'")
+                raise wrong(m, f"unknown filter '{name}' on '{key}'")
             try:
                 val = FILTERS[name](val, *argv)
             except (ValueError, IndexError, TypeError):
-                raise Fail(f"{src}: filter '{name}' can't take '{key}' = {val!r} with ({args or ''})") from None
+                raise wrong(m, f"filter '{name}' can't take '{key}' = {val!r} with ({args or ''})") from None
         return val
     out = TOKEN.sub(sub, text)
     bad = LEFTOVER.search(out)
     if bad:
-        raise Fail(f"{src}: malformed token {bad.group(0)}")
+        raise wrong(bad, f"malformed token {bad.group(0)}")
     return out
 
 
-def expand(p: str) -> Path:
-    return Path(p.replace("@current", str(CURRENT)).replace("~", str(HOME), 1))
+def fill(name: str, ctx: dict) -> tuple[str, str, list[Fault]]:
+    """Return a template's text, what it renders to, and what is wrong with the user's own version of it.
+
+    That one is taken if there is one and it's right, and otherwise the built-in one. Raise Fail or
+    OSError if there is no other.
+    """
+    faults, mine, built = [], OWN / name, TEMPLATES / name
+    if mine.is_file() and not (name in BAR_FILES and bar_held()):
+        try:
+            text = mine.read_text()
+            done = render(text, ctx, name)
+            if why := objection(name, done):
+                raise ValueError(f"{name}: {why}")
+            return text, done, []
+        except (OSError, ValueError, Fail) as e:
+            why, line = getattr(e, "strerror", None) or str(e), getattr(e, "line", 0)
+            if not built.is_file():
+                fault = Faulty(why, line)
+                fault.path = mine
+                raise fault from None
+            faults.append(Fault(f"Your own template is left out, and the built-in one is used. {why}", mine, line))
+    text = built.read_text()
+    return text, render(text, ctx, name), faults
+
+
+def filled(ctx: dict, only: set[str] | None = None) -> tuple[list[tuple[Path, str, Entry]], list[Fault]]:
+    """Return what to write where, and the mistakes in the user's files. Write nothing.
+
+    A mistake of the user's leaves that file out, or takes the built-in one. In a built-in template
+    it raises Fail.
+    """
+    found, faults = entries()
+    jobs = []
+    for e in found:
+        if only is not None and not set(e.srcs) & only:
+            continue
+        try:
+            own = dict(ctx)
+            if "mako" in e.srcs:
+                tokens, wrong = mako_tokens(lambda text, own=own: render(text, own, "local"))
+                own.update(tokens)
+                faults += wrong
+            own.update({k: render(str(v), ctx, f"manifest.toml ({k})") for k, v in e.tokens.items()})
+            text = ""
+            for src in e.srcs:
+                _template, done, wrong = fill(src, own)
+                text += done
+                faults += wrong
+        except (Fail, OSError) as why:
+            if e.own:
+                faults.append(Fault(f"Your template for {e.out} is left out. {getattr(why, 'strerror', None) or why}", *(
+                    (why.path, why.line) if getattr(why, "path", None) else (OWN_MANIFEST,))))
+                continue
+            if isinstance(why, Fail):
+                raise
+            raise Fail(f"Couldn't read a template, so the colours stay as they are.\n  {why.filename or e.srcs}: {why.strerror}") from None
+        if "waybar-config.jsonc" in e.srcs:
+            text, wrong = bar_config(text)
+            faults += wrong
+        if "waybar-style.css" in e.srcs:
+            text = bar_style(text)
+        out = expand(e.out)
+        if e.own and not out.is_relative_to(CURRENT) and MARK not in text[:400]:
+            faults.append(Fault(f"Your template for {e.out} is left out. It needs the word {MARK} in its first lines, in a comment for example. "
+                                "By that, an uninstall knows the file from one you wrote", OWN_MANIFEST))
+            continue
+        jobs.append((out, text, e))
+    return jobs, faults
 
 
 # What each step of the hue slider and each degree of IRIDIUM renders: the surfaces that restyle in
@@ -131,10 +212,6 @@ def expand(p: str) -> Path:
 # reloads nothing, because Hyprland's autoreload is off (docs/decisions/0010-mode-switch-order.md).
 PREVIEW_SRCS = {"waybar-colors.css", "waybar-style.css", "hud.css", "menu.css", "snap.css",
                 "hyprland-colors.conf", "hypr-plugins.conf"}
-# What a running program reloads by itself when the file changes. A mode switch writes these last,
-# together with the signals to the other programs. The volume card watches palette.json too.
-WATCHED_SRCS = {"waybar-colors.css", "waybar-style.css", "claude-theme.json", "qt6ct-colors.conf", "qt6ct.conf",
-                "rhythmbox.css"}
 # The palette and sheet of Qt apps, which IRIDIUM writes with each GTK step. Their order doesn't
 # matter: qt6ct reads them 3 s after the last change in its folder.
 QT_SRCS = {"qt6ct-colors.conf", "qt6ct.conf", "qt.qss", *(f"qt-{n}.xpm" for n in ("up", "down", "check", "dash", "dot"))}
@@ -171,16 +248,17 @@ def write_held(held: list[tuple[Path, str]]) -> None:
 
 def render_all(mode: str, quiet: bool = False, only: set[str] | None = None, apply: bool = True,
                live: bool = False, looks: bool = True, held: list | None = None,
-               bar_fade: str | None = None, ctx_out: dict | None = None) -> list[Path]:
+               bar_fade: str | None = None, ctx_out: dict | None = None,
+               wrote: list | None = None) -> list[Path]:
     """Render the manifest's templates for a mode, and return the files that changed.
 
-    A full render also writes hyprland.conf's fragments. To change the mode, hold theme_lock.
+    To change the mode, hold theme_lock. A full render also writes hyprland.conf's fragments.
 
     Args:
-        only: Render just these templates, for a step of the slider.
+        only: Just these templates, for a step of the slider.
         apply: Also set the screens and, with `looks`, the cursor, GTK, icons and btop.
         held: A list that gets the files that programs watch. The caller writes them (write_held).
-        ctx_out: A dict that gets the tokens, which take 10 ms to build.
+        ctx_out: A dict that gets the tokens. They take 10 ms to build.
     """
     began = time.time()
     pal = load_palette(sure=True)
@@ -194,28 +272,17 @@ def render_all(mode: str, quiet: bool = False, only: set[str] | None = None, app
     ctx["bar_fade"] = bar_fade or ("0ms" if live or pal["mode"][mode].get("drift") else "120ms")
     if ctx_out is not None:
         ctx_out.update(ctx)
-    try:
-        manifest = read_toml(TEMPLATES / "manifest.toml")["t"]
-    except (OSError, ValueError, KeyError) as e:
-        raise Fail(f"Couldn't read templates/manifest.toml, so the colours stay as they are.\n  {e}") from None
     # Render everything before writing anything, so that a faulty template leaves the desktop as it
     # was, not half in the new mode.
-    jobs = []
-    for item in manifest:
-        srcs = item["src"] if isinstance(item["src"], list) else [item["src"]]
-        if not full and not set(srcs) & only:
-            continue
-        try:
-            own = {**ctx, **{k: render(str(v), ctx, f"manifest.toml ({k})") for k, v in item.get("with", {}).items()}}
-            text = "".join(render((TEMPLATES / s).read_text(), own, s) for s in srcs)
-        except OSError as e:
-            raise Fail(f"Couldn't read a template, so the colours stay as they are.\n  {e.filename or srcs}: {e.strerror}") from None
-        jobs.append((expand(item["out"]), text, srcs))
-    written = []
-    for out, text, srcs in jobs:
-        if held is not None and WATCHED_SRCS & set(srcs):
+    jobs, faults = filled(ctx, only)
+    say_faults(faults)
+    written: list[Path] = [] if wrote is None else wrote       # the caller's has them after an error too
+    for out, text, e in jobs:
+        # A mode switch writes what running programs watch last, together with the signals to the
+        # others. The volume card watches palette.json too.
+        if held is not None and watched(e):
             # The bar's style goes before its colours, or a reload in between uses the old fade.
-            if "waybar-style.css" in srcs:
+            if "waybar-style.css" in e.srcs:
                 held.insert(0, (out, text))
             else:
                 held.append((out, text))
@@ -242,6 +309,8 @@ def render_all(mode: str, quiet: bool = False, only: set[str] | None = None, app
         written.append(tab[0])
     if not quiet:
         print(f"Updated {len(written)} file{'' if len(written) == 1 else 's'} for {pal['mode'][mode].get('label') or mode}")
+        if mine := replaced():
+            print(f"Yours in place of the built-in ones: {', '.join(mine)}")
     if write_input_conf():
         written.append(CURRENT / "input.conf")
     with fragment_lock():      # hyprland.conf sources these, so they must always exist
@@ -277,6 +346,8 @@ def cmd_render(args: list[str]) -> None:
         if want != cur:
             raise NoSuch(f"digitalis render only does the mode you're in, {cur}.\n  digitalis theme {want} switches to that one.")
         render_all(cur, apply=False)
+        if elsewhere():
+            return
         # One setting is needed all the same. The GTK 4 sheet takes its colours from GNOME's accent,
         # so without the right name a libadwaita app started now would show another mode.
         try:

@@ -1,4 +1,4 @@
-// DIGITALIS generated, mode {{mode}}. Edit templates/fastfetch.jsonc in the repo.
+// DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/fastfetch.jsonc in ~/.config/digitalis/templates.
 // Rendered twice (templates/manifest.toml): in 24-bit colours, and with palette slots for Ghostty and
 // kitty, where the printed greeting then changes colour with the mode.
 // The swatches at the foot are the mode's own colours: the accent's four steps (line, fill, text,

@@ -93,6 +93,13 @@ def test_the_title_opens_media_in_each_state() -> None:
         assert (h.classify(text, set()) or ("", ""))[1] == "media", text
 
 
+def test_the_clock_opens_its_panel_in_any_format() -> None:
+    h = hover.Hover(App())
+    for text in ("Wed 09 Dec 05:46", f"{hover.CLOCK_MARK}Wed 09 Dec 05:46:21", f"{hover.CLOCK_MARK}05:46 PM"):
+        assert h.classify(text, set()) == ("clock", "calendar"), text
+    assert h.classify("\u25cf  0:42", set()) is None                 # a recording's time
+
+
 # a player, already playing: "NAME N", on the bus before it can answer, so that its first N
 # questions fail
 PLAYER = '''

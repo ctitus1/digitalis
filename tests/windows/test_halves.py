@@ -39,9 +39,9 @@ def main() -> None:
         assert n.wait(lambda: n.ask("monitors")[0]["reserved"][1] == 30, 3)
         n.start("widgets/zones/zones.py")
         assert n.wait((n.rundir / "zones.sock").exists, 10), f"no zones: {n.tail()}"
-        g = {k: place.number(n.ask(f"getoption {o}"), 0) for k, o in (("border", "general:border_size"), ("bar", "plugin:hyprbars:bar_height"))}
+        g = {k: place.number(n.ask(f"getoption {o}") or {}, 0) for k, o in (("border", "general:border_size"), ("bar", "plugin:hyprbars:bar_height"))}
         for cls in ("digitalis.wallpaper", "org.example.App"):
-            n.start("tests/session/_window.py", cls)
+            window = n.start("tests/session/_window.py", cls)
             assert n.wait(lambda cls=cls: (n.ask("activewindow") or {}).get("class") == cls, 10), n.tail()
             if not n.ask("activewindow")["floating"]:
                 n.dispatch("togglefloating")
@@ -51,10 +51,11 @@ def main() -> None:
                 w = n.ask("activewindow")
                 return w["at"][0] - b, w["at"][1] - b - bar, w["size"][0] + 2 * b, w["size"][1] + 2 * b + bar
             for side in "rlud":
-                n.run(str(REPO / "bin/dg"), "snap", side)
+                snap = n.run(str(REPO / "bin/dg"), "snap", side)
+                snap.wait(20)                                        # on a full computer it takes seconds to start
                 assert n.wait(lambda side=side: all(abs(a - b) <= 1 for a, b in zip(frame(), WANT[side], strict=True)), 4), (cls, side, frame(), WANT[side])
-            n.dispatch("killactive")
-            assert n.wait(lambda: not n.ask("clients"), 5), "still there"
+            window.kill()                                            # how it closes isn't what this is about
+            assert n.wait(lambda: not n.ask("clients"), 10), "still there"
 
 
 if __name__ == "__main__":

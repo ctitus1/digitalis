@@ -1,4 +1,4 @@
-# DIGITALIS generated, mode {{mode}}. Edit templates/cava
+# DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/cava in ~/.config/digitalis/templates
 [general]
 framerate = 60
 bars = 0

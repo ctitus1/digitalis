@@ -24,7 +24,8 @@ bindkey '^[[1;5D' backward-word
 # In Ghostty and kitty the prompt and the highlighting name the accent by palette slot (their
 # configs put the mode's colours in slots 17-21): what is already printed then changes colour with
 # the mode. Other terminals keep 24-bit colours, which are right when printed and stay as they were.
-if [[ $TERM == (xterm-ghostty|xterm-kitty) && -r ~/.config/digitalis/current/starship-slots.toml ]]; then
+# DIGITALIS_SLOT_TERMS names more terminals with these slots, by their $TERM. Set it in ~/.zshenv.
+if [[ $TERM == (xterm-ghostty|xterm-kitty) || " $DIGITALIS_SLOT_TERMS " == *" $TERM "* ]] && [[ -r ~/.config/digitalis/current/starship-slots.toml ]]; then
   export DIGITALIS_SLOTS=1 STARSHIP_CONFIG=~/.config/digitalis/current/starship-slots.toml
 else
   unset DIGITALIS_SLOTS
@@ -94,8 +95,7 @@ fi
 command -v batcat >/dev/null && alias bat='batcat'
 command -v fdfind >/dev/null && alias fd='fdfind'
 alias dg='digitalis'
-alias sodium='digitalis theme orange' radium='digitalis theme green' argon='digitalis theme purple'
-alias neon='digitalis theme blue' lithium='digitalis theme pink' iridium='digitalis theme rainbow'
+for m in sodium radium argon neon lithium iridium; do alias $m="digitalis theme $m"; done; unset m
 alias wake='digitalis bootseq'
 
 # every GPU and whether it is awake: the kernel's runtime power state (active, suspended), read from

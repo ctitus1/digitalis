@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the pictures and settings of GRUB, the boot splash and the login screen in boot/build.
 
-  generate.py [STEP...] [--mode orange|green|purple|blue|pink|rainbow|current] [--size WxH]
+  generate.py [STEP...] [--mode MODE|current] [--size WxH]
 
   plymouth   the splash: rain strips, boot card, log panel, script and theme file
   grub       the background, the bar's pieces, fonts, theme.txt
@@ -54,7 +54,7 @@ def _pick_mode(want: str) -> str | None:
     """Return the mode that a name means, or None if there is no such mode."""
     if want == "current":
         want = read_settings(STATE)["mode"]
-    want = MODE_ALIASES.get(want, want)
+    want = MODE_ALIASES.get(want.lower(), want.lower())
     return want if want in PAL["mode"] else None
 
 
@@ -943,7 +943,6 @@ GDM_BORDER, GDM_RADIUS = 2, 3                           # the desktop's windows,
 GDM_SCALE = 1.25
 # For the preview: the prompt's height with the password field, in logical px, estimated.
 GDM_PROMPT_H = 306
-ACCENT = {"orange": "orange", "green": "green", "purple": "purple", "blue": "blue", "pink": "pink"}
 
 
 def gdm_rect() -> tuple[int, int, int, int]:
@@ -979,6 +978,14 @@ GDM_CURSOR_SIZE = 24                          # CURSOR_SIZE in lib/digitalis/loo
 DRIFT_CURSOR = ("#2c2b2b", "#d8d6d4", "#6a6867", "#f2f0ee")   # IRIDIUM's: cursor_colours in lib/digitalis/looks.py
 
 
+def _palette_tool(name: str):
+    """Return a module of palette/. The folder isn't a package."""
+    spec = importlib.util.spec_from_file_location(f"digitalis_{name}", REPO / "palette" / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def gdm_cursor(d: Path) -> bool:
     """Build the mode's cursor theme in d, or return False if Bibata isn't installed.
 
@@ -986,9 +993,7 @@ def gdm_cursor(d: Path) -> bool:
     can't read a home folder, so install/boot.sh copies the theme to /usr/share/icons. With GNOME's
     pointer at login, the pointer would change when the desktop starts.
     """
-    spec = importlib.util.spec_from_file_location("digitalis_cursor", REPO / "palette" / "cursor.py")
-    cur = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cur)
+    cur = _palette_tool("cursor")
     if not cur.available():
         print("login screen: Bibata isn't installed (apt install bibata-cursor-theme); the greeter keeps its own pointer")
         return False
@@ -1038,7 +1043,7 @@ def gdm() -> None:
     conf = (REPO / "boot" / "gdm" / "greeter.dconf").read_text()
     cursor = (f"cursor-theme='{GDM_CURSOR}'\ncursor-size={GDM_CURSOR_SIZE}" if gdm_cursor(d)
               else "# (no cursor theme: Bibata isn't installed, so the greeter keeps GNOME's)")
-    for k, v in {"@DIR@": GDM_DIR, "@ACCENT@": ACCENT.get(MODE, "orange"), "@UI@": PAL["fonts"]["ui"], "@N1@": C["n1"],
+    for k, v in {"@DIR@": GDM_DIR, "@ACCENT@": _palette_tool("gtktheme").adw_slot(MODE, C, _palette_tool("build")), "@UI@": PAL["fonts"]["ui"], "@N1@": C["n1"],
                  "@CURSOR_THEME@": GDM_CURSOR, "@CURSOR@": cursor}.items():
         conf = conf.replace(k, v)
     assert not left(conf), left(conf)

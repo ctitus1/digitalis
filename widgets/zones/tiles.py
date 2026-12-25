@@ -22,7 +22,7 @@ import os
 import re
 import time
 
-from place import BEHIND, Geo, above, area, ask, hj, hypr, logical, option, ours_to_place, xpopup
+from place import BEHIND, Geo, above, area, ask, hj, hypr, logical, option, ours_to_place, settle, xpopup
 
 PROBE = 8               # px a probe moves a line
 # Rounds that evening out may take. A line is exact only once those above it in the tree are.
@@ -761,6 +761,9 @@ def drag_line(p0: tuple, h: dict, g: Geo, held, log=lambda *a: None) -> bool:
 def drag_float(p0: tuple, h: dict, held) -> None:
     """Move the pressed sides of a floating window with the pointer, until held() is False.
 
+    If the window comes out larger than it was asked to be, that is its smallest size (settle()), and
+    nothing less is asked for from there on.
+
     First, Hyprland's own resize ends. It begins with the press if the surface of edges.py wasn't
     there, and would take a corner.
     """
@@ -772,9 +775,15 @@ def drag_float(p0: tuple, h: dict, held) -> None:
     sent, end, last, pace = None, time.monotonic() + 120, False, frame_time()
     while True:
         t_ask = time.monotonic()
-        cur = hj("cursorpos") or {}
-        if "x" not in cur:
+        res = ask("j/cursorpos", "j/clients")
+        cur = next((r for r in res if isinstance(r, dict) and "x" in r), None)
+        now = next((c for r in res if isinstance(r, list) for c in r if c["address"] == k["address"]), None)
+        if cur is None or now is None:
             break
+        if sent and now["size"][0] > sent[2] + 1:
+            mw, sent = now["size"][0], None
+        if sent and now["size"][1] > sent[3] + 1:
+            mh, sent = now["size"][1], None
         dx, dy = round(cur["x"] - p0[0]), round(cur["y"] - p0[1])
         x, y, w, hh = x0, y0, w0, h0
         if "r" in sides:
@@ -791,6 +800,7 @@ def drag_float(p0: tuple, h: dict, held) -> None:
             sent = (x, y, w, hh)
             hypr(f"[[BATCH]]dispatch resizewindowpixel exact {w} {hh},{a};dispatch movewindowpixel exact {x} {y},{a}")
         if last:
+            settle(k["address"], sent)
             break
         if not held() or time.monotonic() > end:
             last = True

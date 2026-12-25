@@ -1,25 +1,27 @@
 """Reel transitions composite, and a live switch from the rain to a feed gets its first frame.
 
 Halfway through a transition, the picture is neither of the two items. test_looks_*.py has every
-look on the test clips. Needs a Wayland display (GTK's GL context, like the wall's). Skipped without
+look on two clips. Needs a Wayland display (GTK's GL context, like the wall's). Skipped without
 one. Run as `python3 tests/wall/test_render.py`.
 """
 from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
+import _clips
 import _looks                               # widgets/ and widgets/wall on the path
 
 
 def main() -> int:
-    clip = _looks.CLIPS / "badapple_1080p60_h264.mp4"
-    if not os.environ.get("WAYLAND_DISPLAY") or not clip.exists() or not _looks.PALETTE.exists():
-        print("skipped: no Wayland display, test clip or palette")
+    if not os.environ.get("WAYLAND_DISPLAY") or not _clips.here() or not _looks.PALETTE.exists():
+        print("skipped: no Wayland display, ffmpeg or palette")
         return 0
     transitions()
-    switch_live(clip)
+    with tempfile.TemporaryDirectory(prefix="dg-render-") as d:
+        switch_live(_clips.make(Path(d) / "flat.mp4", _clips.FLAT))
     cant_play()
     return 0
 
@@ -28,7 +30,6 @@ def cant_play() -> None:
     """A render of a file that is no video says so at once (it drew for 20 s first)."""
     import json
     import subprocess
-    import tempfile
 
     import video
     with tempfile.TemporaryDirectory(prefix="dg-render-") as d:

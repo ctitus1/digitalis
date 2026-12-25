@@ -2,9 +2,10 @@
 
 `digitalis` writes the file (state_change in lib/digitalis/state.py). The widgets only read it. Both
 check it with clean(), so a damaged file means the same to all of them. Keys load this: no import
-but json, namedtuple and labels.
+but json, math, namedtuple and labels.
 """
 import json
+import math
 from collections import namedtuple
 
 from common.labels import FX_ORDER, MODE_ALIASES, MODES, SCENE_IDS, WALL_IDS, wall_id
@@ -17,7 +18,7 @@ Setting = namedtuple("Setting", "key default choices about set_by")
 SETTINGS = (
     Setting("mode", MODES[0].id, (), "The mode: a built-in one, `custom`, or one you saved", "theme"),
     Setting("fx", FX_ORDER[0], FX_ORDER, "The screen effect", "fx"),
-    Setting("wall", SCENE_IDS[0], WALL_IDS, "The wallpaper: a scene, or `feed` for a video, `mesh` for a model, `reel` for a playlist", "wall"),
+    Setting("wall", SCENE_IDS[0], WALL_IDS, "The wallpaper: a scene, also one of your own, or `feed` for a video, `mesh` for a model, `reel` for a playlist", "wall"),
     Setting("wall_scene", SCENE_IDS[0], SCENE_IDS, "The scene to go back to from a video, a model or a playlist", "wall"),
     Setting("wall_on", True, (), "Whether there's a wallpaper", "wall"),
     Setting("perf", False, (), "Performance mode", "perf"),
@@ -37,6 +38,7 @@ SETTINGS = (
     Setting("wall_mesh", {}, (), "The last model, with its effect and its camera", "wall model"),
     Setting("wall_reel", {}, (), "The last playlist", "wall playlist"),
     Setting("wall_layers", [], (), "The layers over the scenes", "wall layers"),
+    Setting("wall_scenes", {}, (), "The settings of your own scenes", "wall"),
 )
 BY_KEY = {s.key: s for s in SETTINGS}
 DEFAULT_STATE = {s.key: s.default for s in SETTINGS if s.default not in ({}, [])}
@@ -56,7 +58,10 @@ def checked(setting: Setting, value: object) -> object:
     if type(value) is not type(usual):          # not isinstance: True isn't a number here
         return None
     if isinstance(usual, str):
-        value = MODE_ALIASES.get(value, value) if setting.key == "mode" else wall_id(value) if setting.key in ("wall", "wall_scene") else value
+        if setting.key in ("wall", "wall_scene"):   # a scene of the user's own is no choice of the table's
+            value = wall_id(value)
+            return value if value in setting.choices or value and value not in WALL_IDS else None
+        value = MODE_ALIASES.get(value, value) if setting.key == "mode" else value
         return value if not setting.choices or value in setting.choices else None
     if setting.choices:
         low, high = setting.choices
@@ -82,9 +87,35 @@ def clean(raw: object, **otherwise: object) -> dict:
             st[key] = value
         elif (value := checked(setting, value)) is not None:
             st[key] = value
-    if "wall_scene" not in given and st["wall"] in SCENE_IDS:
+    if "wall_scene" not in given and st["wall"] not in ("feed", "mesh", "reel"):
         st["wall_scene"] = st["wall"]           # a file from 0.1.0 has no wall_scene
     return st
+
+
+# The background of a mode of your own: `ground` is its hue, and `strength` how much of it there is,
+# from 0 to 100. GROUND_C in palette/build.py is what 100 stands for. 20 is as much as the greys have
+# where the background follows the accent.
+STRENGTH_DEFAULT = 40
+
+
+def _number(v: object) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def own_colour(raw: object) -> dict:
+    """Return the colour that an entry of themes.json holds, or {} if it has no usable hue.
+
+    The keys are hue and, for a background of its own, ground and strength. They are the arguments
+    of custom_mode in palette/build.py. With an unusable ground, the background follows the accent.
+    """
+    if not isinstance(raw, dict) or not _number(raw.get("hue")):
+        return {}
+    colour = {"hue": round(raw["hue"]) % 360}
+    if _number(raw.get("ground")):
+        strength = raw.get("strength")
+        colour |= {"ground": round(raw["ground"]) % 360,
+                   "strength": max(0, min(100, round(strength))) if _number(strength) else STRENGTH_DEFAULT}
+    return colour
 
 
 def json_object(path) -> dict:
@@ -94,6 +125,12 @@ def json_object(path) -> dict:
     except (OSError, ValueError):
         return {}
     return raw if isinstance(raw, dict) else {}
+
+
+def saved_modes(path) -> dict[str, dict]:
+    """Return the modes that the user has saved in themes.json, with their colours. The file can be edited by hand."""
+    saved = json_object(path).get("saved")
+    return {name: c for name, v in saved.items() if (c := own_colour(v))} if isinstance(saved, dict) else {}
 
 
 def read(path, **otherwise: object) -> dict:

@@ -3,7 +3,7 @@
 A mode reaches Files and other libadwaita apps as one of GNOME's ten accent names.
 Their GTK 4 user sheet computes every colour from it, so that a running app follows a mode switch.
 
-_Decided 2026-12-16, changed 2026-12-17. Seen on libadwaita 1.9 and GTK 4.22._
+_Decided 2026-12-16, changed 2026-12-17 and 2026-12-24. Seen on libadwaita 1.9 and GTK 4.22._
 
 ## Context
 
@@ -26,9 +26,14 @@ When that changes, GTK computes the named colours made from it again.
 
 At first, custom hues used only the five names between the built-in modes. A running Files was then up to 42 degrees off the hue, and 43 in IRIDIUM for 25 s at a time. With all ten it is 23.5 degrees at most.
 
+The table has the present mode under its own name, also where that is a built-in mode's. Before, an app that started in a custom hue near a built-in one got the built-in mode's colours: 179 of the 360 hues never reached a libadwaita app.
+A saved mode, which can have a background of its own, would have lost that too. IRIDIUM is the exception: its hue has moved on by the time somebody picks the built-in mode.
+A name between the built-in modes has the nearest saved mode, so a running app shows that one exactly.
+
 ## Consequences
 
-- An app that starts in a custom hue near a built-in one shows the built-in mode's colours, also up to 23.5 degrees off. That is the price of the nearer table for running apps.
+- An app that started in a hue of your own near a built-in mode keeps those colours when you switch to that built-in mode, up to 23.5 degrees off, because the accent's name stays the same. The other way round it's the same. A restart of the app puts it right.
+- With a saved mode in a gap, a running app can be further off for another custom hue or for IRIDIUM in that gap: 47 degrees at most.
 - All ten names gave the exact colours within 150 ms, on a private broadway display. A full restyle of a window with 2,100 widgets takes about 33 ms, not 26.
 - A new version of libadwaita can change the ten colours. `ADW_ACCENTS` must then follow, or every app falls back to the colours of the mode in which the sheet was written.
 - Ubuntu's libadwaita uses other colours with a `Yaru-*` theme, so the GTK theme must be a Digitalis one.

@@ -1,3 +1,4 @@
+# long, covers: widgets/wall/library.py
 """library.py: names, the index under a lock, resolve() for every kind, reels, and imports.
 
 The imports use synthetic clips. An H.264 MP4 plays as it is. A VP9 WebM and an animated GIF get a
@@ -115,7 +116,7 @@ def ffmpeg(*args: str, out: Path) -> Path:
 
 def test_imports() -> None:
     if not shutil.which("ffmpeg"):
-        print("  imports: skipped (no ffmpeg)")
+        print("  skipped: imports: no ffmpeg")
         return
     src = ROOT / "src"
     src.mkdir()
@@ -180,7 +181,7 @@ def test_colours_and_shape() -> None:
     """
     have = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True).stdout if shutil.which("ffmpeg") else ""
     if " zscale " not in have:
-        print("  colours: skipped (no ffmpeg with zscale)")
+        print("  skipped: colours: no ffmpeg with zscale")
         return
     src = ROOT / "colours"
     src.mkdir()

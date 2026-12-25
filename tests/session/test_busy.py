@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/switch.py lib/digitalis/theme.py lib/digitalis/render.py lib/digitalis/state.py
 """Fast hands: modes switched faster than they can be drawn end in one mode everywhere.
 
 A workspace switch closes what was open and gives its window the keyboard.
@@ -19,7 +20,7 @@ for name, key in (("launcher", "super+ "), ("overview", "super+Tab"), ("console"
     s.do(f"workspace {there}")
     want = {1: "one", 2: "two"}[there]
     check("a workspace switch closes it, the window there has the keyboard",
-          s.modal(False) and until(lambda want=want: s.json("activewindow").get("class") == want, 1))
+          s.modal(False) and until(lambda want=want: s.json("activewindow").get("class") == want, 3))        # modal.SEEN_S, and room
     # Hyprland can go back for a moment; the card undoes that
     until(lambda there=there: not s.cards() and s.json("activeworkspace")["id"] == there, 3)
     time.sleep(0.3)

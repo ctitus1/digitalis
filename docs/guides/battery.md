@@ -7,7 +7,7 @@ it. This is what's left for you.
 
 On a laptop with two cards, look at the bar. `DGPU off` means the discrete one is asleep. A number or `on` means that it's awake.
 
-If it stays awake, rest on **DGPU**. In the **SYSTEM** panel, *used by* lists the programs of yours that hold it open: a game, a model that is loaded, a
+If it stays awake, rest on **DGPU**. In the **SYSTEM** panel, *used by* lists the programs that hold it open: a game, a model that is loaded, a
 program you started with `prime-run`. A screen on its port wakes it too. An empty list doesn't mean that it will sleep at once.
 
 Ollama keeps a model in the card's memory. Rest on **LLM**, click the model, and click again on **SURE?** to unload it.

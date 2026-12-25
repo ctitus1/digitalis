@@ -51,6 +51,7 @@ What's listed depends on the window: *Restore size* takes the place of *Maximise
 
 *Lock* and *Sleep* act at once. The others name the apps you have open and ask first, with **Cancel** selected.
 [What happens to those apps](lock.md#log-out-restart-or-shut-down). *Restart to UEFI setup* goes to the firmware's settings, better known as the BIOS.
+[A row of your own](../guides/extend.md#a-row-in-the-power-menu), such as a restart into Windows, stands below *Shut down*.
 *Lock and sleep times…* opens the [POWER panel](../guides/lock-and-sleep.md#choose-when-it-locks-and-sleeps), and its foot says what they are now.
 
 ### Cheat sheet
@@ -110,6 +111,6 @@ Two places have rules of their own:
 
 How this works in Hyprland is under [Keyboard focus and submaps](../develop/keyboard-focus.md).
 
-Your own rows for the Digitalis menu, and menus that a program opens, are in [Add a reading, a panel or a menu row](../guides/extend.md).
+Your own rows for the Digitalis menu and the Power menu, and menus that a program opens, are in [Add a reading, a panel or a menu row](../guides/extend.md).
 
 [All pages](../README.md)

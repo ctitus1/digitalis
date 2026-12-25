@@ -198,7 +198,8 @@ class Scenes:
 
     def pick(self, scene: str) -> str | None:
         """Return the scene to draw for `scene`: itself, or the first that works here."""
-        return next((s for s in (scene, *self.FALLBACK) if s in MEDIA or self.made(s) is not None), None)
+        # WallApp.view() names one of the user's own only while that can be drawn.
+        return next((s for s in (scene, *self.FALLBACK) if s not in PROCEDURAL or self.made(s) is not None), None)
 
     def drop(self, scene: str, why: str) -> None:
         """Draw another scene in this one's place from now on, because it failed while drawing."""
@@ -222,8 +223,10 @@ class Scenes:
         An effect with a `depth` pass to the screen does. Until a new item has a picture, the last
         one is still drawn in its own effect, which may test depth too.
         """
-        if app.view() not in MEDIA:
+        if app.view() in PROCEDURAL:
             return app.view() in ("highway", "sound-highway")
+        if app.view() not in MEDIA:
+            return any(p.depth and p.target == "screen" for p in app.media.scene.passes)
         look = app.media.look if app.media is not None else None
         return self.loading() or look is None or any(p.depth and p.target == "screen" for p in look.passes)
 
@@ -346,7 +349,7 @@ class Scenes:
         # would make a full-screen pass fail in some of GTK's buffers.
         GL.glDisable(GL.GL_DEPTH_TEST)
         GL.glDepthMask(GL.GL_TRUE)
-        own = self.made(scene)
+        own = self.made(scene) if scene in PROCEDURAL else None
         if scene not in GLYPH_SCENES:               # the others read the sound's history
             GL.glActiveTexture(GL.GL_TEXTURE1)
             GL.glBindTexture(GL.GL_TEXTURE_2D, self.hist_tex)
@@ -375,11 +378,16 @@ class Scenes:
                 else:
                     GL.glClearColor(*(c * dim for c in app.col["uBg"]), 1.0)
                     GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        elif not self.media_gl().scene(app, w, h, px, dim, show):       # the user's own
+            instead = self.pick("rain")
+            if instead is not None:
+                self.draw(app, instead, w, h, px, dim, show)
+            return
         if scene in MEDIA or app.media is None:
             return
         if self.media is not None and (app.media.source is None or app.media.error):
             self.media.rest()                   # no feed or mesh is shown: free the last one's memory
-        if app.media.scene_over.mix:
+        if app.media.scene_over.mix and scene in PROCEDURAL:            # the user's own has them already
             # The scene's layers, from the item or state.json, go over what was just drawn.
             GL.glDisable(GL.GL_DEPTH_TEST)
             self.media_gl().layers_over(app, scene, w, h, px, dim, show)

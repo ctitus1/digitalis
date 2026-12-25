@@ -9,6 +9,8 @@ Find what you see in this list. The first four are the ones you may need from an
 | The desktop is still there after `Super+L` | [The screen won't lock](#the-screen-wont-lock) |
 | Typing goes nowhere | [The keyboard seems stuck](#the-keyboard-seems-stuck) |
 | One key does nothing | [A shortcut does nothing](#a-shortcut-does-nothing) |
+| One key does two things | [A shortcut does two things](#a-shortcut-does-two-things) |
+| The bar looks as it did before you changed it | [The bar is the default again](#the-bar-is-the-default-again) |
 | No bar, no wallpaper, a menu that stays away | [Part of the desktop stops working](#part-of-the-desktop-stops-working) |
 | **MISSING** or **FAILED** in the wallpaper manager, or a word in the corner of the screen | [A wallpaper doesn't work](#a-wallpaper-doesnt-work) |
 | A dark second screen | [If it stays dark](second-screen.md#if-it-stays-dark) |
@@ -17,6 +19,7 @@ Find what you see in this list. The first four are the ones you may need from an
 | A setting of yours that Digitalis replaced | [A setting you had before is gone](#a-setting-you-had-before-is-gone) |
 | Digitalis has forgotten its settings | [A settings file is damaged](#a-settings-file-is-damaged) |
 | Text in place of the boot splash | [The boot menu or splash is missing](#the-boot-menu-or-splash-is-missing) |
+| `digitalis update` or `git pull` stops | [An update stops](#an-update-stops) |
 | The installer stops | [A package or font is missing](#a-package-or-font-is-missing) |
 
 ## Digitalis doesn't start
@@ -63,6 +66,20 @@ arrive.
 
 If the typing works and the characters are wrong, [change the keyboard layout](shortcuts-and-input.md#change-the-keyboard-layout).
 
+## A shortcut does two things
+
+Yours was added to the built-in one. `digitalis doctor` names the key, and the `unbind` line that belongs above yours in `~/.config/hypr/local.conf`.
+Save the file, and it's right at once.
+
+## The bar is the default again
+
+One mistake in `~/.config/digitalis/bar.local.json` leaves out the whole file. `digitalis doctor` names the line. Often the comma is missing at the end of
+the line before it. After you've repaired it:
+
+```sh
+digitalis bar restart
+```
+
 ## Part of the desktop stops working
 
 A part that crashes is back after about a second. If something is still missing or doesn't react, ask what is wrong:
@@ -72,7 +89,7 @@ digitalis doctor
 ```
 
 It finds a program that has stopped, is frozen or still runs the code from before an update, settings it can't read, missing links and packages,
-lines that Hyprland rejects, missing colours and a sound server that isn't running. For each it prints the command that repairs it. It repairs nothing
+lines that Hyprland rejects, keys that are bound twice, missing colours and a sound server that isn't running. For each it prints the command that repairs it. It repairs nothing
 by itself, so you can always run it.
 
 If it finds nothing, read the logs before you log out, because the folder goes with the session. There is one for each part, so this is the
@@ -147,6 +164,26 @@ space. Until the lock and sleep times can be read, being plugged in doesn't keep
 - If you see text in place of the splash, look for `splash` in `GRUB_CMDLINE_LINUX_DEFAULT`, in `/etc/default/grub` and the files in
   `/etc/default/grub.d/`. Add it if it's missing, keep the other arguments and run `sudo update-grub`.
 - If the script can't write the theme, the disk may be full: `df -h /boot /` shows both. Run the same step again afterwards.
+
+## An update stops
+
+`digitalis update` never leaves half an update behind. If it can't go on, everything is as it was, and it says why.
+
+If you and the new version have changed the same lines of a file of Digitalis itself, it lists those files, and beside each the file of your own where
+such a change belongs, if there is one. Then:
+
+1. Put what you want to keep into [your own files](../reference/files.md#your-own-files). No update touches those. For a changed shortcut, the message has
+   the lines ready for `local.conf`.
+2. `~/digitalis/tools/dev try` tries your files in a session apart, and says what each does. `--keys super+return` presses a shortcut there.
+3. `digitalis update --set-aside` updates without your changes to the files of Digitalis. It moves them to a branch, and prints its name and once more
+   where each belongs.
+
+If the files are new but the installer stopped, run `digitalis update` again. It goes on from there.
+
+If `git pull` stops because your local changes would be overwritten, use `digitalis update` in its place. If a pull has left you in the middle of a
+rebase or a merge, go back to where you were first, with `git -C ~/digitalis rebase --abort` or `git -C ~/digitalis merge --abort`.
+
+`digitalis doctor` names the files that you've edited, before an update does.
 
 ## A package or font is missing
 

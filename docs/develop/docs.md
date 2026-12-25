@@ -53,7 +53,7 @@ to it. Only a warning about lost work, the lock or a password may stand in both.
 2. Name it in `docs/docs.toml`, in the group where a reader would look.
 3. End it with `[All pages](../README.md)`.
 4. Use the words of the code and of the screen in headings. Someone finds a fact by one search, or not at all.
-5. `tools/check.sh docs`, then look at the page as part of the site, wide and narrow, in light and dark.
+5. `tools/check docs`, then look at the page as part of the site, wide and narrow, in light and dark.
 
 [Writing](writing.md) has the style. The recipes are special: [a test follows each of them](recipes.md#how-the-recipes-stay-true).
 

@@ -29,6 +29,28 @@ digitalis theme list
 digitalis theme remove night-blue
 ```
 
+### Give it a background of its own
+
+The greys lean to the accent unless you give the background a hue too. A teal accent on a slightly bluish dark background, called lagoon and switched on at
+once:
+
+```sh
+digitalis theme save lagoon 182 --ground 250
+```
+
+`--strength` makes the background more or less colourful, from 0 for pure grey to 100. It's 40 if you don't say, and 20 is what the greys usually have:
+
+```sh
+digitalis theme save lagoon 182 --ground 250 --strength 70
+```
+
+LAGOON is now a mode like the others: on `Super+T`, in the menus, on the lock screen and in your apps. For the boot and login screens, run
+[`install/boot.sh --mode lagoon`](boot-screens.md#have-them-in-your-colour). It's kept in `~/.config/digitalis/themes.json`, which updates leave alone.
+
+If you drag the slider from there, the background stays, and the card says which it is. **×** beside it lets the greys follow the accent again.
+
+### Which hues there are
+
 Any hue will do: text and edges are worked out afresh for each, and all 360 pass [the same contrast checks](../../palette/report.md).
 [What a name can be](../reference/colours.md#names-of-your-modes)
 
@@ -56,7 +78,8 @@ A screen effect is a shader over the whole desktop, windows and all. `Super+X` g
 
 ## If an app keeps its old colour
 
-- **Files, Text Editor and other GNOME apps** accept only ten accents. With a hue of your own they take the nearest, so theirs may differ a little.
+- **Files, Text Editor and other GNOME apps** accept only ten accents. With a colour of your own, one that was open may differ a little. Start it again and
+  it has yours.
 - **GTK or icon themes you picked yourself** stay as they are. [Which ones Digitalis replaces](../reference/colours.md#gtk-apps)
 - **Text already printed in Terminator** stays as it was, and so does any text that a program printed in fixed 24-bit colours.
 - **A Qt app** may have to be opened again to show new folder icons.

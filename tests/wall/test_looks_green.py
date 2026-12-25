@@ -1,4 +1,5 @@
-"""Every image look on the test clips in the green mode: _looks.py."""
+# long, covers: widgets/wall/looks/ widgets/wall/shaders.py palette/
+"""Every image look on two clips in the green mode: _looks.py."""
 import sys
 
 import _looks

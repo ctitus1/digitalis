@@ -1,3 +1,4 @@
+# long, covers: templates/ lib/digitalis/render.py lib/digitalis/looks.py
 """A login, a mode switch and a few keys leave only files that templates/manifest.toml names."""
 import fnmatch
 import os

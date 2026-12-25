@@ -1,8 +1,9 @@
-"""meshbake.py: every test model bakes to a unit bounding sphere, and huge ones are decimated.
+# long, covers: widgets/wall/meshbake.py
+"""meshbake.py: every model bakes to a unit bounding sphere, and huge ones are decimated.
 
 Broken files give errors of one line, Draco is refused, and a bake is deterministic. Needs numpy,
-like the baker. The test models are used if the library's test folder exists. Run with pytest or as
-`python3 tests/wall/test_meshbake.py`.
+like the baker. The models are made here. Well-known ones are baked as well if the library has a folder
+`test` with them. Run as `python3 tests/wall/test_meshbake.py`.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ import numpy as np
 
 WALL = Path(__file__).resolve().parents[2] / "widgets" / "wall"
 sys.path.insert(0, str(WALL))
+import _models  # noqa: E402
 import meshbake as mb  # noqa: E402
 
 MODELS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "digitalis/wall/media/models/test"
@@ -66,10 +68,22 @@ def check_file(path: Path, header: dict) -> None:
     assert np.allclose(np.linalg.norm(n, axis=1), 1.0, atol=1e-6)
 
 
-def test_every_test_model_bakes():
-    if not MODELS.is_dir():
-        print("  (no test models here: skipped)")
-        return
+def test_a_model_that_moves():
+    """GLB, and glTF with its data beside it: the skin, the names of the animations, and flat shading without normals."""
+    heads = []
+    for name in ("walker.glb", "walker.gltf"):
+        dst = TMP / f"{name}.dgmesh"
+        rc, h, progress = run(_models.walker(TMP / name), dst)
+        assert rc == 0 and "error" not in h, (name, h)
+        assert progress and all(line.startswith("p ") for line in progress)
+        check_file(dst, h)
+        assert h["skin"]["joints"] == 5 and tuple(a["name"] for a in h["skin"]["anims"]) == _models.ANIMS, h["skin"]
+        assert h["lod0"]["flat"] and h["lod0"]["tris"] == 480, h["lod0"]
+        heads.append((h["bbox"], h["skin"]))
+    assert heads[0] == heads[1], "the same model in two files"
+
+
+def test_well_known_models_bake():
     for rel in TEST_MODELS:
         src = MODELS / rel
         if not src.exists():

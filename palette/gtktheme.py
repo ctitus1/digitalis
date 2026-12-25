@@ -203,11 +203,9 @@ ADW_ACCENTS = {"blue": "#3584e4", "teal": "#2190a4", "green": "#3a944a", "yellow
 ADW_KEYS = ("primary", "primary_fill", "primary_hover", "primary_text", "primary_soft", "on_primary",
             "primary_border", "selection", "bg", "bg_alt", "surface", "overlay", "fg", "fg_dim", "muted",
             "border", "border_strong", "border_focus", "error", "error_soft", "warn")
-# Where each name is on the circle of hues (OKLCH hue of primary_fill). The five built-in modes have
-# their own hue. The other five lie in the gaps, and custom_mode makes their colours.
-ADW_HUES = {"pink": 359, "red": 26, "orange": 54, "yellow": 92, "green": 131, "teal": 177,
+# Where each name is on the circle of hues, unless a built-in mode has it: see adw_hues.
+ADW_GAPS = {"pink": 359, "red": 26, "orange": 54, "yellow": 92, "green": 131, "teal": 177,
             "blue": 224, "slate": 257, "purple": 290, "brown": 324}
-ADW_BUILTIN = ("orange", "green", "purple", "blue", "pink")      # each built-in mode is the name it has
 _adw_gaps: dict[str, dict] = {}
 
 
@@ -216,33 +214,63 @@ def _rgb(h: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
+def adw_builtin(pb) -> tuple[str, ...]:
+    """Return the built-in modes whose ID is one of the names. Each of them is that name.
+
+    A built-in mode with another ID gets the nearest name, like a saved one.
+    """
+    return tuple(n for n in pb.SPEC["mode"] if n in ADW_ACCENTS)
+
+
+def adw_hues(pb) -> dict[str, int]:
+    """Return the OKLCH hue that each name stands for: its built-in mode's, or the one in ADW_GAPS."""
+    return ADW_GAPS | {n: round(pb.hex_to_oklch(pb.SPEC["mode"][n]["anchor"])[2]) for n in adw_builtin(pb)}
+
+
+def _off(a: float, b: float) -> float:
+    return min((a - b) % 360, (b - a) % 360)
+
+
 def adw_slot(mode: str, m: dict, pb) -> str:
     """Return the accent-color name that selects `mode` in libadwaita apps.
 
-    A built-in mode has its own name. A custom or drifting hue gets the nearest of all ten, at most
-    about 23 degrees off. A running app keeps the table it started with, so the distance to that
-    table is what counts. The cost: an app that starts in a custom hue near a built-in one shows the
-    built-in colours.
+    A built-in mode has its own name. Any other hue gets the nearest of all ten, at most about 23
+    degrees off. A running app keeps the table it started with, so the distance to that table is
+    what counts.
     """
-    if mode in ADW_BUILTIN and not m.get("drift"):
+    if mode in adw_builtin(pb) and not m.get("drift"):
         return mode
-    hue = pb.hex_to_oklch(m["primary_fill"])[2]
-    return min(ADW_HUES, key=lambda n: min((hue - ADW_HUES[n]) % 360, (ADW_HUES[n] - hue) % 360))
+    hue, hues = pb.hex_to_oklch(m["primary_fill"])[2], adw_hues(pb)
+    return min(hues, key=lambda n: _off(hue, hues[n]))
 
 
 def adw_slots(modes: dict, mode: str, pb) -> dict[str, dict]:
     """Return the palette for each accent-color name, with the present mode under its own name.
 
-    If that name is a built-in mode's, the built-in colours stay.
+    So an app that starts now has the present colours, also if a built-in mode has that name. The
+    cost: if you then switch to that built-in mode, the running app stays as it is. IRIDIUM leaves
+    the built-in modes their names, because its hue has moved on by then.
+
+    A name between the built-in modes has the nearest mode of your own, if there is one for it.
+    Otherwise custom_mode makes its colours.
     """
-    slots = {n: modes[n] for n in ADW_BUILTIN if n in modes}
-    for n, h in ADW_HUES.items():
+    fixed, hues = adw_builtin(pb), adw_hues(pb)
+    slots = {n: modes[n] for n in fixed if n in modes}
+    near: dict[str, float] = {}
+    for k, m in modes.items():
+        if k in fixed or k == "custom" or m.get("drift"):
+            continue
+        n = adw_slot(k, m, pb)
+        off = _off(pb.hex_to_oklch(m["primary_fill"])[2], hues[n])
+        if n not in fixed and off < near.get(n, 360):
+            near[n], slots[n] = off, m
+    for n, h in ADW_GAPS.items():
         if n not in slots:
             if n not in _adw_gaps:
                 _adw_gaps[n] = pb.custom_mode(f"adw-{n}", h)
             slots[n] = _adw_gaps[n]
     own = adw_slot(mode, modes[mode], pb)
-    if own not in ADW_BUILTIN:
+    if own not in fixed or not modes[mode].get("drift"):
         slots[own] = modes[mode]
     return slots
 

@@ -187,7 +187,8 @@ For the discrete GPU, `off` means asleep, which is good news for the battery. A 
 because nothing is using it. A dash means its state couldn't be read.
 
 In the panel, *busiest* names the programs that work the integrated GPU hardest. While the discrete GPU is awake, *now* says what it's doing, and
-*used by* lists the programs of yours that hold an NVIDIA card open. If the card stays awake, [start there](hardware.md#how-the-gpu-sleeps).
+*used by* lists the programs of yours that hold an NVIDIA card open, and every user's that compute on it, such as Ollama.
+If the card stays awake, [start there](hardware.md#how-the-gpu-sleeps).
 
 ### AI
 

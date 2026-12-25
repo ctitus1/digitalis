@@ -32,7 +32,8 @@ from pathlib import Path
 from common import env as _env
 from common import hw, xpopup
 from common import hypr as ipc
-from common.protocol import BAR_CLAUDE, BAR_KBD
+from common.panels import OWN_MARK
+from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_OWN
 
 RUN = _env.runtime_dir()
 DIR = RUN / "ws"          # <output>/<slot>, the file that a module follows
@@ -81,33 +82,48 @@ GAP = 5
 PAD = 16
 DIGITS = 13.2             # two digits and their tracking
 BADGE = 5.2               # one small digit of a count
-# key: the readout's name in `fit`, which it looks for with bar_fit() (lib/digitalis/bar_text.py).
-# word: the first one of its text, by which its width is found on the bar. A part of another has none.
-# px: its width on a bar that hasn't been asked yet, with its padding or the 16 px gap before it.
-# signal: has Waybar run it again as it gives way or returns. A stream follows `fit` by itself.
-Step = namedtuple("Step", "key word px signal", defaults=("", 0, None))
+
+
+class Step(namedtuple("Step", "key text px signal of", defaults=("", 0, None, ""))):
+    """A readout that can give way.
+
+    key: its name in `fit`, which it looks for with bar_fit() (lib/digitalis/bar_text.py).
+    text: what it says at its widest. The first word is the one by which it's found on the bar.
+    px: the width of that text on the bar, for as long as the bar hasn't been asked. tools/dev width
+        measures it, and tests/quick/test_bar_room.py compares.
+    signal: has Waybar run it again as it gives way or returns. A stream follows `fit` by itself.
+    of: the readout that it's a part of, if it can give way alone.
+    """
+
+    @property
+    def word(self) -> str:
+        return self.text.partition(" ")[0]
+
 
 # What gives way when the bar is too wide, in this order. Those after "title" do so only on a very
-# narrow or a very full bar. The clock, battery, volume, mode tab and power always stay.
+# narrow or a very full bar. The clock, battery, volume, mode tab and power always stay. A figure of
+# the system module is also in SYSTEM (lib/digitalis/bar_modules.py).
 READINGS = (
-    Step("kbd", "KBD", 69, BAR_KBD),
-    Step("brt", "BRT", 79),
-    Step("llm", "LLM", 85),
-    Step("igpu", px=83),
-    Step("dgpu", px=79),
-    Step("temp", px=80),
-    Step("claude", "CLAUDE", 103, BAR_CLAUDE),
-    Step("rates", px=71),
+    Step("kbd", "KBD flow", 69, BAR_KBD),
+    Step("brt", "BRT 100%", 79),
+    Step("llm", "LLM Qwen3", 85),
+    Step("igpu", "IGPU 100%", 83, of="system"),
+    Step("dgpu", "DGPU 100%", 87, of="system"),
+    Step("temp", "TEMP 100°", 80, of="system"),
+    Step("claude", "CLAUDE 100%", 101, BAR_CLAUDE),
+    Step("rates", "↓340K ↑12K", 71, of="net"),
+    Step("own", "", 120, BAR_OWN),               # the user's, on whichever side
     Step("title"),
-    Step("system", "CPU", 367),
+    Step("system", "CPU 88% MEM 88%", 143),
     Step("transport"),
-    Step("net", "NET", 128),
+    Step("net", "NET on", 57),
 )
 STEPS = tuple(s.key for s in READINGS)
-WORDS = {s.word: s.key for s in READINGS if s.word}
+WORDS = {s.word: s.key for s in READINGS if s.text and not s.of}
 GUESS = {s.key: s.px for s in READINGS if s.px}
 SIGNALS = {s.key: s.signal for s in READINGS if s.signal}
-NET_SHORT = 57            # NET with only "on"
+# DGPU is only GPU on a computer that shows no IGPU.
+SYSTEM_WORDS = {s.word: s.key for s in READINGS if s.of == "system"} | {"GPU": "dgpu"}
 # The right side without any of those, as a guess: BT, VOL, BAT, three icons, clock, mode, power.
 REST = 580
 # px to spare before a readout comes back, or it would come and go at the limit.
@@ -116,7 +132,8 @@ IDLE_TITLE = 104          # NOT PLAYING
 # The most that the rest of the bar can take: the right side (each readout at its widest, a
 # recording, PERF, three tray icons), the logo, and the media buttons. What the screen has left
 # after these is always free for the tabs, without asking.
-RIGHT_MOST, LEFT_FIXED, TRANSPORT = 1654, 116, 75
+# A clock in the user's own format adds its width to both (Watcher's `extra`).
+RIGHT_MOST, LEFT_FIXED, TRANSPORT = REST + sum(px for key, px in GUESS.items() if key != "own") + 219, 116, 75
 # Seconds between two looks at the room while it is short: at first, and at most. A tray icon, a
 # recording or a longer readout takes room without an event of Hyprland.
 RECHECK = (4.0, 10.0)
@@ -595,7 +612,8 @@ class Side:
 
     def __init__(self, first: float = LEFT_FIXED, own: float = 0, right: float | None = None,
                  shown: dict[str, float] | None = None, away: tuple = STEPS) -> None:
-        self.first, self.own, self.right = first, own, right      # the logo, the user's own readout, the right side
+        # The logo, what on the left never gives way, the right side with the user's readings from the left.
+        self.first, self.own, self.right = first, own, right
         self.shown = shown or {}                                  # the parts of STEPS visible there, and their width
         self.away = away                                          # those that had given way when it was asked
 
@@ -604,24 +622,30 @@ class Side:
         """Return a Side from the labels that BarSpace.bars() gives."""
         tab_at = [i for i, l in enumerate(left) if BarSpace.TAB.match(l[2])]
         # The tabs stand side by side. The logo is before them, the song and own readout after.
+        mine = [w for _x, w, text in left if text.startswith(OWN_MARK)]
         first = left[tab_at[0]][0] - 1 if tab_at else sum(l[:2][1] for l in left[:1]) or LEFT_FIXED
+        first -= sum(w for x, w, text in left if x < first and text.startswith(OWN_MARK))
         end = left[tab_at[-1]][0] if tab_at else first
-        own = sum(w for x, w, text in left if x > end and not text.startswith(TITLES) and text.strip() not in MEDIA_GLYPHS)
+        own = sum(w for x, w, text in left if x > end and not text.startswith((*TITLES, OWN_MARK)) and text.strip() not in MEDIA_GLYPHS)
         shown: dict[str, float] = {}
+        if mine or any(text.startswith(OWN_MARK) for *_, text in texts):
+            shown["own"] = sum(mine) + sum(w for _x, w, text in texts if text.startswith(OWN_MARK))
         for _x, w, text in texts:
+            if text.startswith(OWN_MARK):
+                continue
             words = text.split()
             part = WORDS.get(words[0]) if words else None
             if part == "system":
-                for word, sub in (("TEMP", "temp"), ("IGPU", "igpu"), ("DGPU", "dgpu"), ("GPU", "dgpu")):
+                for word, sub in SYSTEM_WORDS.items():
                     if re.search(rf"\b{word}\b", text):
                         shown[sub] = GUESS[sub]
                         w -= GUESS[sub]
             elif part == "net" and "\u2193" in text:
-                shown["rates"] = w - NET_SHORT
-                w = NET_SHORT
+                shown["rates"] = w - GUESS["net"]
+                w = GUESS["net"]
             if part:
                 shown[part] = w
-        return cls(first, own, right, shown, away)
+        return cls(first, own, right + sum(mine), shown, away)
 
 
 class Watcher:
@@ -631,15 +655,18 @@ class Watcher:
     the bar's width. Each readout reads it before it writes its own line.
     """
 
-    def __init__(self, display: str = "sans", write=None, missing=None) -> None:
+    def __init__(self, display: str = "sans", write=None, missing=None, extra: float = 0, own: float = 0) -> None:
         """Set up the watcher for one bar process.
 
         Args:
             display: The font of the labels.
             write: write(output, {slot: line}). The default is write_file().
             missing: Returns the parts of STEPS that this machine doesn't have.
+            extra: The px that the right side is wider than REST and RIGHT_MOST count with.
+            own: The px of the readings in the user's bar.local.json, as a guess.
         """
         self.display = display
+        self.extra, self.own = extra, own
         self.write = write or self.write_file
         self.missing = missing or set
         self.space = BarSpace()
@@ -659,6 +686,7 @@ class Watcher:
         self.tight: set[str] = set()
         self.brt = ""                                   # the text of the brightness readout
         self.gone = self.missing()                      # parts that this machine doesn't have
+        self.there: set[str] = set()                    # those of them that the bar has shown all the same
         self.signals: set[int] = set()                  # Waybar modules to run again (SIGNALS)
         self.resized = False                            # the screens may have changed, look again
 
@@ -760,19 +788,25 @@ class Watcher:
             _w, right, left, texts = max((f for f in frames if abs(f[0] - mine[0]) < 1), key=lambda f: f[1])
             side = self.sides[name] = Side.of(right, left, texts, STEPS[:self.steps.get(name, 0)])
             self.px.update(side.shown)
+            self.there |= side.shown.keys() & self.gone
 
     def plan(self, out: str, width: float, tabs_px: float) -> tuple[int, float]:
         """Return how many of STEPS give way on this bar, and the px that the tabs may then have.
 
         tabs_px is the width of the tabs at their smallest.
         """
-        side, now, gone = self.sides.get(out) or Side(), self.steps.get(out, 0), self.gone
-        px = {p: 0.0 if p in gone else self.px.get(p, GUESS.get(p, NET_SHORT)) for p in STEPS if p not in ("title", "transport")}
-        px["system"] = 0.0 if "system" in gone else self.px.get("system", GUESS["system"] - sum(GUESS[p] for p in ("temp", "igpu", "dgpu")))
-        px["net"] = NET_SHORT
+        side, now = self.sides.get(out) or Side(), self.steps.get(out, 0)
+        # What the bar has shown counts, whatever missing() says. Counted as 0 px, it would go without
+        # making room, and come back at the next look, for ever.
+        gone = self.gone - self.there
+        guesses = GUESS | {"own": self.own_px()}
+        px = {p: 0.0 if p in gone else self.px.get(p, guess) for p, guess in guesses.items()}
+        if not guesses["own"]:
+            px["own"] = 0.0
+        px["net"] = GUESS["net"]
         # The right side with everything on it: what it took, and what had given way by then. On a
         # bar that wasn't asked yet, REST and all of STEPS.
-        full = (REST if side.right is None else side.right) + sum(px.get(p, 0) for p in side.away if p not in side.shown)
+        full = (REST + self.extra if side.right is None else side.right) + sum(px.get(p, 0) for p in side.away if p not in side.shown)
         try:
             wants = (WANT / out).read_text().strip()
         except OSError:
@@ -789,6 +823,14 @@ class Watcher:
             return left + full - sum(px.get(p, 0) for p in STEPS[:k])
         k = steps_needed(lambda k: need(k) + tabs_px, width, now)
         return k, width - need(k)
+
+    def own_px(self) -> float:
+        """Return the px to count for the user's own readings before the bar has shown them. 0 without any."""
+        try:
+            line = (RUN / "local.json").stat().st_size
+        except OSError:
+            line = 0
+        return self.own + (GUESS["own"] if line else 0)
 
     @staticmethod
     def want(tabs: list[dict], level: int = 0) -> float:
@@ -811,7 +853,8 @@ class Watcher:
         asking would delay each redraw.
         """
         want, least = self.want(self.tabs), self.want(self.tabs, 2)
-        safe = {out: w - RIGHT_MOST - LEFT_FIXED - TRANSPORT for out, w in self.outs.items()}
+        own = self.own_px() and max(self.own_px(), self.px.get("own", 0))
+        safe = {out: w - RIGHT_MOST - self.extra - own - LEFT_FIXED - TRANSPORT for out, w in self.outs.items()}
         self.tight = {out for out in self.outs if want > safe[out]}
         if self.tight and (ask or time.monotonic() - self.asked_at > RECHECK[1] or self.tight - self.sides.keys() and self.answered):
             self.gone = self.missing()
@@ -978,9 +1021,9 @@ class Watcher:
                 again = time.monotonic() + every
 
 
-def watch(display: str = "sans", missing=None) -> threading.Thread:
+def watch(display: str = "sans", missing=None, extra: float = 0, own: float = 0) -> threading.Thread:
     """Start the threads that keep the tabs and the brightness readout. Return that of the tabs."""
-    w = Watcher(display, missing=missing)
+    w = Watcher(display, missing=missing, extra=extra, own=own)
     t = threading.Thread(target=w.run, daemon=True, name="tabs")
     t.start()
 

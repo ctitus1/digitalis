@@ -922,6 +922,8 @@ class Zones(Gtk.Application):
             elif ln.endswith(b":release"):
                 self.btn_up = time.monotonic()
                 self.grip_up.set()
+            elif step := re.search(rb":resize (-?\d+) (-?\d+)$", ln):
+                place.resize_key(int(step[1]), int(step[2]))
             elif ln.endswith(b":modpress"):
                 self.modpress = time.monotonic()
         elif ln.startswith(b"openwindow>>"):
@@ -1155,7 +1157,7 @@ class Zones(Gtk.Application):
             if self.mode == "drag" or not k or not k["floating"] or k.get("fullscreen"):
                 return
             mon = next((m for m in hj("monitors") or [] if m["id"] == k["monitor"]), None)
-            if mon and (r := place.fitted(k, place.logical(mon), Geo())):
+            if mon and (r := place.fitted(k, place.logical(mon), Geo())) and time.monotonic() - self.snap_at > 1:    # a key has placed it since
                 log("floated", addr, k["size"], "->", r)
                 place.float_to(addr, r)
         except Exception as e:  # noqa: BLE001 - as in on_open

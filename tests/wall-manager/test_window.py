@@ -1,3 +1,4 @@
+# long, covers: widgets/wall/
 """The manager's window, off screen: keys in each pane, playlists, undo, removing, the foot's fit.
 
 It has a broadway display, a runtime folder and a library of its own. `digitalis` is a script that
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "wall"))
 from _sandbox import sandbox, wall_dir  # noqa: E402
 
 if not shutil.which("gtk4-broadwayd"):
-    print("manager window: skipped (no gtk4-broadwayd)")
+    print("skipped: no gtk4-broadwayd (sudo apt install libgtk-4-bin)")
     sys.exit(0)
 ROOT = sandbox()
 RUN = Path(os.environ["XDG_RUNTIME_DIR"])

@@ -1,6 +1,7 @@
-"""A workspace switch with the overview open closes it and stays.
+# long, covers: widgets/overview/ widgets/common/modal.py widgets/quick/panels/app.py config/hypr/binds.conf
+"""A workspace switch with the overview, a menu, the console or a bar panel open closes it and stays.
 
-So does a switch straight back while it closes, and one to an empty workspace.
+So does a switch straight back while the overview closes, and one to an empty workspace.
 """
 from _rig import Session, check, done, enter, time, until
 
@@ -34,4 +35,12 @@ for to in (2, 5, 1, 6, 5, 2):
     until(lambda: not s.cards(), 2)
     time.sleep(0.4)
     check(f"to workspace {to}: it stays", here() == to)
+# the release waits for a frame with ON_DEMAND, which a slow GPU has late
+for name, key in (("launcher", "super+ "), ("console", "super+d"), ("sound panel", "super+a")):
+    for to in (5, 1, 6, 2):
+        s.open(key)
+        s.do(f"workspace {to}")
+        until(lambda: not s.cards(), 4)
+        time.sleep(0.4)
+        check(f"from the {name} to workspace {to}: it stays", here() == to)
 done()

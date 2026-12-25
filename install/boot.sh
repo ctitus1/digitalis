@@ -42,8 +42,8 @@ usage() {
   Puts Digitalis on the boot menu, the boot splash and the login screen, or on
   the ones you name. Every account sees them.
   --dry-run  List what it would change, and change nothing.
-  --mode     sodium (the default), radium, argon, neon, lithium or iridium, or
-             current for the mode the desktop is in.
+  --mode     A mode by its name, such as neon, or one you saved. current takes
+             the mode the desktop is in. Without this, it's sodium.
   --size     The resolution to draw the boot menu for, such as 1920x1080. It
              takes the screen's own if you leave this out. At least 1024x640.
   --undo     Give those screens back to the system."
@@ -52,10 +52,12 @@ steps=() mode=() size="" undo=0 DRY=0
 args=("$@")
 while (($#)); do
   case "$1" in
-    --mode) [[ $# -ge 2 ]] || { echo "boot.sh: --mode needs a mode: sodium, radium, argon, neon, lithium, iridium or current." >&2; exit 2; }
+    --mode) [[ $# -ge 2 ]] || { echo "boot.sh: --mode needs a mode, such as --mode neon or --mode current. digitalis theme list shows them all." >&2; exit 2; }
             mode=(--mode "$2"); shift ;;
     --size) [[ $# -ge 2 && "$2" =~ ^[0-9]+x[0-9]+$ ]] || { echo "boot.sh: --size needs a resolution, such as --size 1920x1080." >&2; exit 2; }
-            size="$2"; shift ;;
+            size="$2"
+            (( ${size%x*} >= 1024 && ${size#*x} >= 640 )) || { echo "boot.sh: $size is too small to draw the boot menu for. It needs 1024x640." >&2; exit 2; }
+            shift ;;
     --undo) undo=1 ;;
     --dry-run|-n) DRY=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -114,6 +116,13 @@ change() {
   else sudo "$@"; fi
 }
 sys() { if [[ -n "$ROOT" ]] && ((!DRY)); then echo "  (test) would run: $*"; else change "$@"; fi; }
+quiet() {  # quiet TOOL...: as sys, and what a tool with much to say said is shown only if it fails
+  if ((DRY)) || [[ -n "$ROOT" ]]; then sys "$@"; return; fi
+  local said; said="$(tmpfile)"
+  change "$@" >"$said" 2>&1 && return 0
+  tail -n 15 "$said" >&2
+  return 1
+}
 
 PLY_DIR="$ROOT/usr/share/plymouth/themes/digitalis"
 PLY_THEME="/usr/share/plymouth/themes/digitalis/digitalis.plymouth"
@@ -171,8 +180,10 @@ prune_backups() {  # keep the newest BK_KEEP runs' backups (the folders sort by 
   [[ -d "${ds[0]}" ]] || return 0
   for ((i = 0; i < ${#ds[@]} - BK_KEEP; i++)); do change rm -rf "${ds[i]%/}"; done
 }
+# A dry run doesn't draw the pictures, so of a folder that is there already it can't say more.
+would_put() { if [[ -d "$1" ]]; then echo "  Would replace ${1#"$ROOT"} if its pictures come out different"; return 1; fi; echo "  Would install ${1#"$ROOT"}"; }
 put_tree() {  # put_tree SRC DST: make DST hold exactly SRC's files (all ours: no backup); 0 = changed
-  if ((DRY)); then echo "  Would install ${2#"$ROOT"}"; return 0; fi
+  if ((DRY)); then would_put "$2"; return; fi
   recover "$2"
   if [[ -d "$2" ]] && diff -rq "$1" "$2" >/dev/null 2>&1; then echo "  ${2#"$ROOT"} is up to date"; return 1; fi
   if ! { change rm -rf "$2.new" && change install -d -m 755 "$2.new" && change install -m 644 "$1"/* "$2.new/"; }; then
@@ -183,7 +194,7 @@ put_tree() {  # put_tree SRC DST: make DST hold exactly SRC's files (all ours: n
   echo "  Installed ${2#"$ROOT"}"
 }
 put_dir() {  # put_dir SRC DST: as put_tree, with folders and links (a cursor theme's aliases); 0 = changed
-  if ((DRY)); then echo "  Would install ${2#"$ROOT"}"; return 0; fi
+  if ((DRY)); then would_put "$2"; return; fi
   recover "$2"
   if [[ -d "$2" ]] && diff -rq --no-dereference "$1" "$2" >/dev/null 2>&1; then echo "  ${2#"$ROOT"} is up to date"; return 1; fi
   # -R copies links as links
@@ -225,6 +236,7 @@ remove() {  # remove PATH...: take out what we installed (a file of the system's
 }
 TMPD="$(mktemp -d)"
 trap 'rm -rf "$TMPD"' EXIT
+trap 'echo; echo "boot.sh: Stopped. Run it again to finish." >&2; exit 130' INT
 tmpfile() { mktemp -p "$TMPD"; }
 
 # A fact about the system before the first install, kept for --undo in a file of root's.
@@ -236,6 +248,18 @@ state_set() {
   { cat "$STATE" 2>/dev/null || true; echo "$1=$2"; } >"$t"
   replace "$t" "$STATE"
 }
+
+# A step's mark, there from before its first change until its last one is done. A run that was cut
+# short (Ctrl+C, a power cut) leaves it, so the next one rebuilds the initramfs or GRUB's menu even
+# though every file is in place already.
+mark() { echo "${STATE%/*}/unfinished-$1"; }
+begin() {  # begin STEP: 0 = an earlier run didn't finish this step
+  local m; m="$(mark "$1")"
+  if [[ -e "$m" ]]; then echo "  An earlier run was cut short here, so this one finishes it"; return 0; fi
+  ((DRY)) || { change install -d "${m%/*}" && change touch "$m"; } || fail "Couldn't write ${m#"$ROOT"}"
+  return 1
+}
+finish() { ((DRY)) || change rm -f "$(mark "$1")"; }
 
 # ─────────────────────────────────────────────────────────────── the machine
 # The built-in panel: a connected eDP or LVDS connector.
@@ -343,7 +367,23 @@ EOF
 initramfs() {  # every installed kernel's: the splash and its settings live in each one
   if ((DRY)); then echo "  Would rebuild the initramfs of every kernel, where the splash lives (update-initramfs -u -k all)"; return; fi
   echo "  Rebuilding the initramfs of every kernel, where the splash lives…"
-  sys update-initramfs -u -k all
+  quiet update-initramfs -u -k all && return 0
+  late initramfs "$(df -h --output=avail /boot 2>/dev/null | tail -n1 | tr -d ' ') is free in /boot. Each kernel's initramfs is written there anew before the old one goes, so that has to fit. If it's full, sudo apt autoremove takes out old kernels."
+  return 1
+}
+# late WHAT WHY: a rebuild that failed. The old one still starts the computer, the step's mark stays,
+# and the other steps go on: --undo must reach the login screen with /boot full, too.
+late() { unfinished=1; echo "boot.sh: The $1 couldn't be rebuilt, so it's still the one from before, and the computer starts with it.
+  $2
+  Run this again when that's fixed: it does the rest." >&2; }
+unfinished=0
+done_or_not() {  # the last line, and the exit code
+  prune_backups
+  if ((unfinished)); then echo "boot.sh: Not everything is done. What's missing is named above." >&2; exit 1; fi
+  if [[ -n "${DIGITALIS_STEP:-}" ]]; then :
+  elif ((DRY)); then echo "That's everything. Nothing changed."
+  else echo "$1"; fi
+  exit 0
 }
 alt_query() { update-alternatives --query default.plymouth 2>/dev/null | sed -n "s/^$1: //p"; }
 # Whether a splash is one of the alternatives. The list is read whole first: with pipefail, `| grep
@@ -390,6 +430,7 @@ if ((undo)); then
   if want plymouth; then
     h "Boot splash (Plymouth): back to the system's"
     changed=0
+    begin plymouth && changed=1
     if alt_has "$PLY_THEME"; then
       sys update-alternatives --remove default.plymouth "$PLY_THEME"
       # Restore a splash that was chosen by hand before. Otherwise the best one left is used (auto).
@@ -402,15 +443,19 @@ if ((undo)); then
     ply_kms "" && { ((DRY)) || echo "  UseSimpledrm in ${PLY_CONF#"$ROOT"} is back as it was"; changed=1; }
     [[ -e "$DRACUT_KMS" || -e "$PLY_DIR" ]] && changed=1
     remove "$DRACUT_KMS" "$PLY_DIR"
-    if ((changed)); then initramfs; else echo "  Nothing of Digitalis here"; fi
+    if ((!changed)); then echo "  Nothing of Digitalis here"; finish plymouth; elif initramfs; then finish plymouth; fi
   fi
   if want grub; then
     h "Boot menu (GRUB): back to the system's"
     changed=0
+    begin grub && changed=1
     [[ -e "$GRUB_DROPIN" || -e "$GRUB_D" || -e "$GRUB_DIR" ]] && changed=1
-    remove "$GRUB_DROPIN" "$GRUB_D" "$GRUB_DIR"
+    remove "$GRUB_DROPIN" "$GRUB_D"
     grub_legacy && changed=1
-    if ((changed)) && has_grub; then sys update-grub; elif ((!changed)); then echo "  Nothing of Digitalis here"; fi
+    if ((!changed)); then echo "  Nothing of Digitalis here"; fi
+    # The pictures go after the menu that names them: without its files, GRUB stops at every start for a key.
+    if ((!changed)) || ! has_grub || quiet update-grub; then remove "$GRUB_DIR"; finish grub
+    else late "boot menu" "update-grub says why, above."; fi
   fi
   if want login; then
     h "Login screen (GDM): back to the system's"
@@ -425,12 +470,8 @@ if ((undo)); then
     if ((changed)) && [[ -x "$ROOT/usr/share/gdm/generate-config" || -n "$ROOT" ]]; then sys /usr/share/gdm/generate-config; fi
     ((changed)) || echo "  Nothing of Digitalis here"
   fi
-  if want plymouth && want grub && want login; then remove "$STATE"; fi
-  prune_backups
-  if [[ -n "${DIGITALIS_STEP:-}" ]]; then :
-  elif ((DRY)); then echo "That's everything. Nothing changed."
-  else echo "Done. Each screen changes back the next time you see it."; fi
-  exit 0
+  if want plymouth && want grub && want login && ((!unfinished)); then remove "$STATE"; fi
+  done_or_not "Done. Each screen changes back the next time you see it."
 fi
 
 # ─────────────────────────────────────────────────────────────── build
@@ -444,9 +485,13 @@ gen=()
 want plymouth && has_plymouth && gen+=(plymouth)
 want grub && has_grub && [[ -n "$screen" ]] && gen+=(grub)
 want login && gdm_here && gen+=(gdm)
-m="${mode[1]:-${DIGITALIS_BOOT_MODE:-orange}}"                    # the mode by the name people know
-case "$m" in orange) m=SODIUM ;; green) m=RADIUM ;; purple) m=ARGON ;; blue) m=NEON ;; pink) m=LITHIUM ;;
-             rainbow) m=IRIDIUM ;; current) m="the desktop's mode" ;; *) m="${m^^}" ;; esac
+m="${mode[1]:-${DIGITALIS_BOOT_MODE:-orange}}"
+if [[ "$m" == current ]]; then m="the desktop's mode"
+else                                                                # by the name people know
+  m="$(as_user python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from common import labels as l
+print(l.MODE_NAMES.get(l.MODE_ALIASES.get(sys.argv[2], sys.argv[2]), sys.argv[2].upper()))' "$REPO/widgets" "${m,,}" 2>/dev/null || true)"
+  m="${m:-${mode[1]:-SODIUM}}"
+fi
 if ((DRY)); then
   ((${#gen[@]})) && echo "  Would draw the pictures for ${gen[*]} in $m${screen:+, at $screen}"
 elif ((${#gen[@]})); then
@@ -456,7 +501,7 @@ elif ((${#gen[@]})); then
   sudo apt install python3-numpy python3-pil" >&2
     exit 1
   fi
-  as_user python3 "$REPO/boot/generate.py" "${gen[@]}" "${mode[@]}" ${screen:+--size "$screen"}
+  as_user python3 "$REPO/boot/generate.py" "${gen[@]}" "${mode[@]}" ${screen:+--size "$screen"} | { grep -v ' assets ' || true; }
 fi
 
 # ─────────────────────────────────────────────────────────────── plymouth
@@ -466,6 +511,7 @@ if want plymouth; then
     echo "  Plymouth isn't installed, so there's no splash to change"
   else
     changed=0
+    begin plymouth && changed=1
     put_tree "$B/plymouth" "$PLY_DIR" && changed=1
     if [[ "$(alt_query Value)" != "$PLY_THEME" ]]; then
       # the present splash, for --undo
@@ -496,7 +542,7 @@ if want plymouth; then
         changed=1
       fi
     fi
-    if ((changed)); then initramfs; else echo "  The initramfs already has it"; fi
+    if ((!changed)); then echo "  $( ((DRY)) && echo "Would rebuild the initramfs only for a change above" || echo "The initramfs already has it")"; finish plymouth; elif initramfs; then finish plymouth; fi
     grep -qsE '^GRUB_CMDLINE_LINUX_DEFAULT=.*splash' "$GRUB_CONF" "$ROOT"/etc/default/grub.d/*.cfg ||
       echo "  GRUB's settings don't say 'splash', so starting up may show text in its place"
   fi
@@ -512,6 +558,7 @@ if want grub; then
   install/boot.sh grub --size WIDTHxHEIGHT names one, of 1024x640 or more." >&2
   else
     changed=0
+    begin grub && changed=1
     grub_legacy && changed=1
     put_tree "$B/grub" "$GRUB_DIR" && changed=1
     put_file "$REPO/boot/grub/05_digitalis" "$GRUB_D" 755 && changed=1
@@ -530,7 +577,9 @@ if want grub; then
       echo "GRUB_GFXPAYLOAD_LINUX=keep"
     } >"$t"
     put_file "$t" "$GRUB_DROPIN" && changed=1
-    if ((changed)); then sys update-grub; else echo "  GRUB already has it"; fi
+    if ((!changed)); then echo "  $( ((DRY)) && echo "Would rebuild the menu only for a change above" || echo "GRUB already has it")"; finish grub
+    elif quiet update-grub; then finish grub
+    else late "boot menu" "update-grub says why, above."; fi
   fi
 fi
 
@@ -574,7 +623,4 @@ if want login; then
     echo "  Only GDM's can be changed, and this computer uses ${dm:-something else}"
   fi
 fi
-prune_backups
-if [[ -n "${DIGITALIS_STEP:-}" ]]; then :
-elif ((DRY)); then echo "That's everything. Nothing changed."
-else echo "Done."; fi
+done_or_not "Done."

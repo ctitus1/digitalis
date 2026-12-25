@@ -10,7 +10,7 @@ try:
     gi.require_version("Gtk", "3.0")
     gi.require_version("Peas", "1.0")
 except ValueError as e:
-    print(f"  skipped: {e}")
+    print(f"  skipped: {e} (sudo apt install gir1.2-peas-1.0)")
     sys.exit(0)
 from gi.repository import GLib, GObject  # noqa: E402
 

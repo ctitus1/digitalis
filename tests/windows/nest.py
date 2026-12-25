@@ -71,6 +71,18 @@ def render_node() -> Path:
     raise Unavailable("no GPU to draw with")
 
 
+def short_folder(base: Path) -> Path:
+    """Make a private folder for a nest: in `base`, or in /tmp if a socket's path wouldn't fit there.
+
+    The kernel takes 107 characters. Hyprland's own part of them is 82, and /nPID up to 9.
+    """
+    if len(os.fsencode(base)) > 107 - 82 - 9 or not os.access(base, os.W_OK):
+        return Path(tempfile.mkdtemp(prefix="n", dir="/tmp"))
+    folder = base / f"n{os.getpid() % 10**7}"
+    folder.mkdir(mode=0o700)
+    return folder
+
+
 class Host(threading.Thread):
     """The compositor Hyprland starts inside (see the top)."""
     GLOBALS = (("wl_compositor", 6), ("wl_shm", 1), ("wl_seat", 9), ("xdg_wm_base", 6), ("zwp_linux_dmabuf_v1", 4))
@@ -161,10 +173,7 @@ class Nest:
         if not shutil.which("Hyprland") or not shutil.which("dbus-daemon"):
             raise Unavailable("no Hyprland here")
         node = render_node()
-        # The sockets' paths have to fit in 107 characters, and Hyprland's own part takes 82.
-        base = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
-        self.dir = base / f"n{os.getpid() % 10**7}"
-        self.dir.mkdir(mode=0o700)
+        self.dir = short_folder(Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()))
         try:
             self._start(node)
         except BaseException:
@@ -215,7 +224,7 @@ class Nest:
         self.hypr = self._run([str(exe), "-c", str(self._config())], {**env, "WAYLAND_DISPLAY": str(d / "host")})
         self.env = env
         if not self.wait(lambda: next((d / "hypr").glob("*/.socket2.sock"), None), 10):
-            raise Unavailable(f"Hyprland didn't start: {self.tail()}")
+            raise Unavailable(f"Hyprland didn't start: {self.tail().strip() or 'it said nothing'}")
         self.sig = next((d / "hypr").glob("*/.socket2.sock")).parent
         env["HYPRLAND_INSTANCE_SIGNATURE"] = self.sig.name
         sock = self.wait(lambda: next((s for s in d.glob("wayland-*") if s.suffix != ".lock"), None), 5)

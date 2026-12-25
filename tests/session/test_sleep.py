@@ -1,3 +1,4 @@
+# long, covers: widgets/lock/ lib/digitalis/lock.py lib/digitalis/guard.py config/hypr/ lib/digitalis/idle.py
 """The machine never sleeps with the session open.
 
 It is tried with `digitalis sleep` and with a sleep that doesn't come from Digitalis (the lid).

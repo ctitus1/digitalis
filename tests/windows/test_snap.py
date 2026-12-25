@@ -1,3 +1,4 @@
+# long, covers: widgets/snap/
 """The capture overlay's plumbing, with grim and Hyprland made up: no display, nothing captured."""
 import subprocess
 import sys

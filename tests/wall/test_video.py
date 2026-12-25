@@ -1,3 +1,4 @@
+# long, covers: widgets/wall/video.py
 """video.py without GL: a feed's frames come at clock T0 + k/F, also across the clip's end.
 
 The tail from T0 comes first, then the clip looped. A killed decoder is replaced, and a second death
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import atexit
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -25,12 +27,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "widgets" / "wall"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "widgets"))
+import _clips  # noqa: E402
+
 os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
 os.environ["XDG_RUNTIME_DIR"] = tempfile.mkdtemp(prefix="dg-video-")    # wall-media.json goes here
 atexit.register(shutil.rmtree, os.environ["XDG_RUNTIME_DIR"], True)
 os.environ["DIGITALIS_WALL_VIDEO"] = "ffmpeg"                             # gst-va: its own part, below
 
 W, H, FPS, DUR = 160, 16, 60, 4.0
+# VA-API is there without this codec, as a virtual machine's GPU has it. The clips of this test are the plainest
+# H.264 there is, except in formats().
+NO_CODEC = re.compile(r"No support for codec \w+ profile")
+
+
+def no_decoder(video, s) -> bool:
+    """Return whether a stream died because this GPU decodes no H.264, by what ffmpeg said."""
+    return bool(video.VA_GONE.search(s.err_text or s.dead) or NO_CODEC.search(s.err_text))
 
 
 def make_clip(path: Path) -> None:
@@ -96,8 +108,8 @@ def main() -> int:
         bad = [(c, n, expect(c)) for c, n in got if min((n - expect(c)) % 240, (expect(c) - n) % 240) > 1]
         assert not bad, f"hw={hwdec}: frames off their clock: {bad[:5]}, {[s.dead for s in made]}"
         src.close()
-        if hwdec and len(made) > 1 and all(video.VA_GONE.search(s.err_text or s.dead) for s in made[:-1]):
-            print("skipped the seam on the GPU: no VA-API here (the CPU's frames were right)")
+        if hwdec and len(made) > 1 and all(no_decoder(video, s) for s in made[:-1]):
+            print("skipped: the seam on the GPU: it decodes no H.264 (the CPU's frames were right)")
             continue
         assert len(made) == 1, [s.dead for s in made]
         seen.append([n for _c, n in got])
@@ -108,12 +120,8 @@ def main() -> int:
     src = video.VideoSource(sync=False)
     src.open({"kind": "feed", "path": str(clip)}, {})
     src.prober.join(10)
-    src.request(1, (W, H), 30.0)
-    end = time.monotonic() + 5
-    while not src.ready() and time.monotonic() < end:
-        time.sleep(0.02)
-        src.current()
-    assert src.ready(), "no first frame"
+    play(src, 5.0, stop=src.ready)
+    assert src.ready() and src.current(), "no first frame"
     for death in (1, 2):
         for p in list(src.stream.procs):
             if p.poll() is None:
@@ -247,8 +255,8 @@ def laps(video, tmp: Path) -> None:
         s = video.Stream(clip, info, 0.0, (320, 180), 60.0, True)
         try:
             ok = s.wait_for(20.0, 20.0)
-            if not ok and video.VA_GONE.search(s.err_text or s.dead):
-                print("skipped laps on the GPU: no VA-API here")
+            if not ok and no_decoder(video, s):
+                print("skipped: laps on the GPU: it decodes no H.264")
                 return
             assert ok and not s.dead, (s.dead, s.made)
         finally:
@@ -308,7 +316,7 @@ def crashing(video, clip: Path) -> None:
     src.open({"kind": "feed", "path": str(clip)}, {})
     frames(src, 0.5, 3, 1 / 30)
     if not src.hwdec:
-        print("skipped driver crashes: no VA-API here")
+        print("skipped: driver crashes: no H.264 on this GPU")
         return
     for at in (1.0, 1.5):
         for p in src.stream.procs:
@@ -441,7 +449,7 @@ def formats(video, clip: Path, tmp: Path) -> None:
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(clip), "-c:v", "libx264", "-pix_fmt", "yuv444p",
                     str(f)], check=True)
     if not video.VideoSource().hwdec or video.hw.render_node() is None:
-        print("skipped 4:4:4: no VA-API here")
+        print("skipped: 4:4:4: no VA-API here")
         return
     src = video.VideoSource()
     src.open({"kind": "feed", "path": str(f)}, {})
@@ -484,7 +492,7 @@ def gst_part(video, clip: Path) -> None:
     os.environ.pop("DIGITALIS_WALL_VIDEO")
     video._GST = None
     if video.gst_va() is None:
-        print("skipped gst-va: not installed")
+        print("skipped: gst-va:", _clips.why_no_gst(video))
         return
     # 1. across the seam: every frame shown is the newest due, and the clock times never go back
     src = video.VideoSource(sync=True, zero_copy=True)

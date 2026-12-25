@@ -85,7 +85,7 @@ REQUESTS = {
 }
 
 # "signal" of a module in templates/waybar-config.jsonc: run its command again
-BAR_CLAUDE, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC = 1, 7, 8, 9, 10
+BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC = 1, 2, 7, 8, 9, 10
 
 SIGNALS = (
     Sig("USR2", ("hud", "quick", "zones", "auth", "overview", "menu", "keys", "snap", "osd"), "Read the colours again"),
@@ -99,6 +99,7 @@ SIGNALS = (
     Sig("USR1", ("peek",), "Bring the bar over a fullscreen window, or put it back"),
     Sig("USR1", ("waybar",), "Change between the bar's two layers. Only `peek` sends it"),
     Sig(BAR_CLAUDE, ("waybar",), "Read **CLAUDE** again"),
+    Sig(BAR_OWN, ("waybar",), "Run the user's own readings again"),
     Sig(BAR_KBD, ("waybar",), "Read **KBD** again"),
     Sig(BAR_PERF, ("waybar",), "Read **PERF** again"),
     Sig(BAR_MODE, ("waybar",), "Read the mode tab again"),

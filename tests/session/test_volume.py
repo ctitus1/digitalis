@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/bar_modules.py widgets/osd/ templates/waybar-config.jsonc config/hypr/scripts/hwkeys.sh
 """The bar's VOL is right whenever PipeWire starts, and after it was away.
 
 The box has a PipeWire of its own, with one output that leads nowhere.

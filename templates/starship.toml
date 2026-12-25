@@ -1,4 +1,4 @@
-# DIGITALIS generated, mode {{mode}}. Edit templates/starship.toml.
+# DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/starship.toml in ~/.config/digitalis/templates.
 # Segments step down from the accent tab through two graphite tones, each joined by a slanted cut.
 "$schema" = 'https://starship.rs/config-schema.json'
 add_newline = true

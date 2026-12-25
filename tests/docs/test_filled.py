@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# long, covers: tools/docs/ docs/docs.toml
 """tools/docs on a copy of the repository.
 
 It fills a page, and each way of getting code and page apart fails the check.

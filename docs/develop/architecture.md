@@ -22,7 +22,7 @@ The other entry points in `bin/` are `prime-run` and `claude-statusline`.
 | `install/` | Installation and removal |
 | `docs/` | These pages. `docs.toml` lists them, and the areas of the code |
 | `tests/` | [Tests](testing.md), one folder for each part of the desktop |
-| `tools/` | `check.sh`, `dev`, `docs` and `comments.py`, for whoever changes the code |
+| `tools/` | `check`, `dev`, `docs` and `comments.py`, for whoever changes the code |
 
 ### `lib/digitalis`
 
@@ -39,15 +39,15 @@ The areas are in [`docs.toml`](../docs.toml), and the check fails for an import 
 flowchart TD
   accTitle: The areas of lib/digitalis. Each imports only from areas further down
   n0["<b>Entry</b><br>cli, whole"]
-  n1["<b>Session</b><br>session, bootseq, watch, unseen, idle, closing, doctor"]
+  n1["<b>Session</b><br>session, bootseq, watch, unseen, idle, closing, doctor, update"]
   n2["<b>Menus</b><br>menus, windows, status, games, docs"]
   n3["<b>Bar</b><br>bar, bar_text, bar_media, bar_modules, peek"]
   n4["<b>Wallpaper</b><br>wall, wall_core, wall_tools"]
-  n5["<b>Modes</b><br>theme, switch, live, iridium, render, looks, effects"]
+  n5["<b>Modes</b><br>theme, switch, live, iridium, render, own, own_parts, looks, effects"]
   n6["<b>Lock</b><br>lock, guard"]
   n7["<b>Devices</b><br>display, brightness, kbd, media, claude, ollama"]
   n8["<b>Residents</b><br>residents"]
-  n9["<b>Core</b><br>base, commands, services, proc, hypr, state, gpu, palette"]
+  n9["<b>Core</b><br>base, checkout, commands, services, proc, hypr, state, gpu, palette"]
   n0 --> n9
   n1 --> n2
   n1 --> n3
@@ -78,6 +78,7 @@ flowchart TD
 |  | [`idle`](../../lib/digitalis/idle.py) | Idle times: `digitalis idle`, and hypridle's configuration from the settings |
 |  | [`closing`](../../lib/digitalis/closing.py) | Close a window (Super+Q), and quit the program that would stay on without one |
 |  | [`doctor`](../../lib/digitalis/doctor.py) | What is wrong with the desktop, and the command that repairs it (`digitalis doctor`) |
+|  | [`update`](../../lib/digitalis/update.py) | Get the newest version of Digitalis into the checkout and install it (`digitalis update`) |
 | Menus | [`menus`](../../lib/digitalis/menus.py) | The menus' rows, and the commands that open them |
 |  | [`windows`](../../lib/digitalis/windows.py) | Commands that place windows (halves, equal shares), and those that keep one window per tool |
 |  | [`status`](../../lib/digitalis/status.py) | `digitalis status`: the settings and what runs, as JSON |
@@ -96,6 +97,8 @@ flowchart TD
 |  | [`live`](../../lib/digitalis/live.py) | The hue slider while it moves (`digitalis theme live`), and the steps of IRIDIUM's glide |
 |  | [`iridium`](../../lib/digitalis/iridium.py) | IRIDIUM's glide round the spectrum (`digitalis drift`) |
 |  | [`render`](../../lib/digitalis/render.py) | Fill the templates for a mode, and write every file that comes from them |
+|  | [`own`](../../lib/digitalis/own.py) | The manifest of templates, the user's own ones included, and how each running app learns of a change |
+|  | [`own_parts`](../../lib/digitalis/own_parts.py) | What the user adds to a file that Digitalis writes: notifications and the bar |
 |  | [`looks`](../../lib/digitalis/looks.py) | What a mode sets besides rendered files: cursor, GTK theme, icons, fonts, X resources, btop |
 |  | [`effects`](../../lib/digitalis/effects.py) | Screen effects, performance mode and window gaps: a setting and a Hyprland fragment for each |
 | Lock | [`lock`](../../lib/digitalis/lock.py) | Lock the screen whatever fails, sleep only behind a lock, and draw the lock screen's pictures |
@@ -108,6 +111,7 @@ flowchart TD
 |  | [`ollama`](../../lib/digitalis/ollama.py) | Local models: what Ollama holds in memory |
 | Residents | [`residents`](../../lib/digitalis/residents.py) | Start, stop and restart the programs that stay, and the messages that show or hide a widget |
 | Core | [`base`](../../lib/digitalis/base.py) | The paths, and what most modules need: failures, usage errors, files written whole |
+|  | [`checkout`](../../lib/digitalis/checkout.py) | The Git checkout that the desktop runs from: which files in it are edited, and where such a change belongs |
 |  | [`commands`](../../lib/digitalis/commands.py) | What `digitalis` can do: one record for each form of a command, in the order the help lists them |
 |  | [`services`](../../lib/digitalis/services.py) | What runs while someone is logged in: one record for each program, in the order they start |
 |  | [`proc`](../../lib/digitalis/proc.py) | Other programs: run them, start and stop the ones that stay, signal them, show notifications |
@@ -128,6 +132,7 @@ What several widgets share. Look here before you write a helper.
 |---|---|
 | [`apps`](../../widgets/common/apps.py) | The name of an app from its window's class: "com.mitchellh.ghostty" is Ghostty |
 | [`binds`](../../widgets/common/binds.py) | Shortcuts as people read them: from binds.conf, with the names of keys, grouped into rows |
+| [`cards`](../../widgets/common/cards.py) | How long a notification stays, in milliseconds |
 | [`charge`](../../widgets/common/charge.py) | The mark for the charger: a bolt while it charges, a plug when it's full or held at a limit |
 | [`claudeuse`](../../widgets/common/claudeuse.py) | The limits of the Claude plan as last read, kept in one file for everything that shows them |
 | [`dgpu`](../../widgets/common/dgpu.py) | The state and load of the discrete GPU, read without keeping the card awake |
@@ -137,6 +142,7 @@ What several widgets share. Look here before you write a helper.
 | [`igpu`](../../widgets/common/igpu.py) | How hard the integrated GPU works, and for which programs |
 | [`keep`](../../widgets/common/keep.py) | GLib callbacks that stay after an error in them |
 | [`labels`](../../widgets/common/labels.py) | The names of modes, wallpapers and effects, and how readings are written, the same everywhere |
+| [`layout`](../../widgets/common/layout.py) | What the keys type on the user's keyboard layout, for the shortcuts that name one |
 | [`mediawin`](../../widgets/common/mediawin.py) | Which window is playing, for the bar's title (`digitalis media focus`) and the media panel |
 | [`modal`](../../widgets/common/modal.py) | Keep the keys and the shortcuts with what is in front |
 | [`notify`](../../widgets/common/notify.py) | Notifications with buttons that wait for a click, sent over D-Bus |
@@ -193,8 +199,8 @@ flowchart LR
   n7["<b>digitalis osd</b>"]
   n8["<b>digitalis idle apply</b>"]
   n9["<b>wl-paste</b>"]
-  n10["<b>At every login</b><br> 1 no_perf<br> 2 render_all<br> 3 check_hyprland<br> 4 apply_font_rendering<br> 6 thaw start<br> 7 modal start<br> 9 quick start<br>10 hud start<br>11 shot start<br>12 overview start<br>13 menus start"]
-  n11["<b>If its setting is on</b><br> 5 drift_start<br> 8 wall on<br>14 zones start<br>15 kbd<br>16 bootseq"]
+  n10["<b>At every login</b><br> 1 no_perf<br> 2 render_all<br> 3 tell_started<br> 4 drop_lost_plugins<br> 5 check_hyprland<br> 6 apply_font_rendering<br> 8 thaw start<br> 9 modal start<br>11 quick start<br>12 hud start<br>13 shot start<br>14 overview start<br>15 menus start"]
+  n11["<b>If its setting is on</b><br> 7 drift_start<br>10 wall on<br>16 zones start<br>17 kbd<br>18 bootseq"]
   n0 --> n1
   n0 --> n2
   n0 --> n3
@@ -339,6 +345,7 @@ Told to exit with windows open, Hyprland 0.53 crashes: it unloads the title bar 
 `digitalis session end HOW` closes them before it lets Hyprland go. `session_end` in `session.py` does it in a process of its own, because the terminal or
 menu it was asked from is about to close.
 
+0. If it was given a command (`session end reboot -- COMMAND`), that runs. If it fails or has no answer after 60 seconds, nothing else happens.
 1. Animations go off, so that a closed window is gone at once. If Hyprland doesn't say which windows are open, nothing is closed and the session stays.
 2. Every window is asked to close. If some are left, only a [click on the notification](../reference/lock.md#log-out-restart-or-shut-down) closes them by
    force. `common/notify.py` compares the notification's ID and the server's owner on D-Bus, because a restarted server counts from the start again.
@@ -346,8 +353,8 @@ menu it was asked from is about to close.
    session stays.
 4. The supervisors stop, then the widgets, so that nobody starts them again, and Waybar, hypridle and mako. The keyboard lighting notices the end by
    itself.
-5. The Hyprland portal stops, and `WAYLAND_DISPLAY` and `HYPRLAND_INSTANCE_SIGNATURE` leave systemd's user environment, or the next login would inherit
-   them. Then Hyprland is told to exit.
+5. The desktop portals stop, and `WAYLAND_DISPLAY` and `HYPRLAND_INSTANCE_SIGNATURE` leave systemd's user environment, or the next login would inherit
+   them. Then `start-hyprland` and Hyprland are killed, because Hyprland crashes when it exits by itself ([why](../decisions/0007-end-of-session.md)).
 6. Once Hyprland and `start-hyprland` have gone, the restart is asked for again, and now at once. Done earlier, logind would end the session under a
    Hyprland that still runs, and `start-hyprland` would crash. The schedule from step 3 is there in case Hyprland doesn't go.
 

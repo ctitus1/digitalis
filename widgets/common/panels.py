@@ -9,6 +9,12 @@ from collections import namedtuple
 # module, which hover.py goes by, or "" for one that it knows by its form. The name is for people.
 PanelInfo = namedtuple("PanelInfo", "name title width readouts about")
 
+# A clock in the user's own format starts with this invisible character, by which hover.py knows it
+# (bar_config in lib/digitalis/own_parts.py).
+CLOCK_MARK = "\u2063"
+# The same for a reading of the user's own (custom/local, and those of bar.local.json).
+OWN_MARK = "\u2064"
+
 # In their order on the bar, which the arrow keys follow. There are three widths (lists, standard,
 # wide), so that sliding along the bar seldom resizes the card. The calendar is as wide as its grid,
 # and the two with a player have room for the title of a song.

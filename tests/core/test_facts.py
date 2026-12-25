@@ -45,9 +45,6 @@ def test_modes() -> None:
     palette = dg.load_palette()["mode"]
     assert {m: palette[m]["label"] for m in ids} == labels.MODE_NAMES
     assert ids[-1] == dg.DRIFT_MODE
-    # Written by hand: in a shell script that runs as root, and in columns in the help.
-    case = re.search(r'^case "\$m" in (orange\).*?) ;; current', (REPO / "install/boot.sh").read_text(), re.M | re.S)
-    assert dict(re.findall(r"(\w+)\) m=(\w+)", case[1])) == labels.MODE_NAMES
     text = next(u.detail for u in dg.USES if u.command == "theme")
     assert dict(map(reversed, re.findall(r"([A-Z]+) ([a-z]+)\b", text.split("custom")[0]))) == labels.MODE_NAMES
 

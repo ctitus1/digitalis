@@ -13,6 +13,7 @@ from pathlib import Path
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 import library as L
+import own
 from common import labels
 from common import env as _env
 from common.resident import name_it
@@ -252,7 +253,9 @@ def trough() -> Gdk.RGBA:
 
 
 def scene_still(sid: str) -> Path:
-    """Return a scene's picture, made by tools/scene-stills.py. Grey: Pictures.get tints it."""
+    """Return a scene's picture: from tools/scene-stills.py, or own.py for the user's own. Grey: Pictures.get tints it."""
+    if (mine := labels.own_scene(sid)) is not None:
+        return own.picture(mine)
     return HERE / "stills" / f"{sid}.webp"
 
 
@@ -308,12 +311,13 @@ def item_args(item: dict) -> list[str]:
     def word(v) -> str:
         return "on" if v is True else "off" if v is False else str(v)
     if kind == "scene":
-        out = [item["scene"]]
+        params = item.get("params") or {}
+        out = [item["scene"], *(f"{k}={word(v)}" for k, v in (params.get(item["scene"]) or {}).items())]
         if "layers" in item:                        # the wallpaper draws layers over its scenes
             ids = [x for x in item["layers"] if isinstance(x, str)]
             out += ["layers", "+".join(ids) or "none"]
             for lid in ids:
-                out += [f"{lid}.{k}={word(v)}" for k, v in ((item.get("params") or {}).get(lid) or {}).items()]
+                out += [f"{lid}.{k}={word(v)}" for k, v in (params.get(lid) or {}).items()]
         return out
     if kind == "reel":
         return ["reel", item["name"]]

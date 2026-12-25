@@ -44,6 +44,7 @@ and `kz:PART` for [the lighting of a key](../keyboard/README.md#key-events-and-p
 | Putting a window in a half | `zones/place.py` | A tiled window becomes one side of the workspace's first split. A floating one is moved and sized. `digitalis snap` uses the same code |
 | Edges, corners and even shares | `zones/tiles.py` | Hyprland tells where windows are, not the tree of splits behind them. The code resizes each window by a few pixels, looks which line moved, and undoes it, all in one batch |
 | The cursor over an edge | `zones/edges.py` | A surface over the gaps that asks for the right cursor and is marked as invisible, so that Hyprland doesn't draw it |
+| A window at its smallest size | `zones/place.py` | Hyprland moves a window that is asked for less than its app allows. `settle()` and the edge drag put it back |
 | The overview | `widgets/overview/` | `capture.py` asks Hyprland to draw each window into a buffer of the GPU, also a window on another workspace |
 | Waking a window after a change of workspace | `widgets/thaw/thaw.py` | A window of 1 × 1 pixel opens and closes. Hyprland 0.53 then tells the window in front that it isn't suspended |
 | The bar over a fullscreen window | `lib/digitalis/peek.py` | Sends `SIGUSR1` to Waybar, which changes its layer |

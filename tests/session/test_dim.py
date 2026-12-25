@@ -1,3 +1,4 @@
+# long, covers: lib/digitalis/idle.py lib/digitalis/brightness.py config/hypr/hypridle.conf
 """The idle dim on battery, by the real hypridle, and what brings the panel back.
 
 That is a key, the charger, or a key after something kept the computer awake. In the last case that

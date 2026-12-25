@@ -1,3 +1,4 @@
+# long, covers: widgets/wall/looks/ widgets/wall/shaders.py
 """A look's MUSIC setting (its `react` param) governs all that the music moves in it.
 
 At 0 nothing moves with the music, in between it moves in proportion, and at 1 fully. For this, a
@@ -109,10 +110,10 @@ def pictures(cases: dict) -> None:
         import numpy as np
         from PIL import Image
     except ImportError:
-        print("skipped the pictures: no numpy/PIL")
+        print("skipped: the pictures: no numpy/PIL")
         return
     if not os.environ.get("WAYLAND_DISPLAY"):
-        print("skipped the pictures: no Wayland display")
+        print("skipped: the pictures: no Wayland display")
         return
     import video
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis" / "test-tmp"

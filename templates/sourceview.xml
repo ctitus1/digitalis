@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- DIGITALIS generated, mode {{mode}}. Edit templates/sourceview.xml in the repo.
+<!-- DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/sourceview.xml in ~/.config/digitalis/templates.
      The editor's text in Text Editor, gedit and other GtkSourceView programs, coloured as Neovim is
      (templates/nvim-digitalis.lua): keywords in the accent, values in its palest tint, names in graphite. -->
 <style-scheme id="digitalis" name="Digitalis" version="1.0">

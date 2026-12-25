@@ -32,7 +32,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/: common
 from common import env as _env  # noqa: E402 - first: gtk4-layer-shell must load before GTK
-from common import hypr  # noqa: E402
+from common import binds, hypr  # noqa: E402
 from common import hw  # noqa: E402
 from common.keep import keep  # noqa: E402 - keeps a frame tick after an error in it
 
@@ -258,7 +258,7 @@ class Osd(Gtk.Application):
         self.list.append(self.note)
         self.list.set_visible(False)
         card.append(self.list)
-        self.hint = Gtk.Label(label="Super+Alt+S sends a window here", css_classes=["osd-note", "osd-hint"], xalign=0.0, visible=False)
+        self.hint = Gtk.Label(label=f"{binds.Live(None).text('Super', 'Alt', 'S')} sends a window here", css_classes=["osd-note", "osd-hint"], xalign=0.0, visible=False)
         card.append(self.hint)
         win.set_child(card)
 
@@ -434,6 +434,16 @@ class Osd(Gtk.Application):
             GLib.idle_add(self.displays_read, outs)
         threading.Thread(target=ask, daemon=True).start()
 
+    def name_key(self) -> None:
+        """Write which key sends a window to the scratchpad, if there is one. On a thread of its own."""
+        key = binds.now().text("Super", "Alt", "S")
+
+        def write() -> bool:
+            self.hint.set_label(f"{key} sends a window here" if key else "")
+            self.hint.set_visible(bool(key) and self.kind == "scratch")
+            return False
+        GLib.idle_add(write)
+
     def displays_read(self, outs: list | None) -> bool:
         presses, self.disp_asked = self.disp_asked or [], None
         if outs is None and self.disp_outs and any(on for _how, on in presses):
@@ -442,7 +452,7 @@ class Osd(Gtk.Application):
             # Say that there was no answer, and not that there is no second screen.
             self.cancel_apply()
             self.disp_sel = self.disp_cur = None
-            self.note.set_label("Hyprland didn't answer.\nSuper+P asks again.")
+            self.note.set_label("Hyprland didn't answer.\nPress the key again.")
             self.mark_rows()
             self.show("disp", "—", off=True)
             return False
@@ -457,7 +467,7 @@ class Osd(Gtk.Application):
         if not panels or not others:
             self.cancel_apply()
             self.disp_sel = self.disp_cur = None
-            text, command = self.no_second_screen(outs, panels)
+            text, command = self.no_second_screen(outs)
             self.note.set_label(text)
             if command:                              # on its own line, as it is typed
                 before, after = (GLib.markup_escape_text(t) for t in text.split(command))
@@ -491,7 +501,7 @@ class Osd(Gtk.Application):
                   stay=APPLY_AFTER + STAY if stepping else DISP_STAY)
 
     @staticmethod
-    def no_second_screen(outs: list, panels: list) -> tuple[str, str]:
+    def no_second_screen(outs: list) -> tuple[str, str]:
         """Return what to say, and the command in it, if there is one to type."""
         live = {o["name"] for o in outs}
         ports = [(st, *st.parent.name.split("-", 1)) for st in Path("/sys/class/drm").glob("card*-*/status")]
@@ -506,7 +516,7 @@ class Osd(Gtk.Application):
                     return f"{port} has something plugged in, but Hyprland doesn't see it. Unplug it and plug it back in.", ""
                 return (f"{port} needs the other graphics card. Run digitalis gpus both, then log out and back in.",
                         "digitalis gpus both")
-        return "No second screen plugged in" if panels else "No built-in screen here", ""
+        return "No second screen plugged in", ""
 
     def mark_rows(self) -> None:
         for mode, (row, pic, check) in self.rows.items():
@@ -696,7 +706,9 @@ class Osd(Gtk.Application):
             (self.card.add_css_class if on else self.card.remove_css_class)(cls)
         self.body.set_visible(frac is not None)
         self.list.set_visible(kind == "disp")
-        self.hint.set_visible(kind == "scratch")
+        self.hint.set_visible(kind == "scratch" and bool(self.hint.get_label()))
+        if kind == "scratch":
+            threading.Thread(target=self.name_key, daemon=True).start()     # Hyprland may be busy
         if frac is not None:
             self.frac, self.off = max(0.0, min(1.0, frac)), off
             self.meter.queue_draw()

@@ -47,8 +47,10 @@ Tried and dropped:
 `widgets/common/modal.py` is the only module that sets the keyboard mode of a layer that can be `EXCLUSIVE`.
 
 - **Submaps.** `sync()` chooses `modal`, `void` or the default from the records in `modal.d` and Hyprland's state. A lock on the folder orders the processes.
+  The shortcuts of `void` are copied from the live ones each time. Written out in `binds.conf`, a shortcut of someone's own was dead there.
 - **One layer in front.** A layer closes, as with Esc, when another takes the keyboard after it, when its screen shows another workspace, and on `Super+Ctrl+Esc`. Only the last closes the password prompt, and nothing opens over it: a password typed into a launcher that came up over the prompt would be a search.
-- **Giving the keyboard back.** `let_go()` sets `ON_DEMAND`, waits for a frame, then sets `NONE` (right in 24 of 24). If the view changed under the layer, it first focuses the window that Hyprland would have chosen on the switch. The window unmaps once a pointer that moved over it has rested for `FOLLOW_S`.
+- **An early Escape.** Hyprland gives a layer the keys with its first frame: 0.01 to 0.5 s after the submap on a laptop, up to 1 s on a virtual graphics card. An `Esc` before that went to the window behind, and the layer stayed (12 of 12). A bind in `modal` that doesn't consume the key now tells the holder, which closes. The window behind still gets that `Esc`, and other keys typed that early.
+- **Giving the keyboard back.** `let_go()` sets `ON_DEMAND`, waits for a frame, then sets `NONE` (right in 24 of 24). If the view changed under the layer, it first focuses the window that Hyprland would have chosen on the switch, and waits up to `SEEN_S` until Hyprland has shown a frame with `ON_DEMAND`. A limit of 0.1 s was too short for a virtual graphics card: 9 of 32 switches were undone, 0 of 96 since. The window unmaps once a pointer that moved over it has rested for `FOLLOW_S`.
 - **Changing nothing else.** `focus_in_front()` reads what the screens show before and after the focus in the same request, and restores what the focus changed.
 - **The watcher** removes the records of dead processes and moves focus off a hidden window. It follows each holder by a pidfd, because a process that dies before its layer is up causes no event.
 - **After an unlock,** the holder goes to `ON_DEMAND` for a frame and back to `EXCLUSIVE`, which makes Hyprland give it the keyboard again.
@@ -66,11 +68,13 @@ Tried and dropped:
 |---|---|
 | `tests/windows/test_modal.py` | Dropped connections, unanswered requests, a holder that dies early, `focus_in_front()` |
 | `tests/windows/test_nest.py` | An unplugged screen, a holder that is killed |
-| `tests/session/test_switch_back.py`, `test_overview_switch.py` | A workspace switch under a menu, a panel or the overview, and straight back |
+| `tests/session/test_residents.py` | An `Esc` before the layer has the keys, for each widget as it starts |
+| `tests/session/test_switch_back.py`, `test_overview_switch.py` | A workspace switch under a menu, a panel, the console or the overview, and straight back |
+| `tests/session/test_own_keys.py` | `void`, reached with the pointer on the bar, and the shortcuts of `local.conf` in it |
 | `tests/session/test_lock_keys.py` | The keyboard after an unlock |
 | `tests/surfaces/test_no_inotify.py` | Layers without inotify |
 
-No test has a touchpad, a real cable or a pointer that rests on the bar while a scratchpad closes.
+No test has a touchpad or a real cable.
 
 ## Remove when
 

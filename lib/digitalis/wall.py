@@ -15,12 +15,12 @@ from pathlib import Path
 from .base import REPO, RUN, Fail, NoSuch, near, usage
 from .proc import found_again, notify, running_pid, starting_pid, stop_all, stopped_mark, tell
 from .residents import service
-from .state import DEFAULT_STATE, WALL_NAMES, WALL_SCENES, load_state, state_change
+from .state import DEFAULT_STATE, load_state, state_change
 from .gpu import widget_env
 from .wall_core import (
     json_line, wall_decoder, wall_entry_meta, wall_find_reel, wall_lib, wall_no_such, wall_opts, wall_params, wall_pick_entry,
-    wall_playing_media, wall_progress, wall_progress_end, wall_reel_item, wall_running_kinds, wall_scene_layers,
-    wall_no_layers, wall_show, wall_sock,
+    wall_playing_media, wall_progress, wall_progress_end, wall_reel_item, wall_running_kinds, wall_scene_state,
+    wall_no_layers, wall_own_faults, wall_refuse, wall_show, wall_sock,
 )
 from .wall_tools import wall_bench, wall_setup
 
@@ -92,6 +92,8 @@ def wall_media(kind: str, args: list[str]) -> None:
     if dropped := [x for x in named if x not in (clean.get("layers") or [])]:
         look = L.looks(kind).get(clean.get("look"))
         raise wall_no_layers(dropped, look.name if look else dict(labels.KINDS)[kind])
+    over = L.layers(kind)
+    wall_refuse([L.looks(kind).get(clean.get("look")), *(over.get(x) for x in clean.get("layers") or [])])
     if kind not in wall_running_kinds():
         print(f"digitalis: This copy of Digitalis can't play a {dict(labels.KINDS)[kind].lower()}: a part of it is missing.\n"
               f"  digitalis wall {DEFAULT_STATE['wall']} works without it.", file=sys.stderr)
@@ -116,9 +118,9 @@ def wall_layers(args: list[str]) -> None:
     if len(rest) != 1:
         usage("wall layers")
     st = load_state()
-    if st["wall"] in WALL_SCENES:
-        over = wall_scene_layers(st["wall"], ["layers", *args], st)
-        st = wall_show(lambda s: s.update(wall_layers=over))
+    if st["wall"] in labels.scene_ids():
+        new = wall_scene_state(st["wall"], ["layers", *args], st)
+        st = wall_show(lambda s: s.update(new))
         print(labels.wall_name(st))
         return
     wall_media(wall_playing_media("layers"), ["layers", *args])
@@ -272,13 +274,20 @@ def wall_add(args: list[str]) -> None:
         sys.exit(1)
 
 
-def wall_look_row(lid: str, m, source: str) -> dict:
-    """Return an effect or a layer as a row for wall_list. "music" says that it reacts to sound."""
+def wall_look_row(lid: str, m, source: str, wrong=None) -> dict:
+    """Return an effect or a layer as a row for wall_list. "music" says that it reacts to sound.
+
+    `wrong` is the mistake in a file of the user's own (lookmeta.Fault), or None.
+    """
     params = [{"name": p.name, "kind": p.kind, "lo": p.lo, "hi": p.hi, "default": p.default, "label": p.label,
                "choices": list(p.choices)} for p in getattr(m, "params", ())]
+    if wrong is not None:
+        params, error = [], f"{wrong.path.name}{f', line {wrong.line}' if wrong.line else ''}: {wrong.what}"
+    else:
+        error = getattr(m, "error", "")
     return {"id": lid, "source": source, "name": getattr(m, "name", lid), "cost": getattr(m, "cost", ""),
             "group": str(getattr(m, "group", "") or ""), "music": any(p["name"] == "react" for p in params),
-            "about": getattr(m, "about", ""), "error": getattr(m, "error", ""), "params": params}
+            "about": getattr(m, "about", ""), "error": error, "own": bool(getattr(m, "user", False)), "params": params}
 
 
 def wall_look_about(r: dict) -> str:
@@ -303,9 +312,14 @@ def wall_list(args: list[str]) -> None:
     st = load_state()
     cur = labels.state_item(st)
     out: dict[str, list] = {}
+    # The user's own files are compiled once after each change, so a list can name a mistake in one.
+    wrong = {f.path: f for f in wall_own_faults()[0]} if not what or what[0] in ("scenes", "looks", "layers") else {}
     if not what or what[0] == "scenes":
-        out["scenes"] = [{"id": sc, "name": WALL_NAMES[sc], "aliases": [a for a, i in labels.WALL_ALIASES.items() if i == sc],
-                          "current": cur.get("kind") == "scene" and cur.get("scene") == sc} for sc in WALL_SCENES]
+        out["scenes"] = [{"id": sc, "name": labels.scene_name(sc), "aliases": [a for a, i in labels.WALL_ALIASES.items() if i == sc],
+                          "current": cur.get("kind") == "scene" and cur.get("scene") == sc} for sc in labels.SCENE_IDS]
+        for sc, m in labels.lookmeta().scenes().items():
+            row = wall_look_row(sc, m, "scene", wrong.get(m.path))
+            out["scenes"].append(row | {"aliases": [], "current": cur.get("kind") == "scene" and cur.get("scene") == sc})
     for grp, table, kind, key in (("feeds", "clips", "feed", "clip"), ("meshes", "models", "mesh", "model")):
         if not what or what[0] == grp:
             out[grp] = [{"id": k, "name": labels.item_name({"kind": kind, key: k}, lib, look=False),
@@ -318,9 +332,9 @@ def wall_list(args: list[str]) -> None:
         out["looks"] = []
         for src in ("feed", "mesh"):
             for lid, m in L.looks(src).items():
-                out["looks"].append(wall_look_row(lid, m, src))
+                out["looks"].append(wall_look_row(lid, m, src, wrong.get(m.path)))
     if not what or what[0] == "layers":
-        out["layers"] = [wall_look_row(lid, m, "+".join(getattr(m, "sources", ()))) for lid, m in L.layers().items()]
+        out["layers"] = [wall_look_row(lid, m, "+".join(getattr(m, "sources", ())), wrong.get(m.path)) for lid, m in L.layers().items()]
     if not what or what[0] == "rigs":
         out["rigs"] = [{"id": r, "name": n} for r, n in labels.RIGS]
     if not what or what[0] == "reels":
@@ -346,13 +360,46 @@ def wall_list(args: list[str]) -> None:
                    "reels": "  No playlists yet. digitalis wall playlist new Night rain"}.get(grp, "  None"))
         for r in rows:
             mark = "*" if r.get("current") else " "
-            extra = {"scenes": lambda r: ("also " + ", ".join(r["aliases"])) if r["aliases"] else "",
+            extra = {"scenes": lambda r: ("also " + ", ".join(r["aliases"])) if r["aliases"] else wall_look_about(r | {"source": ""}) if r.get("own") else "",
                      "feeds": lambda r: r["about"], "meshes": lambda r: r["about"],
                      "looks": wall_look_about, "layers": wall_look_about,
                      "rigs": lambda r: "", "reels": lambda r: f"{r['items']:,} item{'s' if r['items'] != 1 else ''} · {r['order']} · {r['transition']}"}[grp](r)
             print(f" {mark} {r['id']:<22} {r['name']:<34} {extra}".rstrip())
         if len(out) > 1:
             print()
+
+
+def wall_no_scene(mine) -> str:
+    """Say what a file of the user's own is instead of a wallpaper."""
+    if mine.error:
+        return f"{mine.path.name} can't be shown.\n  {labels.lookmeta().fault(mine)}"
+    if mine.role == "scene":
+        return f"{mine.name} is called {mine.id!r} here.\n  digitalis wall {mine.id}"
+    how = "digitalis wall layers" if mine.role == "layer" else f"digitalis wall {'video' if 'feed' in mine.sources else 'model'} ID effect"
+    kind = "a layer, which goes over a wallpaper" if mine.role == "layer" else "an effect, which draws a video or a model"
+    return f"{mine.name} is {kind}.\n  {how} {mine.id}\n  With //! role scene, its file would be a wallpaper of its own."
+
+
+def wall_check(args: list[str]) -> None:
+    """Handle `digitalis wall check`: compile the user's own effects, layers and scenes."""
+    if args not in ([], ["--json"]):
+        usage("wall check")
+    faults, sure = wall_own_faults()
+    looks, wrong = labels.lookmeta().own(), {f.path: f for f in faults}
+    if args:
+        print(json.dumps({"compiled": sure, "files": [{"path": str(m.path), "id": m.id, "kind": {"base": "effect"}.get(m.role, m.role),
+                                                       "line": f.line if (f := wrong.get(m.path)) else 0, "error": f.what if f else ""} for m in looks]},
+                         indent=1, ensure_ascii=False))
+    elif not looks:
+        print(f"You have no effects, layers or scenes of your own yet. They go in {labels.OWN_LOOKS}")
+    for m in looks if not args else ():
+        f = wrong.get(m.path)
+        print(f"{m.path}{f':{f.line}' if f and f.line else ''}: {f.what if f else 'fine' if sure else 'its header is fine'}"
+              + (f", but //! {' and //! '.join(m.extra)} means nothing here" if m.extra else ""))
+    if not sure:
+        print("digitalis: The GLSL itself wasn't compiled, because that takes the graphics of a session.", file=sys.stderr)
+    if faults:
+        sys.exit(1)
 
 
 def wall_status(args: list[str]) -> None:
@@ -410,7 +457,7 @@ def wall_cycle_order(st: dict, lib) -> list[str]:
     """Return the order of Super+Shift+W: the scenes, then each other kind that has one to play."""
     L = wall_lib()
     kinds = wall_running_kinds()
-    order = list(WALL_SCENES)
+    order = list(labels.scene_ids(broken=False))
     if "feed" in kinds and L.recent(lib, "clips", 1):
         order.append("feed")
     if "mesh" in kinds:
@@ -429,8 +476,9 @@ def cmd_wall(args: list[str]) -> None:
     want = {"on": "start", "off": "stop"}.get(want, labels.WALL_WORDS.get(want.lower(), want))
     kind = labels.wall_id(want)
     subs = {"look": wall_look, "layers": wall_layers, "add": wall_add, "list": wall_list, "status": wall_status, "manage": wall_manage,
-            "setup": wall_setup, "bench": wall_bench, "scan": wall_scan, "remove": wall_remove, "rm": wall_remove,
+            "setup": wall_setup, "bench": wall_bench, "check": wall_check, "scan": wall_scan, "remove": wall_remove, "rm": wall_remove,
             "rename": wall_rename, "retry": wall_retry, "thumbs": wall_thumbs}
+    scenes = labels.scene_ids()
     if want in subs:
         return subs[want](args[1:])
     if kind in ("feed", "mesh"):
@@ -438,26 +486,30 @@ def cmd_wall(args: list[str]) -> None:
     if kind == "reel":
         return wall_reel(args[1:])
     if want == "scene":
-        if len(args) > 2 or (len(args) == 2 and labels.wall_id(args[1]) not in WALL_SCENES):
+        if len(args) > 2 or (len(args) == 2 and labels.wall_id(args[1]) not in scenes):
             if len(args) == 2:
-                raise NoSuch(f"There's no scene called {args[1]!r}.{near(args[1], [*WALL_SCENES, *labels.WALL_ALIASES])}\n"
+                raise NoSuch(f"There's no scene called {args[1]!r}.{near(args[1], [*scenes, *labels.WALL_ALIASES])}\n"
                              "  digitalis wall list scenes shows them all.")
             usage("wall scene")
-        want = labels.wall_id(args[1]) if len(args) == 2 else load_state().get("wall_scene", WALL_SCENES[0])
+        want = labels.wall_id(args[1]) if len(args) == 2 else load_state().get("wall_scene", scenes[0])
         args = [want]
-    if kind in WALL_SCENES:
+    if kind in scenes:
         want = kind
-    if want in WALL_SCENES and len(args) > 1:       # `wall rain layers rings+hud rings.react=1`
-        over = wall_scene_layers(want, args[1:], load_state())
-        st = wall_show(lambda s: s.update(wall=want, wall_layers=over))
+    if want in scenes and len(args) > 1:            # `wall rain layers rings+hud rings.react=1`
+        new = wall_scene_state(want, args[1:], load_state())
+        st = wall_show(lambda s: s.update(new, wall=want))
         print(labels.wall_name(st))
         return
-    if len(args) > 1 or want not in (*WALL_SCENES, "start", "stop", "toggle", "cycle", "restart"):
+    if len(args) > 1 or want not in (*scenes, "start", "stop", "toggle", "cycle", "restart"):
         if len(args) == 1 and not want.startswith("-"):
-            words = {**{w: w for w in (*WALL_SCENES, *subs, "effect", "video", "model", "playlist", "scene", "on", "off", "toggle", "cycle", "restart")
+            words = {**{w: w for w in (*scenes, *subs, "effect", "video", "model", "playlist", "scene", "on", "off", "toggle", "cycle", "restart")
                         if w != "look"}, **{a: a for a in labels.WALL_ALIASES}}
+            if mine := next((m for m in labels.lookmeta().own() if args[0].lower() in (m.id, m.path.stem.lower())), None):
+                raise NoSuch(wall_no_scene(mine))
             raise NoSuch(f"There's no wallpaper or wall command called {args[0]!r}.{near(args[0], words)}\n  digitalis help wall lists the scenes and what else it takes.")
         usage("wall")
+    if (mine := labels.own_scene(want)) is not None:
+        wall_refuse([mine])
     pid = running_pid("wall") or starting_pid("wall") or found_again("wall")
     if want == "toggle":
         want = "stop" if pid else "start"
@@ -474,9 +526,9 @@ def cmd_wall(args: list[str]) -> None:
             if want == "reel" and not (st.get("wall_reel") or {}).get("name") in lib["reels"]:
                 st["wall_reel"] = {"name": next(k for k, r in lib["reels"].items() if r["items"])}
             cycled = lib
-        if want in labels.WALL_IDS:
+        if want in scenes or want in labels.WALL_IDS:
             st["wall"] = want
-            if want in WALL_SCENES:
+            if want in scenes:
                 st["wall_scene"] = want
             want = "start"
         st["wall_on"] = want != "stop"

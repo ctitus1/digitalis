@@ -1,3 +1,4 @@
+# long, covers: widgets/bar/ templates/waybar-config.jsonc templates/waybar-style.css lib/digitalis/bar.py lib/digitalis/bar_modules.py widgets/common/tabs.py
 """The bar on its own Waybar: the room beside every hairline is the same, whatever is visible.
 
 A figure that changes moves nothing. The battery shows what the charger does, as a picture and in

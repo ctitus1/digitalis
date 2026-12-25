@@ -23,8 +23,8 @@ What these change is in [Modes and colours](colours.md).
 |---|---|
 | `digitalis theme [MODE\|toggle\|next\|prev\|reload]` | Switch to a mode, by either of its names. |
 | `digitalis theme list` | Every mode with its hue. |
-| `digitalis theme hue HUE` | Mix the custom colour, from 0 to 359 degrees, and switch to it. |
-| `digitalis theme save NAME [HUE]` | Keep the custom colour, or HUE, as a mode of its own. |
+| `digitalis theme hue HUE [--ground HUE] [--strength PERCENT]` | Mix the custom colour, from 0 to 359 degrees, and switch to it. |
+| `digitalis theme save NAME [HUE] [--ground HUE] [--strength PERCENT]` | Keep the custom colour, or HUE, as a mode of its own, and switch to it. |
 | `digitalis theme remove NAME` | Delete a saved mode. |
 | `digitalis fx [off\|crt\|phosphor\|chroma\|glitch\|cycle]` | The screen effect: crt, phosphor (Bloom), chroma (Chromatic) or glitch. |
 
@@ -33,8 +33,8 @@ What these change is in [Modes and colours](colours.md).
 Switch to a mode, by either of its names.
 
 ```text
-SODIUM orange    RADIUM green    ARGON purple
-NEON blue        LITHIUM pink    IRIDIUM rainbow
+SODIUM orange    RADIUM green     ARGON purple
+NEON blue        LITHIUM pink     IRIDIUM rainbow
 ```
 
 custom is the hue you mix yourself, and a mode you saved goes by the name you gave it.
@@ -48,10 +48,21 @@ Older names still work: flipper for orange, nvidia for green, foxglove and viole
 
 Every mode with its hue. The asterisk is the one you're in.
 
-**`digitalis theme save NAME [HUE]`**
+**`digitalis theme hue HUE [--ground HUE] [--strength PERCENT]`**
 
-Keep the custom colour, or HUE, as a mode of its own. It joins the others on Super+T. Saving under a name of yours again replaces it. Names are lower
-case and at most 14 characters. A longer one is cut, unless that would land it on another mode of yours.
+Mix the custom colour, from 0 to 359 degrees, and switch to it. --ground gives the background a hue of its own. Without it, the greys lean to the
+accent.
+
+--strength says how much colour the background has: 0 is pure grey, 20 is usual, 40 is what --ground takes if you don't say, and 100 is the most that
+keeps text easy to read.
+
+**`digitalis theme save NAME [HUE] [--ground HUE] [--strength PERCENT]`**
+
+Keep the custom colour, or HUE, as a mode of its own, and switch to it. --ground and --strength give it a background, as for theme hue. If you name no
+HUE and no background, it takes both from the custom colour.
+
+digitalis theme next goes through it too, as its key does. Saving under a name of yours again replaces it. Names are lower case and at most 14
+characters. A longer one is cut, unless that would land it on another mode of yours.
 
 **`digitalis theme remove NAME`**
 
@@ -81,7 +92,7 @@ an effect or a layer also turns a wallpaper on that was off.
 | `digitalis wall rename ID NAME` | Give a video or model another name. |
 | `digitalis wall remove ID` | Take a video or model out of the library. |
 | `digitalis wall scene [SCENE]` | Show a scene, by either of its names, or go back to the last one. |
-| `digitalis wall SCENE [layers LAYER[+LAYER…]\|none] [LAYER.KEY=VALUE…]` | Show a scene, with layers over it if you like. |
+| `digitalis wall SCENE [KEY=VALUE…] [layers LAYER[+LAYER…]\|none] [LAYER.KEY=VALUE…]` | Show a scene, with layers over it if you like. |
 | `digitalis wall video [ID\|NAME\|FILE] [effect EFFECT[+LAYER…]] [fit fill\|panel] [overlay on\|off] [layers LAYER[+LAYER…]\|none] [KEY=VALUE…]` | Play a video. |
 | `digitalis wall model [ID\|NAME\|FILE] [effect EFFECT[+LAYER…]] [camera still\|orbit\|drift\|cinema] [floor grid\|none] [layers LAYER[+LAYER…]\|none] [KEY=VALUE…]` | Show a 3D model, found or added the same way as a video. |
 | `digitalis wall effect EFFECT[+LAYER…] [KEY=VALUE…]` | Draw the current video or model another way. |
@@ -93,13 +104,14 @@ an effect or a layer also turns a wallpaper on that was off.
 | `digitalis wall playlist set NAME KEY VALUE [KEY VALUE]…` | Change how a playlist runs, one pair or several. |
 | `digitalis wall playlist rm NAME` | Delete a playlist. |
 | `digitalis wall status [--json]` | What the wallpaper is and, while it runs, its frame rate, its video decoder and the playlist item on screen. |
+| `digitalis wall check [--json]` | Compile your own effects, layers and scenes, and name the mistakes. |
 | `digitalis wall setup [--dry-run] [--yes] [--check]` | Install gstreamer1.0-plugins-extra, so that videos are decoded on the graphics chip and stay there. |
 | `digitalis wall bench [ITEM…] [--secs SECONDS] [--json]` | What the wallpaper costs: frame rate, GPU time, CPU load and memory. |
 
 **`digitalis wall [on|off|toggle|cycle|restart]`**
 
-On its own, or with toggle, switch the wallpaper on or off. cycle goes through the scenes, then your last video, model and playlist if you have them.
-restart starts it again.
+On its own, or with toggle, switch the wallpaper on or off. cycle goes through the scenes, your own ones too, then your last video, model and playlist
+if you have them. restart starts it again.
 
 start means on and stop means off.
 
@@ -112,6 +124,8 @@ scenes  videos  models  effects  layers  cameras  playlists
 ```
 
 The first word on each line is the ID that the commands take. An effect's settings are in digitalis wall list effects --json.
+
+One of your own that has a mistake in it is called broken, with the file, the line and what is wrong there.
 
 The older words work too: feeds or clips, meshes, looks, rigs and reels.
 
@@ -157,9 +171,13 @@ Circuit · Signal   signal|circuit|board
 Field · Solar Wind field|solarwind
 ```
 
-**`digitalis wall SCENE [layers LAYER[+LAYER…]|none] [LAYER.KEY=VALUE…]`**
+A scene of your own goes by the ID in its file.
+
+**`digitalis wall SCENE [KEY=VALUE…] [layers LAYER[+LAYER…]|none] [LAYER.KEY=VALUE…]`**
 
 Show a scene, with layers over it if you like. The scenes share their layers, so they stay on when you go to the next one.
+
+A scene of your own can have settings, which KEY=VALUE sets. The built-in ones have none.
 
 Example: `digitalis wall rain layers rings+hud rings.react=1`
 
@@ -183,6 +201,8 @@ Draw the current video or model another way. cycle and shuffle keep changing the
 
 KEY=VALUE sets something of the effect, LAYER.KEY=VALUE of a layer and camera.KEY=VALUE of a model's camera. react, for those that have it, is how
 much the music moves them, from 0 to 1.
+
+A value that can't be read or is out of range changes nothing, and the message says what the setting takes.
 
 This works after video and model too. look and fx mean effect, rig.KEY means camera.KEY, and EFFECT.KEY=VALUE is fine as well.
 
@@ -213,6 +233,8 @@ Add items to the end or, if you name none, what is showing now. A playlist that 
 An ITEM is a scene, video:ID[:EFFECT], model:ID[:EFFECT[:CAMERA]] or current. A name does in place of an ID. model:ID::CAMERA leaves the effect out,
 and layers follow the effect with a +, as in model:knot:ink+hud. digitalis wall bench takes the same items.
 
+A scene brings the layers that are on over the scenes. An effect, its layers and a camera that you name bring the settings you gave them last.
+
 An item stays for 60 seconds unless you say how long after an @. @90 and @90s are seconds and @2m is minutes, from 1 second to a day. @clip is once
 through a video, @2x is twice, and @rig is once round for a model's camera.
 
@@ -237,6 +259,11 @@ Example: `digitalis wall playlist set Night order shuffle kick on`
 
 Delete a playlist. Its videos and models stay in the library. remove does the same.
 
+**`digitalis wall check [--json]`**
+
+Compile your own effects, layers and scenes, and name the mistakes. It gives the file, the line and what is wrong there, and ends with 1 if something
+is. The GLSL can only be tried inside a session. Elsewhere it reads the headers, and says so.
+
 **`digitalis wall setup [--dry-run] [--yes] [--check]`**
 
 Install gstreamer1.0-plugins-extra, so that videos are decoded on the graphics chip and stay there. It asks first, and then for your password.
@@ -248,6 +275,8 @@ It then checks once that this doesn't wake the discrete GPU, since other apps wo
 
 What the wallpaper costs: frame rate, GPU time, CPU load and memory. On its own, it measures what is showing now, otherwise it shows and measures each
 ITEM in turn.
+
+light, medium or heavy is the GPU time of a frame at 1920 × 1080: under 1 ms, under 3 ms, or more. That's what an effect's file says after //! cost.
 
 It takes 20 seconds each. SECONDS can be 2–600, though measuring stops at 120.
 
@@ -433,6 +462,8 @@ More about these: [locking and sleep](lock.md), [screens, graphics cards and gam
 | Command | What it does |
 |---|---|
 | `digitalis doctor [--json]` | What is wrong with the desktop, and the command that repairs it. |
+| `digitalis update [--check]` | Get the newest version of Digitalis and install it. |
+| `digitalis update --set-aside` | Update without your own changes to the files of Digitalis itself. |
 | `digitalis status` | The settings and readings of the desktop, as JSON. |
 | `digitalis perf [on\|off\|toggle]` | Performance mode: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still. |
 | `digitalis brightness [get]` | How bright the built-in screen is, in percent. |
@@ -461,10 +492,27 @@ More about these: [locking and sleep](lock.md), [screens, graphics cards and gam
 
 **`digitalis doctor [--json]`**
 
-What is wrong with the desktop, and the command that repairs it. It looks at the programs, your settings, the installed links and packages, the
-colours, Hyprland and the sound server, and repairs nothing itself.
+What is wrong with the desktop, and the command that repairs it. It looks at the programs, your settings, shortcuts and menu rows, the installed links
+and packages, the colours, Hyprland and the sound server, and repairs nothing itself. It also names files of Digitalis itself that are edited, which
+is no fault but can stop an update.
 
 The exit status is 1 if something is wrong. --json is for scripts, with every program in it.
+
+**`digitalis update [--check]`**
+
+Get the newest version of Digitalis and install it. It says what is new and whether to log out, and restarts what still runs the old version. Your
+settings and own files stay. If you've edited files of Digitalis itself, your changes are merged with the new version, and a branch keeps them as they
+were. If the two don't go together, or there's no network, everything stays as it was.
+
+It runs the installer's part too: links, settings files and launcher entries. That asks for your password only if a package that Digitalis needs or a
+system file of its own is missing. It says which packages first, and without a terminal it stops there.
+
+--check says what would come, and whether it would go through, and changes nothing.
+
+**`digitalis update --set-aside`**
+
+Update without your own changes to the files of Digitalis itself. For when an update stops because of them. They move to a branch. At the end it says
+which of your own files each belongs in, and for a shortcut the lines to put there. The rest is as with digitalis update.
 
 **`digitalis perf [on|off|toggle]`**
 
@@ -557,7 +605,8 @@ Save your work first.
 | Command | What it does |
 |---|---|
 | `digitalis session` | What Hyprland runs at login: write the settings out and start everything that belongs to the desktop. |
-| `digitalis session end logout\|reboot\|firmware\|poweroff` | Log out, restart, restart to UEFI setup or shut down. |
+| `digitalis session end reboot --into NAME` | Restart into another system, just this once. |
+| `digitalis session end logout\|reboot\|firmware\|poweroff [-- COMMAND ARG…]` | Log out, restart, restart to UEFI setup or shut down. |
 | `digitalis render [MODE]` | Write the current mode's files again without telling any app. |
 | `digitalis apply` | Set the pointer, the GTK, icon and btop themes and the fonts to the current mode's. |
 | `digitalis theme preview HUE` | Show and keep a custom hue without the slow parts, for scripts. |
@@ -586,9 +635,19 @@ Save your work first.
 | `digitalis auth [start\|restart\|stock\|watch]` | The administrator's password prompt. |
 | `digitalis waybar MODULE` | What the bar asks for its readings. |
 
-**`digitalis session end logout|reboot|firmware|poweroff`**
+**`digitalis session end reboot --into NAME`**
+
+Restart into another system, just this once. NAME is a part of its name in the list that efibootmgr prints, such as Windows, or its number there. It
+asks for a password. Without one, or if there's no such system, nothing closes, and a notification says why.
+
+Example: `digitalis session end reboot --into Windows`
+
+**`digitalis session end logout|reboot|firmware|poweroff [-- COMMAND ARG…]`**
 
 Log out, restart, restart to UEFI setup or shut down. Every window is asked to close first. Save your work: not every app reminds you.
+
+COMMAND runs before anything closes, for example to choose what starts next. If it fails, or a password it asks for doesn't come within 60 seconds,
+the session stays as it is.
 
 **`digitalis render [MODE]`**
 

@@ -2,18 +2,29 @@
 
 Which test fits which change, how to run it, and what no test here can show.
 
-There is no CI service. `tools/check.sh` is the whole of it, and it has to pass before a merge.
+There is no CI service. `tools/check` is the whole of it.
 
 ```sh
+tools/check                          # after an edit: the linters, the docs and every short test. Half a minute
+tools/check core docs                # the tests of some areas, long ones too
 python3 tests/core/test_state.py     # one file. Exit 0 is a pass
-tools/check.sh core docs             # the linters, the docs, and the tests of some areas
-tools/check.sh                       # everything
+tools/check --changed                # before a commit: also the long tests that cover what you changed
+tools/check --full                   # before a merge: everything this computer can show
+tools/check --vm                     # before a release: new Ubuntu machines, from the installer to the uninstaller
 ```
 
+- A failure ends with the command that runs it alone. `--json` gives the result to a program.
+- The last line says `All passed` or how many failed. Without one of them the run didn't finish, and proves nothing.
+- `--list` names what would run and about how long it takes, by earlier runs here. Nothing runs.
+- A test that takes more than about 8 seconds starts with `# long, covers: PATH…`, the files and folders whose change it is for. `tools/check` leaves it
+  out and names it when you've changed one of those.
 - Every test runs the code of the checkout it's in. Unset `DIGITALIS_REPO` first, which the session points at the running one.
 - A missing tool skips what needs it, and the check says so. Read those lines: a skipped test proves nothing.
-  `pipx install ruff` and `sudo apt install shellcheck` add the two linters.
-- Beyond the tests, the whole check builds the palette again, asks Hyprland whether it accepts the installed configuration, and compiles every wallpaper shader.
+  Tests that lack the same thing share a line, and the last one is the command that gets all of it.
+  Ubuntu has no package for ruff: `sudo apt install pipx && pipx install ruff`.
+- It runs as many tests at once as the processors, the free memory and the kernel's inotify instances allow. A memory limit of a container or a `systemd-run` counts too, and `--jobs N` sets a lower number. Ubuntu gives a user 128 of those for all programs,
+  which is enough for one sealed session beside your own. `sudo sysctl fs.inotify.max_user_instances=1024` allows three, until the next start.
+- Beyond the tests, the full check builds the palette again, asks Hyprland whether it accepts the installed configuration, and compiles every wallpaper shader.
 
 ## Choose a rig
 
@@ -42,34 +53,51 @@ A rig is the made-up world a test runs in. Take the smallest one that has what y
 
 ## Write a test
 
-A test is a script named `test_WHAT.py` that exits 0. `tools/check.sh` finds it by its name.
+A test is a script named `test_WHAT.py` that exits 0. `tools/check` finds it by its name.
 
 - **Build the world first.** Call `sandbox()` or `world()` before anything imports `digitalis` or `gi`.
   A module keeps the paths it was imported with, and a test that imported too early once wrote over somebody's settings. The rigs now refuse.
 - **Wait for the state, never for a time.** `until(lambda: …, seconds)` returns as soon as it's true. A `sleep` is too long on a fast machine and too short on a busy one.
 - **Share nothing.** Several tests run at once, so no fixed path, port or socket.
-- **Touch nobody.** No sound, no notification, no key of the real session. `tools/check.sh` gives the tests a session bus that isn't there. A test that needs one starts its own.
+- **Touch nobody.** No sound, no notification, no key of the real session. `tools/check` gives the tests a session bus that isn't there. A test that needs one starts its own.
 - **See it fail.** Take your change out once, and check that the test notices.
 - **Say what was wanted.** Give an assertion that compares values the values: `assert got == want, (got, want)`.
 
-A file has 180 seconds. After 170, a test with the core rig prints where it stands. Session tests run last, three at a time, and one that fails gets a second try alone,
+A file has 180 seconds. After 170, a test with the core rig prints where it stands. Session tests run last, up to three at a time, and one that fails gets a second try alone,
 because another desktop starting beside it can make it late. A test that passes only alone still needs a look.
 
 ## The sealed session
 
 `tests/session/` logs in to Digitalis inside a container: the real Hyprland with the installed configuration, the bar, the widgets, hypridle, PAM and the lock screen.
-The only device in it is the integrated GPU. Nothing in there can reach your session, lock it or put the computer to sleep.
+The only device in it is the GPU: the integrated one, or a virtual machine's. Nothing in there can reach your session, lock it or put the computer to sleep.
 [Its page](../../tests/session/README.md) says what is real, what is made up and how to write a test.
 
-`tools/dev shot` uses the same session to take pictures, with made-up readings:
+`tools/dev` uses the same session to show a change, in 3 to 10 seconds:
 
-```sh
-tools/dev shot bar menu quick:power --mode sodium --screen 1366x768
-tools/dev shot quick:display --set gaps=false
-tools/dev shot effect:halftone
-```
+| To see | Run |
+|---|---|
+| Your own `local.conf` and other own files, with shortcuts pressed | `tools/dev try --keys super+t,super+shift+n` |
+| A widget, with made-up readings | `tools/dev shot menu quick:power --mode neon --screen 1366x768 --set gaps=false` |
+| The panel under the pointer | `tools/dev shot bar --hover TEMP` |
+| What a narrower bar leaves out | `tools/dev shot bar --widths 1920,1680,1536,1366` |
+| A card one level down in a menu | `tools/dev shot power --keys reboot,Return` |
+| Your shortcut on the cheat sheet, which is longer than the screen | `tools/dev shot keys --own --keys notes` |
+| Notifications | `tools/dev shot notify notify:critical` |
+| How long a notification stays, by your settings | `tools/dev shot notify --own --time 15` |
+| Your own layer over a scene | `tools/dev shot scene:rain+snow --own` |
+| An effect or a layer | `tools/dev shot effect:halftone --set cell=6` |
+| A scene at a moment | `tools/dev shot scene:rain+rings --time 30 --set rings.react=1` |
+| A scene over time, in two modes, on one sheet | `tools/dev shot scene:rain --time 1,10,30 --mode sodium,neon` |
+| Anything else | `tools/dev box 'digitalis theme neon; grim $OUT/neon.png'`, or `tools/dev box probe.py` |
 
-`--set` starts the session with a setting. An effect needs no session: it's drawn on a model and on a video.
+- `try` starts in the mode you use. It says what a key you took did before, which row of a menu is lit and where each of your templates was written.
+  It takes `~/.config/APP` along for an `app` in your templates' manifest, or says why not.
+- `try` ends with 1 if a line can't be read, a key does two things or a program failed. Its picture shows your own readings, so don't commit it.
+- `box` runs in the folder you're in, which it can only read. What it writes to `$OUT` is in `~/.cache/digitalis/box` afterwards, or in the folder of `-o`.
+  A script can lie anywhere and use the rig: [Without a test](../../tests/session/README.md#without-a-test).
+- `--own` gives `shot` and `box` your own files too, such as a menu row, a panel or an effect, and starts them in the mode you use.
+- A scene or an effect whose picture isn't opaque fails, because the desktop would show white or a window behind it there.
+- Pictures are `NAME-MODE.png`, so two modes don't replace each other.
 
 Look at each picture at its full size, in two modes and on a small screen, before you call a change of the interface right.
 `tools/dev run hud` shows your own readings and networks, so never commit a picture from there.

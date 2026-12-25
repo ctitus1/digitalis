@@ -1,3 +1,4 @@
+# long, covers: widgets/osd/ lib/digitalis/display.py
 """The indicator's Super+P card (widgets/osd/osd.py) while Hyprland answers, is slow, or is silent.
 
 Every press counts, only the last choice is applied, and nothing else waits. The real card is on an

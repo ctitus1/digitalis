@@ -1,4 +1,4 @@
-/* DIGITALIS generated, mode {{mode}}. Edit templates/qt.qss in the repo.
+/* DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/qt.qss in ~/.config/digitalis/templates.
    Qt programs on Fusion in the desktop's shapes, as palette/gtk3-apps.css does for GTK 3: flat graphite,
    1 px rules, 2 px corners on controls, 3 px on cards, the accent for what is on. Fusion drew raised
    slabs, and its pages and tabs stood on the lightest grey. qt6ct sets it for a whole program, under

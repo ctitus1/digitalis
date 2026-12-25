@@ -21,7 +21,7 @@ Read the release notes of each version in between. These changes are known:
 
 1. Start the new Hyprland away from your session: `python3 tests/windows/nest.py` runs whatever `Hyprland` is in the `PATH`, with the configuration of this checkout.
    Then `hyprctl configerrors` in there lists the options it doesn't know.
-2. Run `tools/check.sh windows`, then `tools/check.sh session`. The first failures are usually renamed dispatchers.
+2. Run `tools/check windows`, then `tools/check session`. The first failures are usually renamed dispatchers.
 3. Go through [what is worked around](#what-is-worked-around). Take one out, run the tests that its record names, and try it by hand. Keep it out if nothing fails.
 4. Check the title bars. A plugin works only with the exact Hyprland it was built for. Ubuntu's packages of the two match, and `install/plugins.sh` installs them.
    With a Hyprland from elsewhere there are no title bars until someone builds the plugin for it.
@@ -45,6 +45,7 @@ This table comes from the `WORKAROUND` comments in the code. [Writing](writing.m
 | A new theme is drawn only when an app asks for another shape, so a resting pointer would keep the old colours. | hyprland&lt;0.57 | [`lib/digitalis/looks.py`](../../lib/digitalis/looks.py) | [hyprwm/Hyprland#16036](https://github.com/hyprwm/Hyprland/issues/16036) |
 | A layer that moves under a fullscreen window becomes invisible, and stays so behind a translucent one. | hyprland 0.53 | [`lib/digitalis/peek.py`](../../lib/digitalis/peek.py) | [0014](../decisions/0014-bar-over-fullscreen.md) |
 | If logind ends the session while Hyprland runs, start-hyprland crashes. | hyprland 0.53 | [`lib/digitalis/session.py`](../../lib/digitalis/session.py) | [0007](../decisions/0007-end-of-session.md) |
+| Hyprland crashes in its own exit handlers, and Ubuntu reports an "internal error" at the next login. | aquamarine 0.10 | [`lib/digitalis/session.py`](../../lib/digitalis/session.py) | [0007](../decisions/0007-end-of-session.md) |
 | An XWayland app never hears that its window is out of view, so Steam goes on drawing it. | hyprland 0.53 | [`lib/digitalis/unseen.py`](../../lib/digitalis/unseen.py) | [windows](windows.md#what-digitalis-adds) |
 | Hyprland's display backend fills the log in memory, even with logging off. | hyprland 0.53 | [`lib/digitalis/watch.py`](../../lib/digitalis/watch.py) | [architecture](architecture.md#the-sessions-watch) |
 | In calc(), a colour channel (r, g, b) on the right of a product reads as 0. | gtk 4.22 | [`palette/gtktheme.py`](../../palette/gtktheme.py) | [0034](../decisions/0034-libadwaita-accent.md) |
@@ -75,6 +76,7 @@ This table comes from the `WORKAROUND` comments in the code. [Writing](writing.m
 | Under the Vulkan renderer a full-screen pass takes the Intel GPU six times as long. | gtk 4.22 | [`widgets/wall/wall.py`](../../widgets/wall/wall.py) | [0011](../decisions/0011-gl-for-the-wallpaper.md) |
 | Hyprland resizes only by a corner, and shows the cursor for that. | hyprland 0.53 | [`widgets/zones/edges.py`](../../widgets/zones/edges.py) | [0015](../decisions/0015-edge-cursors.md) |
 | A border fades from the colour that was set last, not from the one on the screen. | hyprland 0.53 | [`widgets/zones/place.py`](../../widgets/zones/place.py) | [0028](../decisions/0028-moving-one-line.md) |
+| Asked for less than an app's smallest size, Hyprland takes it, and a frame later enlarges the window again and moves it by half of that. | hyprland 0.53 | [`widgets/zones/place.py`](../../widgets/zones/place.py) | [windows](windows.md#what-digitalis-adds) |
 | Hyprland reports no drag, and its title bar plugin keeps the release of the button to itself. | hyprland 0.53 | [`widgets/zones/zones.py`](../../widgets/zones/zones.py) | [0005](../decisions/0005-seeing-a-drag.md) |
 | Hyprland lists _NET_WM_MOVERESIZE as supported and ignores it, so an app's own move does nothing. | hyprland 0.53 | [`widgets/zones/zones.py`](../../widgets/zones/zones.py) | [0005](../decisions/0005-seeing-a-drag.md) |
 <!-- /facts -->
@@ -87,7 +89,7 @@ This table comes from the `WORKAROUND` comments in the code. [Writing](writing.m
 | [0004 The modal submap and giving the keyboard back](../decisions/0004-modal-submap.md) | Rule 1 is how layers work, so the submap stays. The rest works round Hyprland 0.53. On a new version, set `NONE` directly in `let_go()`, return 0 from `rest_s()` and empty `LEFT_BEHIND`, one at a time. Run the tests above, then try the cases of the table by hand. |
 | [0005 Seeing a drag that nobody reports](../decisions/0005-seeing-a-drag.md) | Hyprland reports the start and the end of a drag, or the plugin passes on its presses and releases. Then `watch`, `nudge` and the looks can go. |
 | [0006 Waking windows that stay suspended](../decisions/0006-waking-suspended-windows.md) | Hyprland is 0.55 or newer, which sends one state for each burst ([hyprwm/Hyprland#14227](https://github.com/hyprwm/Hyprland/issues/14227)). `thaw.py` exits at once there (`FIXED_IN`), and the session's watch doesn't start it again (`THAW_FIXED` in `lib/digitalis/watch.py`). The scroll lost after a put-away is a fault of its own: check it before `Hand` goes. |
-| [0007 How a session ends](../decisions/0007-end-of-session.md) | Hyprland destroys its windows before it unloads plugins, and `start-hyprland` survives both signals. To find out, log out of a spare session with a window open, using `hyprctl dispatch exit`, and look in `/var/crash`. The question about unsaved work stays either way. |
+| [0007 How a session ends](../decisions/0007-end-of-session.md) | Hyprland destroys its windows before it unloads plugins and exits without a crash on a real screen, and `start-hyprland` survives both signals. To find out, log out of a spare session with a window open, using `hyprctl dispatch exit`, and look in `/var/crash`. The question about unsaved work stays either way. |
 | [0008 No tearing](../decisions/0008-no-tearing.md) | The kernel accepts Hyprland's asynchronous flips on this GPU, or aquamarine frees the blob of a failed one. To find out, turn `allow_tearing` on, give one game the rule `immediate`, and compare the count in `digitalis status` before and after a minute of play. |
 | [0010 The order of a mode switch](../decisions/0010-mode-switch-order.md) | A Hyprland that can replace `hyprbars-button` by a keyword needs no reload in a switch: then `hypr_settle` only has the environment and the keyboard to look at. |
 | [0011 GL for the wallpaper](../decisions/0011-gl-for-the-wallpaper.md) | On a new GTK, start the wallpaper with `DIGITALIS_WALL_GSK=vulkan` and run `digitalis wall bench` with both. If the last pass costs the same, drop the setting. The drawing past GTK's copy is worth keeping either way. |

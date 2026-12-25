@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -280,6 +281,68 @@ def hop(addr: str, back: str | None) -> tuple[list[str], list[str]]:
     return ["keyword cursor:no_warps 1", *pre], [*post, f"keyword cursor:no_warps {int(nw)}"]
 
 
+# WORKAROUND(hyprland 0.53, docs/develop/windows.md#what-digitalis-adds): asked for less than an app's
+# smallest size, Hyprland takes it, and a frame later enlarges the window again and moves it by half of
+# that. It tells nobody the smallest size, so it shows only then. Its own resize by mouse knows it.
+def settle(addr: str, rect: tuple, back: tuple | None = None) -> None:
+    """Move a floating window back if Hyprland enlarges it to its smallest size.
+
+    `rect` is what it has just been asked to be. A window that would then leave the screen keeps its
+    right or lower edge instead. It takes up to 0.4 s, and ends as soon as something else has moved or
+    sized the window. `back` is where a window belongs that several presses of a key may have moved.
+    """
+    (rx, ry, w, h), (x, y) = rect, back or rect[:2]
+    end = time.monotonic() + 0.4
+    last = end + 2
+    while time.monotonic() < min(end, last):
+        if (clients := hj("clients")) is None:              # a busy Hyprland: ask again
+            time.sleep(0.05)
+            end += 0.05
+            continue
+        k = next((k for k in clients if k["address"] == addr), None)
+        if not k or not k["floating"]:
+            return
+        (xx, yy), (ww, hh) = k["at"], k["size"]
+        if ww > w + 1 or hh > h + 1:
+            dx, dy = max(0, ww - w) / 2, max(0, hh - h) / 2
+            if back:                                        # up to four presses, each by its half
+                ours = abs(x - xx) <= 4 * dx + 2 and abs(y - yy) <= 4 * dy + 2
+            else:
+                ours = abs(rx - dx - xx) <= 2 and abs(ry - dy - yy) <= 2
+            if not ours:
+                return
+            m = next((logical(m) for m in hj("monitors") or [] if m["id"] == k["monitor"]), None)
+            if m and x + ww > m["x"] + m["lw"]:
+                x = max(m["x"], x + w - ww)
+            if m and y + hh > m["y"] + m["lh"]:
+                y = max(m["y"], y + h - hh)
+            if [x, y] != k["at"]:
+                batch(f"dispatch movewindowpixel exact {round(x)} {round(y)},address:{addr}")
+            return
+        time.sleep(0.01)
+
+
+# Where a window was before the keys resized it, until half a second after settle().
+_kept: dict[str, list] = {}
+
+
+def resize_key(dx: int, dy: int) -> None:
+    """Resize the focused window by a step. The answer to the same request says what it was asked to be."""
+    w = next((a for a in ask(f"dispatch resizeactive {dx} {dy}", "j/activewindow") if isinstance(a, dict) and "at" in a), None)
+    if not w or not w["floating"]:
+        return
+    addr = w["address"]
+    at = _kept[addr] = [*(_kept.get(addr) or w["at"])]     # a new list, so that only the last thread drops it
+
+    def wait() -> None:
+        settle(addr, (*w["at"], *w["size"]), tuple(at))
+        time.sleep(0.5)                                     # a look that came too late: the next press repairs it
+        if _kept.get(addr) is at:
+            del _kept[addr]
+
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def float_to(addr: str, rect: tuple) -> None:
     """Float a window, if it isn't floating, and give its content this rectangle."""
     a = f"address:{addr}"
@@ -288,6 +351,7 @@ def float_to(addr: str, rect: tuple) -> None:
     # One batch, so that it glides from where it was.
     batch(*([f"dispatch setfloating {a}"] if k and not k["floating"] else []),
           f"dispatch resizewindowpixel exact {w} {h},{a}", f"dispatch movewindowpixel exact {x} {y},{a}")
+    threading.Thread(target=settle, args=(addr, rect)).start()     # not a daemon: `digitalis snap` waits for it
 
 
 HALVES = {"l": (0, 0, .5, 1), "r": (.5, 0, .5, 1), "u": (0, 0, 1, .5), "d": (0, .5, 1, .5)}

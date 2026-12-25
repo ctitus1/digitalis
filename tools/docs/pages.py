@@ -216,7 +216,9 @@ def private_names() -> list[str]:
     That is this machine's name, its owner's, and the private folders of the project.
     """
     own = (os.uname().nodename, pwd.getpwuid(os.getuid()).pw_gecos.split(",")[0])
-    return [re.escape(n) for n in own if len(n) > 4] + ["digitalis-qa", "digitalis-promo"]
+    # A computer that is called what its maker or Ubuntu's installer suggests gives nobody away.
+    common = {"ubuntu", "localhost", "laptop", "desktop", "computer", "digitalis", "hyprland"}
+    return [re.escape(n) for n in own if len(n) > 4 and n.lower() not in common] + ["digitalis-qa", "digitalis-promo"]
 
 
 def private(page: str, text: str) -> list[str]:

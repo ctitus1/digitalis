@@ -33,6 +33,84 @@ Rest on the clock. *Do not disturb* hides notifications, the critical ones too. 
 
 `Super+N` clears the ones you see, and `Super+Shift+N` brings back the last one. Left-click does what a notification offers, right-click dismisses it.
 
+## Move the notifications, or keep them longer
+
+Write what you want into `~/.config/mako/local`, then run `digitalis theme reload`:
+
+```ini
+anchor=bottom-right
+default-timeout=10000
+```
+
+- `anchor` is a corner or a side: `top-left`, `top-center`, `bottom-right`, `center` and so on. The gap to the edge follows.
+- `default-timeout` is in milliseconds, and `0` keeps them until you dismiss them. It counts for Digitalis's own as well. Critical ones always stay,
+  and an app may ask for a time of its own. Add `ignore-timeout=1`, and yours counts for those too.
+- Everything else in `man 5 mako` works too, with sections such as `[app-name=Signal]` below the rest. A colour can be a [token](../reference/colours.md#tokens),
+  as in `border-color={{primary}}`.
+
+Write `option=value`, without spaces and without a comment behind it. With a mistake in it, the whole file is left out, and `digitalis theme reload`
+names the line.
+
+## Give the clock seconds
+
+`~/.config/digitalis/bar.local.json` changes the bar. Save it, then run `digitalis bar restart`:
+
+```json
+{
+  "clock": {"time": "%H:%M:%S"}
+}
+```
+
+`time` and `date` are written as for the command `date`: `%I:%M %p` is 05:46 PM, and `"date": ""` leaves the date out. The bar makes room by itself.
+
+`after` or `before` puts a part beside another one:
+
+```json
+{
+  "battery": {"before": "bluetooth"}
+}
+```
+
+The parts also take the options of their [Waybar module](https://github.com/Alexays/Waybar/wiki), under their name in
+[`waybar-config.jsonc`](../../templates/waybar-config.jsonc). `false` hides one:
+
+```json
+{
+  "bluetooth": false,
+  "pulseaudio": {"scroll-step": 2}
+}
+```
+
+`only` hides everything but the parts it names, also what an update adds later. `*` stands for the rest of a name. This is a quiet bar, with the
+workspaces, the song, the battery and the clock:
+
+```json
+{
+  "only": ["custom/ws*", "custom/media", "battery", "clock"]
+}
+```
+
+| Part | On the bar |
+|---|---|
+| `custom/logo` | **DIGITALIS**, for the menu |
+| `custom/ws*` | The workspaces |
+| `custom/media-prev`, `custom/media-play`, `custom/media-next` | The three buttons before the song |
+| `custom/media` | The song |
+| `custom/rec`, `custom/perf` | The recording dot, and **PERF** in performance mode |
+| `custom/claude`, `custom/ollama` | **CLAUDE**, **LLM** |
+| `custom/system` | **CPU** to **GPU** |
+| `bluetooth`, `custom/net` | **BT**, **NET** |
+| `pulseaudio`, `custom/brt`, `custom/kbd`, `battery` | **VOL**, **BRT**, **KBD**, **BAT** |
+| `tray`, `group/more` | The icons of apps, and **+2** for those that don't fit |
+| `clock`, `custom/mode`, `custom/power` | The date and time, the mode, the power button |
+
+[Readings of your own](extend.md#a-reading-on-the-bar) stay without being named. The panel of a hidden part still opens with `digitalis quick`, for example
+`digitalis quick network`. Only the tray has no other place.
+
+The file may have `//` comments. If it can't be read, the bar comes as if it weren't there, and `digitalis doctor` names the line.
+
+To add something to the bar, see [readings of your own](extend.md#a-reading-on-the-bar).
+
 ## The rest
 
 | To change | Rest on | Or read |

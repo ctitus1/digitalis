@@ -14,11 +14,12 @@ root = world(display=False)
 
 
 def tails() -> list[str]:
-    """The processes still following this test's file."""
+    """The tails still following this test's file. The shell that becomes one has the same arguments for a moment."""
     found = []
     for p in Path("/proc").iterdir():
         try:
-            if p.name.isdigit() and f"{root}/run/digitalis/local.json".encode() in (p / "cmdline").read_bytes().split(b"\0"):
+            args = (p / "cmdline").read_bytes().split(b"\0") if p.name.isdigit() else [b""]
+            if args[0].endswith(b"tail") and f"{root}/run/digitalis/local.json".encode() in args:
                 found.append(p.name)
         except OSError:
             pass
@@ -27,7 +28,7 @@ def tails() -> list[str]:
 
 def command() -> str:
     text = (REPO / "templates" / "waybar-config.jsonc").read_text()
-    return json.loads('"' + re.search(r'"custom/local": \{\s*"exec": "((?:[^"\\]|\\.)*)"', text)[1] + '"')
+    return re.search(r'"custom/local": \{\s*"exec": "([^"]*)"', text)[1].replace("{{repo}}", str(REPO))
 
 
 def test_a_shell_gone_before_it_is_tied() -> None:
@@ -80,6 +81,46 @@ def test_follows_and_goes() -> None:
     for pid in left:
         os.kill(int(pid), 15)
     assert not left
+
+
+def test_it_gives_way() -> None:
+    """All three kinds are empty while "own" is in `fit`, and local.json's comes back by itself."""
+    script, run_dir = REPO / "widgets/bar/own.sh", root / "run/digitalis"
+    fit = run_dir / "ws/none/fit"
+
+    def say(*out: str) -> None:
+        fit.with_name("new").write_text(json.dumps({"width": 1366.0, "out": list(out)}) + "\n")
+        fit.with_name("new").replace(fit)
+    say()
+    (run_dir / "local.json").write_text('{"alt": "A", "text": "1"}\n')
+    p = subprocess.Popen(["sh", "-c", command()], stdout=subprocess.PIPE, text=True)
+    try:
+        assert json.loads(p.stdout.readline())["text"] == "1"
+        say("kbd", "own")
+        assert json.loads(p.stdout.readline())["text"] == ""
+        say("kbd")
+        assert json.loads(p.stdout.readline())["text"] == "1"
+        (run_dir / "local.json").unlink()
+        assert json.loads(p.stdout.readline())["text"] == ""
+    finally:
+        p.kill()
+        p.wait()
+    said = []
+    for out in ((), ("own",)):
+        say(*out)
+        said.append(subprocess.run([script, "once", "echo 'a  b' | cat"], capture_output=True, text=True).stdout)
+    assert said == ["a  b\n", ""], said
+    say()
+    p = subprocess.Popen([script, "stream", "echo 'a  b'; exec sleep 20"], stdout=subprocess.PIPE, text=True)
+    try:
+        assert p.stdout.readline() == "a  b\n"
+        say("own")
+        assert p.stdout.readline() == "\n"
+        say()
+        assert p.stdout.readline() == "a  b\n"
+    finally:
+        p.kill()
+        p.wait()
 
 
 if __name__ == "__main__":

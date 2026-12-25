@@ -1,3 +1,4 @@
+# long, covers: config/hypr/ lib/digitalis/session.py lib/digitalis/services.py lib/digitalis/residents.py lib/digitalis/watch.py widgets/common/resident.py
 """Each resident process is killed.
 
 It starts again, once, and the keyboard is never left with a dead one. The session's watch does
@@ -52,6 +53,7 @@ s.look()
 check("five PID files are lost: written again", until(lambda: all(s.ready(n) for n in LOST), 5))
 check("and they are the same ones", {n: running(*RESIDENTS[n]) for n in LOST} == was)
 
+settle()
 was = kill("waybar", "thaw", "wall", "zones", "osd", "modal", "auth", "hypridle", "mako", "overview", "hud", "quick", "snap", "menu")
 del was["mako"]                                      # the session bus starts it with the next notification
 time.sleep(0.2)
@@ -79,16 +81,16 @@ check("and opens", s.unlock())
 
 # last, because the watch waits longer each time
 for name, key in (("menu", "super+ "), ("overview", "super+Tab"), ("hud", "super+d"), ("quick", "super+a"), ("snap", "Print")):
-    check(f"{name} is up", s.open(key) and until(s.cards, 5))
+    check(f"{name} is up", s.open(key, 12) and until(s.cards, 5))
     kill(name)
     check(f"{name} killed while it has the keyboard: it is given back",
           s.modal(False) and until(lambda: s.json("activewindow").get("class") == "box.window", 1))
-check("the launcher opens again by its key", s.open("super+ "))
+check("the launcher opens again by its key", s.open("super+ ", 12))
 s.keys.press("Escape")
 s.modal(False)
 
 # What starts draws its first frame out of sight, and an open panel stays.
-check("a panel is open", s.open("super+a") and "digitalis-quick" in s.cards())
+check("a panel is open", s.open("super+a", 12) and "digitalis-quick" in s.cards())
 was = {n: running(*RESIDENTS[n]) for n in ("hud", "menu")}
 for words in ("hud restart", "menus restart"):
     s.dg_run(*words.split())
@@ -109,8 +111,23 @@ settle()
 check("the watch leaves them", not any(running(*RESIDENTS[n]) for n, _w, _k in STOPPED))
 for name, _words, key in STOPPED:
     s.keys.press(key)                                # (it starts first, so longer than s.open() waits)
-    check(f"{name} is back by its key", s.modal(True, 12) and until(s.cards, 5) and s.ready(name))
-    time.sleep(0.5)                                  # (one that has just started misses an Esc at once)
+    check(f"{name} is back by its key", s.modal(True, 12) and until(s.cards, 5) and s.has_keys() and s.ready(name))
     s.keys.press("Escape")
     check("and closes", s.modal(False))
+
+# Esc at once, when the shortcuts are the layer's already and the keys still go to the window behind.
+for name, words, key in STOPPED[:4]:
+    s.dg_run(*words.split())
+    until(lambda name=name: not running(*RESIDENTS[name]), 8)
+    s.keys.press(key)
+    s.modal(True, 12)
+    s.keys.press("Escape")
+    check(f"{name} closes by an Esc before it has the keys", s.modal(False))
+    s.open(key, 12)
+    until(lambda name=name: len(running(*RESIDENTS[name])) == 1, 5)       # not the client too, which passes the key on
+    was = running(*RESIDENTS[name])
+    s.keys.press("super+ctrl+Escape")
+    closed = until(lambda: not s.cards(), 5)
+    check(f"{name} closes by Super+Ctrl+Esc, and still runs (closed: {closed}, before {was}, now {running(*RESIDENTS[name])})",
+          closed and running(*RESIDENTS[name]) == was)
 done()

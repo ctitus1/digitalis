@@ -21,7 +21,7 @@ Hyprland runs a shortcut before a menu sees the key, so `Super+Q` with a menu op
 | Submap | When it applies | What works |
 |---|---|---|
 | `modal` | A Digitalis layer holds the keyboard | Shortcuts with the flag `u` in `binds.conf`, and what the layer takes itself |
-| `void` | There is no holder, and focus is on a window that is out of sight | The same, changes of workspace, and shortcuts that open an app |
+| `void` | There is no holder, and focus is on a window that is out of sight | The same, and every shortcut that acts on no window, from `binds.conf` and `local.conf` |
 | `locking` | From `Super+L` until the lock screen has the keyboard | Shortcuts with the flag `u` |
 | `default` | Otherwise | Normal shortcuts |
 
@@ -32,6 +32,13 @@ The submap also keeps the mouse from dragging windows and scrolling through work
 An empty scratchpad can leave focus behind when the pointer rests on the bar.
 With `input:special_fallthrough` off, focus is stale if the active, unpinned window lies outside its screen's frontmost workspace.
 In `void`, the catch-all absorbs remaining keys and posts `digitalis:modal-sync` to recheck focus.
+
+Hyprland has no shortcut in two submaps, so `sync()` copies them into `void` before it enters it, and again after a reload.
+It reads them from Hyprland, so a person's own shortcut works there too, and one that was replaced or unbound doesn't come back.
+Left out is what acts on the window with the focus: any dispatcher that isn't in `FREE`, `digitalis close`, `snap` and `equalize`, and a `hyprctl dispatch`
+of such a dispatcher. A script that closes the window in front by itself can't be told apart, and is copied.
+
+A submap that someone made in `local.conf` is left alone while nothing here needs `modal` or `void`.
 
 ## Locking and unlocking
 

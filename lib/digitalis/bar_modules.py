@@ -5,6 +5,7 @@ for the same one. A module with empty text is left out of the bar.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -12,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from .base import CURRENT, REPO, hw, usage
+from .base import CURRENT, hw, usage
 from .proc import have, running_pid
 from .state import kbd_layers, load_state
 from .palette import bar_mode
@@ -112,27 +113,64 @@ class Slot:
         return pango_gap(gap, "end" if last else "") if gap > 0.01 else ""
 
 
+# The figures of the system module, in their order: the key, the label, and the room it has at least.
+# Those that can give way alone are in READINGS too (widgets/common/tabs.py).
+SYSTEM = (("cpu", "CPU", "88%"), ("mem", "MEM", "88%"), ("temp", "TEMP", "88°"), ("igpu", "IGPU", "88%"), ("dgpu", "DGPU", "off"))
+
+
+class SystemFigures:
+    """Reads the figures of SYSTEM."""
+
+    def __init__(self) -> None:
+        from common.igpu import Meter
+        self.temp_file = hw().cpu_temp_input()       # None on a virtual machine, for example
+        self.last_cpu = self.cpu_times()
+        self.igpu = Meter()
+        self.igpu.read()
+        self.dgpu, self.dgpu_at = None, -1e9
+
+    @staticmethod
+    def cpu_times() -> tuple[int, int]:
+        v = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:]]
+        return sum(v), v[3] + v[4]
+
+    def read(self) -> dict[str, tuple[str, str]]:
+        """Return the text and the level ("", "warn", "bad" or "dim") of each figure that this computer has."""
+        now = self.cpu_times()
+        total, idle = (a - b for a, b in zip(now, self.last_cpu, strict=True))
+        self.last_cpu = now
+        cpu = round(100 * (1 - idle / total)) if total > 0 else 0
+        mi = dict((ln.split(":")[0], int(ln.split()[1])) for ln in Path("/proc/meminfo").read_text().splitlines()
+                  if ln.split(":")[0] in ("MemTotal", "MemAvailable"))
+        mem = round(100 * (1 - mi["MemAvailable"] / mi["MemTotal"]))
+        out = {"cpu": (f"{cpu}%", labels.level("cpu", cpu)), "mem": (f"{mem}%", labels.level("mem", mem))}
+        if self.temp_file:
+            with contextlib.suppress(OSError):
+                temp = round(int(self.temp_file.read_text()) / 1000)
+                out["temp"] = f"{temp}°", labels.level("temp", temp)
+        if (ig := self.igpu.read()) is not None:
+            out["igpu"] = f"{ig[0]}%", labels.level("igpu", ig[0])
+        if dgpu_reader() is not None and time.monotonic() - self.dgpu_at >= 5:
+            self.dgpu_at = time.monotonic()
+            g = wb_gpu()
+            self.dgpu = g["text"].rsplit(" ", 1)[-1], {"hot": "warn", "sleeping": "dim", "awake": "dim"}.get(g["class"], "")
+        if self.dgpu:
+            out["dgpu"] = self.dgpu
+        return out
+
+
 def wb_system() -> None:
-    """Stream CPU, MEM, TEMP, IGPU and DGPU every 2 s, as one module with one panel.
+    """Stream the figures of SYSTEM every 2 s, as one module with one panel.
 
     Each value is coloured by its own level and keeps its width (Slot). On a bar short of room,
     parts are left out (bar_fit). IGPU matters because that GPU draws the desktop, so its load is
     what shows as lag.
     """
-    sys.path.insert(0, str(REPO / "widgets"))
-    from common.igpu import Meter
+    from common.tabs import STEPS                       # late: only this module needs it
     GAP = "<span letter_spacing='16384'>\u200b</span>"      # 16 px between two readings
-    slots = {k: Slot("off" if k == "dgpu" else "88°" if k == "temp" else "88%") for k in ("cpu", "mem", "temp", "igpu", "dgpu")}
-
-    def cpu_times():
-        v = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:]]
-        return sum(v), v[3] + v[4]
-
-    tf = hw().cpu_temp_input()            # None on a virtual machine, for example
-    last_cpu = cpu_times()
-    igpu = Meter()
-    igpu.read()
-    gpu_txt, gpu_state, gpu_at = "", "dim", 0.0
+    slots = {key: Slot(least) for key, _label, least in SYSTEM}
+    figures = SystemFigures()
+    got: dict[str, tuple[str, str]] = {}
     prev = None
     col: dict = {}
     # When a mode switch or IRIDIUM rewrites the bar's colours, print the last reading in the new
@@ -160,42 +198,20 @@ def wb_system() -> None:
         # If only the room has changed, draw the same readings again.
         if not (woken and away != was and prev is not None):
             due = time.monotonic() + 2.0
-            tot, idle = cpu_times()
-            dt, di = tot - last_cpu[0], idle - last_cpu[1]
-            last_cpu = (tot, idle)
-            cpu = round(100 * (1 - di / dt)) if dt > 0 else 0
-            mi = dict((ln.split(":")[0], int(ln.split()[1])) for ln in Path("/proc/meminfo").read_text().splitlines()
-                      if ln.split(":")[0] in ("MemTotal", "MemAvailable"))
-            mem = round(100 * (1 - mi["MemAvailable"] / mi["MemTotal"]))
-            try:
-                temp = round(int(tf.read_text()) / 1000) if tf else None
-            except OSError:
-                temp = None
-            ig = igpu.read()
-            if dgpu_reader() is not None and time.monotonic() - gpu_at >= 5:
-                gpu_at = time.monotonic()
-                g = wb_gpu()
-                gpu_txt = g["text"].rsplit(" ", 1)[-1]
-                gpu_state = {"hot": "warn", "busy": "", "sleeping": "dim", "awake": "dim"}.get(g["class"], "")
+            got = figures.read()
         col = bar_colors()
 
-        def part(label, value, state=""):      # label and value share one colour
+        def part(label, value, state):         # label and value share one colour
             text = f"{wb_label(label)} {value}"
-            c = {"warn": col.get("warn"), "crit": col.get("error"), "dim": col.get("fg_dim")}.get(state)
+            c = {"warn": col.get("warn"), "bad": col.get("error"), "dim": col.get("fg_dim")}.get(state)
             return f"<span foreground='{c}'>{text}</span>" if c else text
-
-        def lvl(v, warn, crit):
-            return "crit" if v >= crit else "warn" if v >= warn else ""
-        shown = [("cpu", "CPU", f"{cpu}%", lvl(cpu, 70, 90)), ("mem", "MEM", f"{mem}%", lvl(mem, 75, 90))] if "system" not in away else []
-        if temp is not None and "temp" not in away:
-            shown.append(("temp", "TEMP", f"{temp}°", lvl(temp, 85, 92)))
-        if ig is not None and "igpu" not in away:
-            shown.append(("igpu", "IGPU", f"{ig[0]}%", lvl(ig[0], 80, 95)))
-        if gpu_txt and "dgpu" not in away:
-            shown.append(("dgpu", "DGPU" if igpu.found else "GPU", gpu_txt, gpu_state))
+        # CPU and MEM go together, as "system".
+        shown = [(key, "GPU" if key == "dgpu" and not figures.igpu.found else label, *got[key]) for key, label, _least in SYSTEM
+                 if key in got and (key if key in STEPS else "system") not in away]
         text = GAP.join(part(label, value, state) + slots[key].pad(value, last=key == shown[-1][0]) for key, label, value, state in shown)
-        worst = max([lvl(cpu, 70, 90), lvl(mem, 75, 90), lvl(temp or 0, 85, 92)], key=["", "warn", "crit"].index)
-        out = {"text": text, "class": worst or "ok", "percentage": cpu}
+        # The whole module has the class of the processor, the memory and the temperature.
+        worst = max((got[key][1] for key in ("cpu", "mem", "temp") if key in got), key=["", "warn", "bad"].index)
+        out = {"text": text, "class": {"": "ok", "bad": "crit"}.get(worst, worst), "percentage": int(got["cpu"][0][:-1])}
         if out != prev:
             try:
                 print(json.dumps(out), flush=True)

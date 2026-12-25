@@ -10,14 +10,18 @@ update and every change of mode.
 | `~/.config/hypr/local.conf` | Screens, keyboard layout, touchpad, shortcuts, window rules | When you save it |
 | `~/.config/ghostty/local` | Ghostty | `Ctrl+Shift+R` in Ghostty, or its next start |
 | `~/.config/kitty/kitty.local.conf` | kitty | Its next reload or start |
+| `~/.config/mako/local` | [Notifications](../guides/settings.md#move-the-notifications-or-keep-them-longer): where, how long, and every other option of mako | `digitalis theme reload` |
+| `~/.config/digitalis/bar.local.json` | [The bar](../guides/settings.md#give-the-clock-seconds): the clock's format, [readings of your own](../guides/extend.md#a-reading-on-the-bar), and a place, options or `false` (hidden) for its parts, or `only` those to keep | `digitalis bar restart` |
+| `~/.config/digitalis/templates/` | [Colours for more apps](../guides/theme-an-app.md), and your own versions of the built-in templates | `digitalis theme reload` |
 | `~/.zshrc.d/*.zsh`, then `~/.zshrc.local` | zsh, in the order of their names | In every new shell |
-| `~/.config/digitalis/menu.local.json` | [Rows for the Digitalis menu](../guides/extend.md#a-row-in-the-digitalis-menu) | When you open the menu |
+| `~/.config/digitalis/menu.local.json` | Rows for the [Digitalis menu](../guides/extend.md#a-row-in-the-digitalis-menu) and the [Power menu](../guides/extend.md#a-row-in-the-power-menu) | When you open the menu |
 | `$XDG_RUNTIME_DIR/digitalis/local.json` | [A reading on the bar](../guides/extend.md) | With every line your program writes |
 | `~/.config/digitalis/quick.local.py` | [A panel, or a part of one](../guides/extend.md) | When the panels start, as at login. It's Python that runs as you: only code you trust |
-| `~/.config/digitalis/wall/looks/*.glsl` | [Wallpaper effects and layers](../guides/write-an-effect.md) | When you open the wallpaper manager |
+| `~/.config/digitalis/wall/looks/*.glsl` | [Wallpapers, effects and layers](../guides/write-an-effect.md) | When you open the wallpaper manager |
 | `~/.config/digitalis/snap.json` | [Recording options](settings.md#recording). The capture toolbar keeps its CPU or GPU choice here too | When you open the toolbar |
 
-The installer creates `local.conf` if there is none. If you kept a `~/.zshrc` of your own, the two zsh places work once that file
+The installer creates `local.conf` if there is none. The others are yours to create. `digitalis doctor` names a mistake in the ones for notifications,
+the bar, templates, menus and wallpapers. If you kept a `~/.zshrc` of your own, the two zsh places work once that file
 [loads the one from Digitalis](../guides/terminal.md#set-up-zsh-and-the-prompt).
 
 Hyprland reads `local.conf` after its other files, and then what you chose for the
@@ -215,6 +219,7 @@ Only these are outside your home folder. [The installer and the uninstaller](../
 | File | What it is |
 |---|---|
 | `/etc/pam.d/digitalis-lock` | How the lock screen checks your password |
+| `/etc/sysctl.d/60-digitalis-inotify.conf` | How many inotify instances each user may have, if there were few |
 | `/etc/udev/rules.d/70-digitalis-mysticlight.rules` | Access to the keyboard's lighting |
 | `/boot/grub/themes/digitalis/*` | The boot menu's look |
 | `/etc/grub.d/05_digitalis` | Loads it |
@@ -260,11 +265,13 @@ The runtime folder is `$XDG_RUNTIME_DIR/digitalis`, or `~/.cache/digitalis/run` 
 | `*.fifo` | The same, for the menus and the volume card: one word a line, and no answer | [`residents.py`](../../lib/digitalis/residents.py) |
 | `*.log` | What each program reports | [`residents.py`](../../lib/digitalis/residents.py) |
 | `ws/*` | For each screen's bar: tabs, media buttons, brightness and hidden readings | [`tabs.py`](../../widgets/common/tabs.py) |
-| `local.json` | A reading of your own on the bar | [`bar.py`](../../lib/digitalis/bar.py) |
+| `local.json` | A reading of your own on the bar | [`own.sh`](../../widgets/bar/own.sh) |
 | `dragging` | There while a window is dragged, so that no panel opens | [`zones.py`](../../widgets/zones/zones.py) |
 | `overview` | There while the overview is open, for the same reason | [`overview.py`](../../widgets/overview/overview.py) |
 | `modal.d/*` | Which menu or panel has the keyboard | [`modal.py`](../../widgets/common/modal.py) |
 | `rendered` | Its time says when the templates were last read | [`render.py`](../../lib/digitalis/render.py) |
+| `own-commands.json` | Your commands that failed when the colours last changed, for `digitalis doctor` | [`own.py`](../../lib/digitalis/own.py) |
+| `own-bar.held` | There while the bar runs without your changes to it, because it ended twice with them | [`own_parts.py`](../../lib/digitalis/own_parts.py) |
 | `theme.queue` | The mode changes that wait for the one under way | [`state.py`](../../lib/digitalis/state.py) |
 | `brightness.saved` | The brightness from before the screen dimmed | [`brightness.py`](../../lib/digitalis/brightness.py) |
 | `brightness.woke` | When a key or the pointer last ended that | [`brightness.py`](../../lib/digitalis/brightness.py) |

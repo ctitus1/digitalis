@@ -10,25 +10,31 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "widgets" / "wall"))
 sys.path.insert(0, str(ROOT / "widgets"))
-CLIPS = Path.home() / ".local" / "share" / "digitalis" / "wall" / "media" / "videos" / "test"
-CLIP = CLIPS / "bbb_meadow_1080p60_h264.mp4"
+import _clips  # noqa: E402
 
 
 def main() -> int:
-    if not os.environ.get("WAYLAND_DISPLAY") or not CLIP.exists():
-        print("skipped: no Wayland display or no test clip")
+    with tempfile.TemporaryDirectory(prefix="dg-backends-") as d:
+        return compare(Path(d) / "colour.mp4")
+
+
+def compare(clip: Path) -> int:
+    if not os.environ.get("WAYLAND_DISPLAY") or not _clips.here():
+        print("skipped: no Wayland display or no ffmpeg")
         return 0
     os.environ["PYOPENGL_PLATFORM"] = "egl"
     import video
     os.environ.update({k: v for k, v in video.igpu_env().items() if k.startswith(("__EGL", "VK_", "LIBVA"))})
     if video.gst_va() is None:
-        print("skipped: no gst-va (gstreamer1.0-plugins-extra)")
+        print("skipped:", _clips.why_no_gst(video))
         return 0
+    _clips.make(clip, _clips.COLOUR, "1920x1080", 4.5)
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
@@ -55,7 +61,7 @@ def main() -> int:
         os.environ["DIGITALIS_WALL_VIDEO"] = backend
         video._GST = None
         src = video.VideoSource(sync=True, zero_copy=(backend == "gst"))
-        src.open({"kind": "feed", "path": str(CLIP)}, {})
+        src.open({"kind": "feed", "path": str(clip)}, {})
         assert src.backend == ("gst-va" if backend == "gst" else "ffmpeg-vaapi"), src.backend
         gl = src.gl()
         out = []
@@ -69,6 +75,7 @@ def main() -> int:
         src.close()
         return out
     gst, ff = frames("gst"), frames("ffmpeg")
+    assert all(len(set(a[::997])) > 20 for a in gst), "there is nothing in the pictures to compare"
     worst = 0.0
     for i, (a, b) in enumerate(zip(gst, ff)):
         rgb = [abs(x - y) for k, (x, y) in enumerate(zip(a[::7], b[::7])) if (k * 7) % 4 != 3]

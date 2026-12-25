@@ -25,12 +25,15 @@ def sandbox() -> Path:
     # It keeps the real desktop's paths for good, and a test would write the user's state.json.
     if "digitalis" in sys.modules:
         raise SystemExit("Call this before anything imports digitalis: it would write to the real desktop's files.")
+    fonts = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "fonts"
     root = Path(tempfile.mkdtemp(prefix="dg-core-test-"))
     atexit.register(shutil.rmtree, root, True)
     for k, d in (("HOME", "home"), ("XDG_CONFIG_HOME", "home/.config"), ("XDG_DATA_HOME", "home/.local/share"),
                  ("XDG_CACHE_HOME", "home/.cache"), ("XDG_STATE_HOME", "home/.local/state"), ("XDG_RUNTIME_DIR", "run"), ("PATH", "bin")):
         (root / d).mkdir(parents=True, exist_ok=True)
         os.environ[k] = str(root / d)
+    (root / "home/.local/share/fonts").mkdir()       # widths are measured with the installed ones
+    (root / "home/.local/share/fonts/real").symlink_to(fonts)
     for k in ("HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
               "DIGITALIS_CURSOR_DIR", "DIGITALIS_ICON_DIR", "DIGITALIS_SESSION"):
         os.environ.pop(k, None)
@@ -50,6 +53,8 @@ def digitalis():
     dg.spawned, dg.notes = spawned, notes
     dg.spawn = lambda *cmd, **k: spawned.append(cmd) or True
     dg.notify = lambda title, body="", **k: notes.append(title)
+    # Here it would say True, and most tests are about a running desktop.
+    dg.elsewhere = lambda: False
     dg.pids_named = lambda *names: {n: [] for n in names}
     dg.pids_of = lambda name: []
     # A lock ends the lock screens that it finds left over, the desktop's own too.

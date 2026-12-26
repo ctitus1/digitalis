@@ -5,6 +5,17 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-26
+
+**Updating from 0.3.0**
+
+Run `digitalis update`. In GNOME that puts the buttons right at once, and in Hyprland when you log out.
+
+### Fixed
+
+- GNOME's windows keep their minimise and maximise buttons. The installer took them away, `install/plugins.sh` the close button too, and the uninstaller
+  didn't put them all back. If you've uninstalled Digitalis already, this does: `gsettings reset org.gnome.desktop.wm.preferences button-layout`
+
 ## [0.3.0] - 2026-12-24
 
 **Updating from 0.2.1**

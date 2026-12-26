@@ -318,6 +318,11 @@ by = "install/install.sh"
 about = "What the installation changed: GNOME's settings before, packages, services, bookmarks. The uninstaller reads it"
 [[file]]
 place = "kept"
+path = "~/.local/state/digitalis/window-buttons"
+by = "lib/digitalis/looks.py"
+about = "GNOME's layout of the window buttons, while a Hyprland session has set another"
+[[file]]
+place = "kept"
 path = "~/.local/state/digitalis/menu.json"
 by = "widgets/menu/menu.py"
 about = "How often you start which app, and your last emoji"

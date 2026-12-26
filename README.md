@@ -8,7 +8,7 @@ Digitalis sets up Hyprland with a bar, menus, a window overview, a lock screen a
 you choose between the two when you log in.
 
 [Install](#-install) · [Requirements](#-requirements) · [Your first day](docs/start/first-day.md) · [All features](docs/start/features.md) ·
-[Docs](docs/README.md) · [v0.3.0](CHANGELOG.md)
+[Docs](docs/README.md) · [v0.3.1](CHANGELOG.md)
 
 <p align="center">
   <a href="https://github.com/ctitus1/digitalis/releases/download/v0.2.1/digitalis-film-1080p.mp4"><img src="docs/images/film.webp" alt="Watch the film: a laptop with an orange keyboard, its own wireframe turning on the screen" width="100%"></a>

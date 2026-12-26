@@ -163,6 +163,9 @@ def apply_fonts() -> None:
 BUTTONS_KEY = ("org.gnome.desktop.wm.preferences", "button-layout")
 BUTTONS_NONE = "appmenu:"                           # no buttons in the app's own header bar
 BUTTONS_STOCK = ("appmenu:close", ":close", "close:", ":minimize,maximize,close", "close,minimize,maximize:")
+BUTTONS_OURS = (BUTTONS_NONE, BUTTONS_STOCK[0])
+# The user's own layout, or "(default)", while a Hyprland session has set another. install.sh and uninstall.sh use it too.
+BUTTONS_KEPT = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "digitalis/window-buttons"
 
 
 def title_bars_on() -> bool:
@@ -179,14 +182,42 @@ def apply_window_buttons() -> None:
 
     Apps that draw a header bar, such as Files, would show a second one right under the title
     bar's. GTK apps follow the setting while they run. Without title bars, the button comes back.
+    GNOME's windows have only the buttons that this setting names, so it changes for Hyprland alone.
     """
+    if not in_hyprland():
+        give_buttons_back()
+        return
     if not have("gsettings"):
         return
     r = sh("gsettings", "get", *BUTTONS_KEY, capture=True)
     now = r.stdout.strip().strip("'") if r and r.returncode == 0 else ""
     want = BUTTONS_NONE if title_bars_on() else BUTTONS_STOCK[0]
     if now != want and now in (BUTTONS_NONE, *BUTTONS_STOCK):
+        if now not in BUTTONS_OURS or not BUTTONS_KEPT.exists():
+            r = sh("dconf", "read", f"/{'/'.join(BUTTONS_KEY).replace('.', '/')}", capture=True)
+            if not r or r.returncode:
+                return
+            try:
+                write_atomic(BUTTONS_KEPT, (r.stdout.strip() or "(default)") + "\n")
+            except OSError:
+                return                                  # without a note of theirs, theirs stays
         spawn("gsettings", "set", *BUTTONS_KEY, want)
+
+
+def give_buttons_back() -> None:
+    """Set the button layout that the user had before a Hyprland session changed it, unless they have changed it since."""
+    try:
+        theirs = BUTTONS_KEPT.read_text().strip()
+    except OSError:
+        return
+    r = sh("gsettings", "get", *BUTTONS_KEY, capture=True)
+    if not r or r.returncode:
+        return
+    if r.stdout.strip().strip("'") in BUTTONS_OURS:
+        r = sh("gsettings", *(("reset", *BUTTONS_KEY) if theirs == "(default)" else ("set", *BUTTONS_KEY, theirs)))
+        if not r or r.returncode:
+            return
+    BUTTONS_KEPT.unlink(missing_ok=True)
 
 
 def cursor_theme_name() -> str:

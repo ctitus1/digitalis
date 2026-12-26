@@ -53,6 +53,7 @@ desktop runs, change these through the menus or the [commands](commands.md), not
 | `~/.local/share/digitalis/wall/library.json` | The wallpaper library's index, with the files it's to ignore |
 | `~/.local/share/digitalis/wall/media/*` | The library's copies, in `videos` and `models`, and what you put there yourself |
 | `~/.local/state/digitalis/install.state` | What the installation changed: GNOME's settings before, packages, services, bookmarks. The uninstaller reads it |
+| `~/.local/state/digitalis/window-buttons` | GNOME's layout of the window buttons, while a Hyprland session has set another |
 | `~/.local/state/digitalis/menu.json` | How often you start which app, and your last emoji |
 | `~/.local/state/digitalis/claude-usage.json` | The last reading of your Claude limits |
 | `~/.local/state/digitalis/claude-refresh-off` | The version of Claude Code that can't report them by itself |

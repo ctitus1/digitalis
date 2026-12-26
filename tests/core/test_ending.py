@@ -76,6 +76,31 @@ def test_a_logout_never_guesses() -> None:
     assert d["stopped"], d
 
 
+def test_gnome_gets_its_window_buttons_back() -> None:
+    """GNOME reads the same button layout, and with title bars here its windows would have none."""
+    kept = sys.modules["digitalis.looks"].BUTTONS_KEPT
+    is_set = [""]
+
+    def sh(*cmd, **_):
+        if cmd[1] in ("set", "reset"):
+            is_set[0] = cmd[4].strip("'") if cmd[1] == "set" else ""
+        said = is_set[0] and f"'{is_set[0]}'" if cmd[0] == "dconf" else f"'{is_set[0] or ':minimize,maximize,close'}'"
+        return subprocess.CompletedProcess(cmd, 0, said + "\n", "")
+    for own in ("", "close,minimize,maximize:", "appmenu:close", "appmenu:", "appmenu:minimize,close"):
+        is_set[0] = own
+        for bars, here in ((False, "appmenu:close"), (True, "appmenu:")):
+            with patched(have=lambda _: True, sh=sh, spawn=sh, title_bars_on=lambda bars=bars: bars):
+                with patched(in_hyprland=lambda: False):
+                    dg.apply_window_buttons()
+                    assert is_set == [own], (own, is_set)
+                with patched(in_hyprland=lambda: True):
+                    dg.apply_window_buttons()
+                    dg.apply_window_buttons()
+                    assert is_set == [own if own == "appmenu:minimize,close" else here], (own, is_set)
+                dg.give_buttons_back()
+                assert is_set == [own] and not kept.exists(), (own, is_set)
+
+
 def test_what_runs_first_decides() -> None:
     """`session end HOW -- COMMAND`: until it has worked nothing closes, and it can't wait for ever."""
     session = sys.modules["digitalis.session"]

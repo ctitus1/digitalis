@@ -20,7 +20,7 @@ from .hypr import dispatch, hypr_alive, hypr_ipc, hyprctl, hyprland_version, win
 from .state import DRIFT_MODE, load_state, state_change, theme_lock
 from .gpu import app_gpu_env
 from .residents import service
-from .looks import apply_font_rendering
+from .looks import apply_font_rendering, give_buttons_back
 from .render import render_all
 from .switch import drift_start
 from .bar import bar_restart, bar_strays
@@ -269,6 +269,7 @@ def session_end(how: str, first: list[str] | None = None, into: str = "") -> Non
         say(f"{' '.join(cmd)} in {SESSION_END_MARGIN} s at the latest")
     say("stopping the session's daemons")
     stop_residents()
+    give_buttons_back()
     sh("systemctl", "--user", "stop", *(f"xdg-desktop-portal{x}.service" for x in ("", "-hyprland", "-gtk", "-gnome")), timeout=5)
     # They outlive the session. In the next one, GNOME's too, each app would wait 25 s for every answer.
     # The next login's units would also get these variables, and the portal would start against a dead socket.

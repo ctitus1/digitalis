@@ -83,7 +83,7 @@ for name in ("gsettings", "dconf"):
     put(shims / name, SETTINGS, 0o755)
 STOCK = {"color-scheme": "default", "gtk-theme": "Yaru", "icon-theme": "Yaru", "cursor-theme": "Yaru", "font-name": "Ubuntu Sans 11",
          "document-font-name": "Ubuntu Sans 11", "monospace-font-name": "Ubuntu Sans Mono 13", "font-rendering": "automatic",
-         "accent-color": "blue", "button-layout": "appmenu:close"}
+         "accent-color": "blue", "button-layout": ":minimize,maximize,close"}
 for k, v in STOCK.items():
     put(tmp / "gs" / k, f"'{v}'")
     put(tmp / "gs-stock" / k, f"'{v}'")
@@ -169,6 +169,7 @@ check("the links are the repo's", all((home / p).resolve().is_relative_to(repo) 
       (".config/hypr/hyprland.conf", ".config/hypr/scripts", ".local/bin/digitalis", ".config/systemd/user/xdg-desktop-portal-gnome.service")))
 check("GNOME's settings are ours", setting("font-name").startswith("Inter ") and setting("color-scheme") == "prefer-dark"
       and setting("cursor-theme") == "Digitalis-Cursor" and setting("accent-color") != "blue")
+check("but its windows keep their buttons", setting("button-layout") == STOCK["button-layout"], setting("button-layout"))
 check("nothing is written through a link that leads nowhere", not (home / "dotfiles/not-yet.conf").exists())
 record = (home / ".local/state/digitalis/install.state").read_text()
 check("and as they were in the record: a value of yours, or that there was none", " icon-theme 'Papirus'\n" in record
@@ -193,7 +194,14 @@ put(repo / "install/install.sh", script.replace("PAM_LOCK=/etc/pam.d/digitalis-l
     0o755)
 put(tmp / "now", "1024\n")
 (tmp / "root.log").unlink(missing_ok=True)
+state = home / ".local/state/digitalis/install.state"
+state.write_text("".join(x for x in state.read_text().splitlines(True) if not x.startswith("buttons ")))
+(tmp / "gs/button-layout").write_text("'appmenu:close'")               # as 0.3.0 leaves them
 r = run("install.sh", "--update")
+check("an update from 0.3.0 gives GNOME's windows their buttons back", setting("button-layout") == STOCK["button-layout"], setting("button-layout"))
+(tmp / "gs/button-layout").write_text("'appmenu:close'")               # your own choice, after it
+run("install.sh", "--update")
+check("and only once", setting("button-layout") == "appmenu:close", setting("button-layout"))
 check("an update needs no password when nothing is missing", r.returncode == 0 and not (tmp / "root.log").exists() and "Log out" not in r.stdout, r.stdout, r.stderr[-300:])
 r = run("install.sh", "--update", "--dry-run")
 check("and its dry run says so", r.returncode == 0 and "Everything it needs is here" in r.stdout and "apt" not in r.stdout, r.stdout)
@@ -212,6 +220,7 @@ aside = list((home / ".config/hypr").glob("plugins.conf.pre-digitalis.*"))
 check("title bars keep plugins of your own aside", r.returncode == 0 and [f.read_text() for f in aside] == ["plugin = /mine.so\n"], r.stderr[-300:])
 
 # ── and out ──
+put(state.with_name("window-buttons"), "'close:'\n")                    # as a session that crashed leaves it
 # the keyboard's rule is there, and its password prompt cancelled: the rest is done, and the record
 # stays for the next run
 put(tmp / "root/etc/udev/rules.d/70-digitalis-mysticlight.rules", "")
@@ -234,6 +243,7 @@ KEPT = (".config/btop/btop.conf", ".config/hypr/local.conf", ".config/digitalis/
 check("and nothing of ours is left but what it says it leaves", not [k for k in after if k not in before and not k.startswith(KEPT)],
       [k for k in after if k not in before and not k.startswith(KEPT)])
 check("GNOME's settings too", setting("gtk-theme") == "Yaru" and setting("icon-theme") == "Papirus" and setting("font-name") == "Cantarell 13")
+check("and the buttons on GNOME's windows", setting("button-layout") == "close:", setting("button-layout"))
 check("and the accent", setting("accent-color") == "blue", setting("accent-color"))
 check("a cursor of yours stays", setting("cursor-theme") == "Mine")
 
@@ -249,10 +259,12 @@ r = run("install.sh", "--yes")
 check("it installs there", r.returncode == 0 and (home / ".config/hypr/hyprland.conf").resolve().is_relative_to(repo), r.stderr[-600:])
 r = run("plugins.sh", HYPRLAND_INSTANCE_SIGNATURE="none")
 check("title bars aren't written into your own file", r.returncode == 0 and (home / "dotfiles/plugins.conf").read_text() == "", r.stderr[-300:])
+(tmp / "gs/button-layout").write_text("'appmenu:close'")
 r = run("uninstall.sh", "--yes")
 after = files()
 check("and out of there", r.returncode == 0 and {k: after.get(k) for k in before} == before, r.stderr[-600:],
       [k for k in before if after.get(k) != before[k]])
+check("a button layout of yours stays, even if Hyprland's is the same", setting("button-layout") == "appmenu:close", setting("button-layout"))
 check("nothing of ours left in it", not [k for k in after if "pre-digitalis" in k or after[k].startswith("-> ") and str(repo) in after[k]],
       [k for k in after if k not in before])
 

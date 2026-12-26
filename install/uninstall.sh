@@ -134,6 +134,7 @@ boot_installed() {
   done
   return 1
 }
+noted() { [[ -f "$STATE" ]] && grep -q -- "^$1 " "$STATE"; }
 recorded() { [[ -f "$STATE" ]] || return 0; sed -n "s/^$1 //p" "$STATE"; }
 units_to_enable() {
   local u
@@ -293,7 +294,7 @@ ours_value() {
     *" font-name"|*" document-font-name") [[ "$v" =~ ^Inter\ [0-9]+$ ]] ;;
     *" monospace-font-name") [[ "$v" =~ ^JetBrainsMono\ Nerd\ Font\ [0-9]+$ ]] ;;
     *" font-rendering") [[ "$v" == manual ]] ;;
-    *" button-layout") [[ "$v" == appmenu: ]] ;;
+    *" button-layout") [[ "$v" == appmenu: || "$v" == appmenu:close ]] ;;
     *" color-scheme") [[ "$v" == prefer-dark ]] ;;
     *" style-scheme"|*" scheme") [[ "$v" == digitalis ]] ;;
     *" accent-color") [[ -n "$accent" && "$v" == "$accent" ]] ;;
@@ -312,10 +313,15 @@ if command -v gsettings >/dev/null; then
     now="$(gsettings get "$schema" "$key" 2>/dev/null)" || continue
     ours_value "$k" "$now" || continue                  # changed since: yours, left alone
     was="$(recorded "gsetting $k" | head -n1)"
-    [[ "$k" == *" accent-color" && "$was" == "$now" ]] && continue      # the same one as yours
+    if [[ "$k" == *" button-layout" ]]; then
+      # 0.3.0 and earlier left it set. Since then only a Hyprland session sets it, and keeps yours in this file meanwhile.
+      if [[ -s "$STATE_DIR/window-buttons" ]]; then was="$(<"$STATE_DIR/window-buttons")"
+      elif noted "buttons apart"; then continue; fi
+    fi
+    [[ "$k" == *" accent-color" || "$k" == *" button-layout" ]] && [[ "$was" == "$now" ]] && continue      # the same one as yours
     if [[ "$was" == "(default)" ]]; then
       verb=(reset "$schema" "$key") what="the default"
-    elif [[ -n "$was" && "$was" != "$now" ]] && ! ours_value "$k" "$was"; then
+    elif [[ -n "$was" && "$was" != "$now" ]] && { [[ "$k" == *" button-layout" ]] || ! ours_value "$k" "$was"; }; then
       verb=(set "$schema" "$key" "$was") what="$was"
     else
       # Dark mode stays unless another value was recorded, because it is GNOME's own setting too.
@@ -408,7 +414,7 @@ fi
 mapfile -t pk < <(recorded package)
 # Keep the record while something isn't undone, because the next run needs it.
 # The packages stay in it: a second run, or one after a second install, names them again.
-((!DRY && !undone)) && rm -f -- "$(dirname "$STATE")/install.log"
+((!DRY && !undone)) && rm -f -- "$STATE_DIR/install.log" "$STATE_DIR/window-buttons"
 if ((!DRY && !undone)) && [[ -f "$STATE" ]]; then
   if ((${#pk[@]})); then printf 'package %s\n' "${pk[@]}" >"$STATE"; else rm -f -- "$STATE"; fi
 fi

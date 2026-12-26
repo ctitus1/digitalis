@@ -346,6 +346,16 @@ if command -v gsettings >/dev/null; then
     note "gsetting $k $v"
     new=1
   done
+  # Up to 0.3.0, Digitalis changed the buttons of GNOME's windows too. Once, have `digitalis apply` (link.sh, below) or the end of
+  # the Hyprland session give back what was written down.
+  k="org.gnome.desktop.wm.preferences button-layout"
+  if ((had && !DRY)) && ! noted "buttons apart"; then
+    # shellcheck disable=SC2086 # schema and key: two words
+    case "$(XDG_CURRENT_DESKTOP=ubuntu:GNOME gsettings get $k 2>/dev/null)" in
+      "'appmenu:'"|"'appmenu:close'") sed -n "s/^gsetting $k //p" "$STATE" | head -n1 >"$(dirname "$STATE")/window-buttons" ;;
+    esac
+  fi
+  note "buttons apart since 0.3.1"
 fi
 where="${STATE/#$HOME/\~}, for the uninstaller"
 if ((new && DRY)); then echo "  Would write them down in $where"

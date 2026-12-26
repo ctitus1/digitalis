@@ -21,9 +21,9 @@ The files it generates are written again at every change of mode, so keep your o
 
 ## Settings you share with GNOME
 
-Fonts, font rendering, dark style, accent colour, GTK theme, icons, pointer and title bar buttons belong to your account, not to one desktop, so GNOME
-shows the change too. The installer writes the old values down before it touches them, and keeps the first value it finds. They're in
-`~/.local/state/digitalis/install.state`.
+Fonts, font rendering, dark style, accent colour, GTK theme, icons and pointer belong to your account, not to one desktop, so GNOME
+shows the change too. The layout of the window buttons is shared as well, but GNOME gets its own back when you log out of Hyprland. The installer
+writes the old values down before it touches them, and keeps the first value it finds. They're in `~/.local/state/digitalis/install.state`.
 
 It also bookmarks the screenshot and recording folders in Files, and has GNOME's default apps open your files under Hyprland as well. Apps you've
 chosen yourself come before those.

@@ -91,7 +91,8 @@ check("and notifications", until(cards, 3) and cards()[0][0] < 1000)
 MAKO_LOCAL.write_text("anchor=bottom-right\nanchr=top\n")
 check("a mistake is named with its line", f"{MAKO_LOCAL}, line 2" in dg("theme", "reload"))
 subprocess.run(["notify-send", "Still there"], check=False)
-check("and notifications still come, where they always did", until(cards, 3) and cards()[0][1] < 200)
+# The one before may be up yet, in the other corner.
+check("and notifications still come, where they always did", until(lambda: any(right > 1000 and low < 300 for right, low in cards()), 10))
 
 (OWN / "waybar-style.css").write_text("/* DIGITALIS */ window#waybar { nonsense")
 pid = running("waybar")

@@ -31,18 +31,21 @@ case "$*" in
     close)                         # Super+Q: the window is asked to close at once (hyprctl: 2 ms, where
                                    # Python takes 26). digitalis then follows it and quits a program
                                    # that stays in the tray (lib/digitalis/closing.py).
-        w=$(hyprctl activewindow 2>/dev/null)
-        a=$(printf '%s\n' "$w" | sed -n '1s/^Window \([0-9a-f]\{1,\}\) -> .*/\1/p')
+        # As JSON, where a line break in a title is written \n: in the plain answer, the lines of a
+        # title look like Hyprland's own, and an app in a sandbox could have a command run here.
+        w=$(hyprctl -j activewindow 2>/dev/null)
+        of() { printf '%s\n' "$w" | sed -n "s/^[[:space:]]*\"$1\": $2,\{0,1\}\$/\1/p"; }
+        a=$(of address '"0x\([0-9a-f]\{1,\}\)"')
         [ -n "$a" ] || exit 0
-        p=$(printf '%s\n' "$w" | sed -n 's/^[[:space:]]*pid: \([0-9]\{1,\}\)$/\1/p')
-        c=$(printf '%s\n' "$w" | sed -n 's/^[[:space:]]*class: //p' | head -n 1)
+        p=$(of pid '\([0-9]\{1,\}\)')
+        c=$(of class '"\(.*\)"')
         case $c in
             steam)                 # Steam empties a window it is asked to close and keeps it up for
                                    # 0.2 to 2 s, as a hollow frame. So it is hidden with the request
                                    # (CLOSE_HIDE in lib/digitalis/closing.py). If it is still there
                                    # later, it is shown again.
-                back=$(printf '%s\n' "$w" | sed -n 's/^[[:space:]]*workspace: \(-\{0,1\}[0-9]\{1,\}\) (\(.*\))$/\1 \2/p')
-                case $back in -*) back=${back#* } ;; *) back=${back%% *} ;; esac
+                back=$(of id '\(-\{0,1\}[0-9]\{1,\}\)')      # its workspace
+                case $back in -*) back=$(of name '"\(.*\)"') ;; esac
                 hyprctl --batch "dispatch closewindow address:0x$a ; dispatch movetoworkspacesilent special:digitalis-closing,address:0x$a" >/dev/null 2>&1
                 exec "$HOME/.local/bin/digitalis" close --after "0x$a" "${p:-0}" "$c" "$back" ;;
         esac

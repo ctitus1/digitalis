@@ -11,6 +11,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 Run `digitalis update`. In GNOME that puts the buttons right at once, and in Hyprland when you log out.
 
+### Security
+
+- A window's title could run a command when you closed the window with `Super+Q`. An app that is shut in, as a Flatpak is, could get out that way.
+
 ### Fixed
 
 - GNOME's windows keep their minimise and maximise buttons. The installer took them away, `install/plugins.sh` the close button too, and the uninstaller

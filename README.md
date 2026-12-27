@@ -8,7 +8,7 @@ Digitalis sets up Hyprland with a bar, menus, a window overview, a lock screen a
 you choose between the two when you log in.
 
 [Install](#-install) · [Requirements](#-requirements) · [Your first day](docs/start/first-day.md) · [All features](docs/start/features.md) ·
-[Docs](docs/README.md) · [v0.3.1](CHANGELOG.md)
+[Docs](docs/README.md) · [v0.4.0](CHANGELOG.md)
 
 <p align="center">
   <a href="https://github.com/ctitus1/digitalis/releases/download/v0.2.1/digitalis-film-1080p.mp4"><img src="docs/images/film.webp" alt="Watch the film: a laptop with an orange keyboard, its own wireframe turning on the screen" width="100%"></a>
@@ -70,11 +70,12 @@ The city and the highway come in two versions. **LiDAR** shows only what a car's
 ### Your own videos and 3D models
 
 <p align="center">
-  <img src="docs/images/manager.avif" alt="In the wallpaper manager a click on a scene changes the desktop at once. Then a video of sea nettles is picked, and two effects are tried on it" width="100%">
+  <img src="docs/images/carry.avif" alt="A video is dragged out of Files, through the overview to workspace 2, and dropped on the wallpaper manager. The desktop becomes that video, then an effect draws its outlines" width="100%">
 </p>
 
 **Super+Alt+W** opens the wallpaper manager. Drop a video or a 3D model on it and it becomes your wallpaper as soon as it's ready. Then pick an effect
-and adjust its sliders.
+and adjust its sliders. If the file is on another workspace, drag it out of Files, press **Super+Tab**, and rest on the workspace you want: you go there
+with the file still in hand.
 
 <p align="center">
   <img src="docs/images/effects.avif" alt="Nine moving pictures: one video of sea nettles drawn in six effects, among them falling characters, cells and contour lines, and a teapot in three" width="100%">
@@ -100,8 +101,18 @@ lights up before you let go. To fill a half, third or quarter of the screen, dro
   <img src="docs/images/workspaces.avif" alt="A window is moved to workspace 2. The overview opens, the window is dragged back to workspace 1, and a terminal slides over the work and away again" width="100%">
 </p>
 
-**Super+Alt+2** moves a window to workspace 2 and takes you there. **Super+Tab** opens the overview, where you can drag windows from one workspace to another, or type
-to search them all. **Super+S** shows and hides the scratchpad, for windows you want within reach on every workspace.
+**Super+Alt+2** moves a window to workspace 2 and takes you there. **Super+Tab** opens the overview, where you can drag windows to another workspace,
+to another screen or to the scratchpad, or type to search them all. **Super+S** shows and hides the scratchpad, for windows you want within reach on
+every workspace.
+
+## ◢ THE LAUNCHER
+
+<p align="center">
+  <img src="docs/images/launcher.avif" alt="In the launcher, “15% of 80” gives 12, “how do i take a screenshot” lists the shortcuts for it, and “circuit” changes the wallpaper" width="100%">
+</p>
+
+Tap **Super** and type. Besides apps, the launcher finds files, settings, wallpapers and every shortcut, and it works out sums. You can ask in your own
+words: `how do I take a screenshot` lists the keys for it. **Enter** does what the row says.
 
 ## ◢ THE BAR
 
@@ -116,8 +127,8 @@ can turn the sound down without losing your place.
   <img src="docs/images/panels.webp" alt="Four panels: Bluetooth devices, power profile and lock times, sound with a slider for each app, and Wi-Fi networks" width="80%">
 </p>
 
-The <!--n:panels-->10<!--/n--> [panels](docs/reference/panels.md#the-panels) hold the everyday settings: sound for each app, Wi-Fi, Bluetooth, power,
-brightness, mode, wallpaper and keyboard lighting. **Super+Z** shows the bar over a fullscreen game.
+The <!--n:panels-->11<!--/n--> [panels](docs/reference/panels.md#the-panels) hold the everyday settings: sound for each app, Wi-Fi, Bluetooth, power,
+brightness, night light, mode, wallpaper, screens and keyboard lighting. **Super+Z** shows the bar over a fullscreen game.
 
 If you use Claude Code, the bar can show how much of your weekly limit you have used, and a workspace's tab shows when Claude is waiting for you.
 
@@ -152,13 +163,16 @@ the keyboard's flash memory. The picture is a drawing that uses the colours the 
 
 <table>
 <tr>
-<td width="33%"><img src="docs/images/menus.webp" alt="The cheat sheet searched for “window”, each action with its keys"><br><b>Super+/</b> searches every shortcut. Enter runs the one you pick.</td>
-<td width="33%"><img src="docs/images/console.webp" alt="The system console: processor load by core, graphics card asleep, and the song with its spectrum"><br><b>Super+D</b> shows processor, memory, graphics and sound.</td>
-<td width="33%"><img src="docs/images/capture.webp" alt="A frozen screen with an area selected, and the capture toolbar below it"><br><b>Print Screen</b> takes screenshots and records the screen.</td>
+<td width="50%"><img src="docs/images/screens.webp" alt="The Screens window: a laptop's screen, a wide one beside it and one that stands on end, with the settings of the wide one below"><br>The screen icon on the bar opens <b>Screens</b>. Drag your screens into place, and set the scale and rotation of each.</td>
+<td width="50%"><img src="docs/images/capture.webp" alt="A frozen screen with an area selected. A line in it is boxed, an arrow points there from the words “now 2.1 m”, and a password is blacked out"><br><b>Print Screen</b> takes screenshots, with arrows, words and black bars, and records the screen.</td>
+</tr>
+<tr>
+<td><img src="docs/images/clipboard.webp" alt="The clipboard history: one entry kept at the top, then copied text and pictures"><br><b>Super+V</b> pastes what you copied earlier, text or pictures. Pin what you need often.</td>
+<td><img src="docs/images/console.webp" alt="The system console: processor load by core, and the song with its spectrum"><br><b>Super+D</b> shows processor, memory, graphics and sound.</td>
 </tr>
 </table>
 
-[All features](docs/start/features.md), one line each, with their keys.
+**Super+/** searches every shortcut, and **Enter** runs the one you pick. [All features](docs/start/features.md), one line each, with their keys.
 
 ## ◢ REQUIREMENTS
 

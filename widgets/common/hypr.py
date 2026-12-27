@@ -4,6 +4,7 @@
     hypr.get("clients")                           a JSON answer, or None
     hypr.ask("j/monitors", "dispatch ...")        several in one round trip: the JSON answers
     hypr.answers("monitors", "clients")           the same: all of them, or an exception
+    hypr.answered("monitors", wanted=...)         the same for a key: once Hyprland answers, however busy it is
     hypr.options("general:gaps_in", ...)          options, as `getoption` gives them
     hypr.follow(saw)                              saw(line) for each event, on a thread, for good
 
@@ -13,12 +14,15 @@ docs/develop/windows.md#talk-to-hyprland has its limits.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import queue
 import select
 import socket
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 
@@ -129,6 +133,33 @@ def answers(*what: str, timeout: float = 1.0) -> list:
     return got
 
 
+def answered(*what: str, wanted: Callable[[], bool] = lambda: True) -> list | None:
+    """Return what answers() does, once Hyprland gives it. Call it on a worker.
+
+    For what a key opens. On a busy GPU, Hyprland can stand still for longer than the timeout of a
+    request, and a key that takes no answer for "nothing there" opens nothing.
+
+    Returns None once wanted() is false, if this Hyprland has ended, or for an answer that
+    can't be read.
+    """
+    while wanted():
+        try:
+            return answers(*what)
+        except OSError:
+            if gone():
+                return None
+            time.sleep(0.05)
+        except ValueError as e:
+            print(f"hyprland: {', '.join(what)}: {e!r}", file=sys.stderr, flush=True)
+            return None
+    return None
+
+
+def dark(mons: list[dict]) -> bool:
+    """Return whether every screen is off. Without screens, or an answer, nothing is said to be."""
+    return isinstance(mons, list) and bool(mons) and all(not m.get("dpmsStatus", True) for m in mons)
+
+
 def options(*names: str, timeout: float = 1.0) -> list[dict]:
     """Return options as `getoption` gives them, such as {"int": 4}, in one round trip.
 
@@ -210,8 +241,28 @@ class Events:
         self.sock.close()
 
 
-def follow(saw, again=None, name: str = "events") -> None:
+class Jobs:
+    """Work that other threads hand to the one in follow(), so that what it keeps needs no lock."""
+
+    def __init__(self) -> None:
+        self.todo: queue.SimpleQueue = queue.SimpleQueue()
+        self.bell = os.eventfd(0, os.EFD_NONBLOCK | os.EFD_CLOEXEC)
+
+    def add(self, fn: Callable[[], object]) -> None:
+        self.todo.put(fn)
+        os.eventfd_write(self.bell, 1)
+
+    def run(self, name: str) -> None:
+        with contextlib.suppress(BlockingIOError):
+            os.eventfd_read(self.bell)
+        while not self.todo.empty():
+            _safely(name, self.todo.get())
+
+
+def follow(saw, again=None, name: str = "events", jobs: Jobs | None = None) -> None:
     """Call saw(line) for every event while that Hyprland runs. This is the whole work of a thread.
+
+    It also does the `jobs`, before the events that came meanwhile.
 
     Hyprland never waits for a reader, and drops one that falls behind by its socket's buffer and
     64 events (EventManager.cpp, postEvent). So a connection that ends is made again. Then again()
@@ -231,7 +282,10 @@ def follow(saw, again=None, name: str = "events") -> None:
             if dropped and again is not None:
                 _safely(name, again)
             while True:
-                for ln in ev.lines():
+                lines = ev.lines(also=(jobs.bell,) if jobs else ())
+                if jobs:
+                    jobs.run(name)
+                for ln in lines:
                     _safely(name, saw, ln)
                 pause = 0.1
         except OSError:

@@ -6,7 +6,7 @@ One script puts Digitalis beside GNOME. You look at its list first, let it run, 
 
 - **Ubuntu <!--n:ubuntu-->26.04<!--/n--> on a 64-bit PC**, with the Hyprland <!--n:hyprland-->0.53<!--/n--> that Ubuntu ships. Newer ones change
   things that Digitalis depends on: [supported versions](../reference/hardware.md#supported-versions).
-- **An account that may use `sudo`**, and a network for the packages and fonts.
+- **An account that may use `sudo`**, for the first installation on a computer, and a network for the packages and fonts.
 - **Any graphics card.** One is enough, and a desktop PC will do as well as a laptop.
 
 Steam, Ollama, Claude Code and [a keyboard that can be lit](../guides/keyboard-lights.md) are optional. What you don't have doesn't show up.
@@ -32,7 +32,8 @@ Run every script as yourself, without `sudo`. Each one asks for your password wh
    ~/digitalis/install/install.sh
    ```
 
-3. Log out, click your name, pick **Hyprland** from the gear menu and log in.
+3. Log out, click your name, pick **Hyprland** from the gear menu and log in. A login screen other than Ubuntu's has a list of sessions in its place,
+   and a computer without one starts it at a text console with `start-hyprland`.
 
 [Your first day](first-day.md) takes it from there. If it stops on the way,
 [a package or font is missing](../guides/troubleshooting.md#a-package-or-font-is-missing) is the usual reason.
@@ -55,6 +56,11 @@ your recordings.
 the new place, which repairs the links and the Claude Code status line. A path with spaces or symbols is refused, and so is an
 `XDG_CONFIG_HOME` that points anywhere other than `~/.config`. Folders inside `~/.config` may be symbolic links.
 
+## A second account
+
+Each account that wants Digitalis downloads it into its own home folder and runs the installer there. Once one that may use `sudo` has installed it,
+the others need no password. Don't share one folder: whoever updates it would change everybody's running desktop.
+
 ## Add the optional parts
 
 Each is a script of its own, for now or later.
@@ -76,7 +82,8 @@ It gets the newest version, installs it, and says what is new and whether to log
 missing. `digitalis update --check` says what would come and changes nothing. [What's new](../../CHANGELOG.md).
 
 If you've edited files of Digitalis itself, your changes are merged with the new version, and a branch keeps them as they were. If the two don't go
-together, [it stops and says so](../guides/troubleshooting.md#an-update-stops), with everything as it was.
+together, [it stops and says so](../guides/troubleshooting.md#an-update-stops), with everything as it was. You can also
+[go back a version](../guides/troubleshooting.md#go-back-a-version).
 
 With Git alone, or from a version before this command: `cd ~/digitalis && git pull --rebase --autostash && install/install.sh`, then log out and in.
 

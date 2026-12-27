@@ -23,10 +23,12 @@ void main() {
     float epoch = floor(t / 4.0);
     float phase = t - epoch * 4.0 - hash(mod(epoch, 1024.0)) * 3.5;
     float burst = step(0.0, phase) * step(phase, 0.18);
-    float slice = floor(uv.y * 38.0 + floor(mod(t, 64.0) * 30.0));
+    // (12 pictures a second: at 30 a burst flickers instead of slipping)
+    float slice = floor(uv.y * 38.0 + floor(mod(t, 64.0) * 12.0));
     float jitter = (hash(slice + mod(epoch, 1024.0) * 7.0) - 0.5) * 0.04 * burst * step(0.6, hash(slice * 1.7));
     uv.x += jitter;
-    float split = (0.002 + 0.006 * burst);
+    // At rest under a pixel, so that text stays single; a burst pulls the colours apart.
+    float split = 0.7 / size.x + 0.0075 * burst;
     vec3 col;
     col.r = texture(tex, uv + vec2(split, 0.0)).r;
     col.g = texture(tex, uv).g;

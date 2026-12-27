@@ -8,6 +8,8 @@ The bar can show how much of your weekly Claude limit is used, and which model O
 digitalis claude-usage on
 ```
 
+**TURN ON** in the **AI** panel (`digitalis quick ai`) does the same.
+
 **CLAUDE** appears on the bar with your weekly limit. Rest on it for the **AI** panel, which also has the 5-hour limit and when each one resets, and
 marks the one you're closest to. A click opens Claude Code in a terminal, or its window if it has one. `digitalis claude-usage off` takes the reading
 away again.

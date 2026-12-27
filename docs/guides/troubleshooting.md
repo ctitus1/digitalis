@@ -15,11 +15,13 @@ Find what you see in this list. The first four are the ones you may need from an
 | **MISSING** or **FAILED** in the wallpaper manager, or a word in the corner of the screen | [A wallpaper doesn't work](#a-wallpaper-doesnt-work) |
 | A dark second screen | [If it stays dark](second-screen.md#if-it-stays-dark) |
 | **NO RECORDER**, or a recording that ends at once | [If recording won't start](capture.md#if-recording-wont-start) |
+| Everything is slow | [The desktop is slow](#the-desktop-is-slow) |
 | An app in the old colour | [If an app keeps its old colour](colour.md#if-an-app-keeps-its-old-colour) |
 | A setting of yours that Digitalis replaced | [A setting you had before is gone](#a-setting-you-had-before-is-gone) |
 | Digitalis has forgotten its settings | [A settings file is damaged](#a-settings-file-is-damaged) |
 | Text in place of the boot splash | [The boot menu or splash is missing](#the-boot-menu-or-splash-is-missing) |
 | `digitalis update` or `git pull` stops | [An update stops](#an-update-stops) |
+| Something is worse since an update | [Go back a version](#go-back-a-version) |
 | The installer stops | [A package or font is missing](#a-package-or-font-is-missing) |
 
 ## Digitalis doesn't start
@@ -27,7 +29,8 @@ Find what you see in this list. The first four are the ones you may need from an
 GNOME is still there, so you can work in it while you look into this.
 
 1. If the screen stays blank, press `Ctrl+Alt+F3` and log in at the text console.
-2. If you've just edited `~/.config/hypr/local.conf`, take the change out again.
+2. If you've just edited `~/.config/hypr/local.conf`, take the change out again. A `source` line that leads back to `local.conf` itself crashes
+   Hyprland. `digitalis doctor` names it, at a text console too.
 3. `systemctl reboot` restarts the computer. At the login screen, pick **Ubuntu** from the gear menu for GNOME, or **Hyprland** to try again.
 
 If it fails again, run the installer from GNOME and read what it says:
@@ -35,6 +38,8 @@ If it fails again, run the installer from GNOME and read what it says:
 ```sh
 ~/digitalis/install/install.sh
 ```
+
+If it began with an update, [go back a version](#go-back-a-version).
 
 ## The login screen doesn't appear
 
@@ -59,7 +64,8 @@ This is normally no fault: something that is open has taken the keyboard for its
 
 ## A shortcut does nothing
 
-If only one is dead, Hyprland may have refused a line of your own settings. `digitalis doctor` shows that line and the command that opens it.
+If only one is dead, a line of your own settings may be wrong. `digitalis doctor` shows that line and the command that opens it. Hyprland itself shows a
+red bar for some mistakes, but none for a misspelt `bnidd`, `SUPR` or name of a key, and neither does `hyprctl configerrors`.
 
 While a menu is open, [some are off](../reference/menus.md#who-has-the-keyboard). In a virtual machine or a remote desktop, only `Super+L` is sure to
 arrive.
@@ -89,7 +95,7 @@ digitalis doctor
 ```
 
 It finds a program that has stopped, is frozen or still runs the code from before an update, settings it can't read, missing links and packages,
-lines that Hyprland rejects, keys that are bound twice, missing colours and a sound server that isn't running. For each it prints the command that repairs it. It repairs nothing
+lines that Hyprland rejects or passes over in silence, keys that are bound twice, a full disk or a folder that can't be written, missing colours and a sound server that isn't running. For each it prints the command that repairs it. It repairs nothing
 by itself, so you can always run it.
 
 If it finds nothing, read the logs before you log out, because the folder goes with the session. There is one for each part, so this is the
@@ -103,7 +109,7 @@ tail "$XDG_RUNTIME_DIR/digitalis/wall.log"
 After a crash at logout or restart, look in `/var/crash`. Logging out and in starts everything afresh.
 
 If it keeps happening, [report it](https://github.com/ctitus1/digitalis/issues) with the steps, what `digitalis doctor` says, the
-lines from the log and the output of `git -C ~/digitalis rev-parse --short HEAD`. Take private details out first.
+lines from the log and the output of `digitalis version`. Take private details out first.
 
 ## A wallpaper doesn't work
 
@@ -121,6 +127,24 @@ In the manager:
   the same.
 
 If the wallpaper doesn't move with your music, look in the **SOUND** panel whether the right output is the default.
+
+## The desktop is slow
+
+`digitalis doctor` says if the graphics have no driver. The processor then draws the whole desktop. In a virtual machine, switch on 3D acceleration in
+the program that runs it. On a computer, look for one with `ubuntu-drivers devices`. Until there is one, the wallpaper moves at a lower rate by itself,
+and Ghostty's cursor leaves no trail.
+
+To make it lighter on any computer, begin at the top:
+
+1. `Super+W` turns the wallpaper off. It stays off after a login.
+2. `Super+Shift+G` is performance mode, without blur, shadows and motion. It lasts until you log out.
+3. To be without them for good, write this in `~/.config/hypr/local.conf`:
+
+   ```ini
+   decoration:blur:enabled = false
+   decoration:shadow:enabled = false
+   animations:enabled = false
+   ```
 
 ## A setting you had before is gone
 
@@ -184,6 +208,21 @@ If `git pull` stops because your local changes would be overwritten, use `digita
 rebase or a merge, go back to where you were first, with `git -C ~/digitalis rebase --abort` or `git -C ~/digitalis merge --abort`.
 
 `digitalis doctor` names the files that you've edited, before an update does.
+
+## Go back a version
+
+This takes you to the version from before the last update. It works from GNOME and at a text console too.
+
+```sh
+git -C ~/digitalis switch --detach main@{1}
+~/digitalis/install/install.sh --update
+```
+
+Log out and in again. For a release, put its tag, such as `v0.3.0`, in place of `main@{1}`. If Git refuses because of files you've edited,
+`git -C ~/digitalis stash` puts your edits aside first.
+
+`digitalis update` leaves you there until you say otherwise. To have the newest again, `git -C ~/digitalis switch main`, then the same installer line,
+and from then on `digitalis update` as before.
 
 ## A package or font is missing
 

@@ -514,6 +514,7 @@ class Built:
         self.deep: set[str] = set()          # targets that some pass tests depth on
         self.reads: dict[str, dict] = {}     # readback passes: their PBOs and pending reads
         self.given = None                    # the parameters of the last draw, for its `new` passes
+        self.runs: list[str] = []            # the uR_ and uRB_ uniforms its passes use (Runs)
         inline = bool(layers) and inline_layers(look)
         uses = list(dict.fromkeys([u for m in (look, *layers) for u in m.uses]))
         libs = "".join(ctx.lib.get(u, "") + "\n" for u in uses)
@@ -530,6 +531,7 @@ class Built:
                 # shared code, which tells them apart by #ifdef FRAGMENT or VERTEX.
                 if m is look:
                     decl = ("".join(f"uniform float uP_{q.name};\n" for q in look.params)
+                            + "".join(f"uniform float uR_{q.name}, uRB_{q.name}[20];\n" for q in look.params if q.kind == "float")
                             + "".join(f"uniform sampler2D uPass_{q.name};\n" for q in look.passes
                                       if q.target != "screen" and not q.onto()))
                     head = decl + ctx.lib["common"] + "\n" + libs + placed(1, (look.shared, look.shared_line))
@@ -571,6 +573,7 @@ class Built:
             GL.glDeleteProgram(pid)
             raise
         self.programs.append(prog)
+        self.runs += [n for n in prog.uniforms if n.startswith(("uR_", "uRB_")) and n not in self.runs]
         self.steps.append((p, prog, target, shown))
         if p.depth:
             self.deep.add("screen" if p.target == "screen" else target)
@@ -628,6 +631,44 @@ class Built:
         return out
 
 
+class Runs:
+    """How far each number setting of a look has run: uR_<name>, its value added up over the clock.
+
+    A speed can't be uTime * uP_speed. After an hour on the clock, a slider's smallest step would
+    move the picture by a minute. Here a new value counts from the moment it is set. uRB_<name> is
+    the same on the clocks of the twenty bands, as musicClock() has them.
+
+    With a value that never changed, both are the plain product, so a picture of a given time is
+    always the same.
+    """
+
+    PACE = 1.0 / 7.65                       # rflow's rows a second in silence (uRF)
+
+    def __init__(self) -> None:
+        self.was: dict[tuple, tuple] = {}   # (look, uniform): the value and Music, and what is added
+        self.last = 0.0
+
+    def at(self, look: lookmeta.LookMeta, vals: dict, now: float, rflow, wanted: list[str]) -> dict:
+        """Return those of `wanted` that are a run, from the uP_ values in `vals` at the time `now`."""
+        if now < self.last:                 # the clock started again, and with it every run
+            self.was.clear()
+        self.last = now
+        react = min(max(vals.get("uP_react", 0.0), 0.0), 1.0)
+        bands = [now + react * (r * self.PACE - now) for r in rflow] or [now] * 20
+        out = {}
+        for name in wanted:
+            kind, _, q = name.partition("_")
+            value, clocks = vals[f"uP_{q}"], bands if kind == "uRB" else [now]
+            how = (value, react if kind == "uRB" else 0.0)
+            old, off, seen = self.was.get((look.id, name), (how, [0.0] * len(clocks), None))
+            if old != how:
+                off = [s - value * c for s, c in zip(seen, clocks)]
+            run = [value * c + o for c, o in zip(clocks, off)]
+            self.was[look.id, name] = (how, off, run)
+            out[name] = (GL.GLfloat * 20)(*run) if kind == "uRB" else run[0]
+        return out
+
+
 class LookRunner:
     """Runs a look's passes over a Frame, for one screen.
 
@@ -644,6 +685,7 @@ class LookRunner:
         self.broken: dict[tuple, ShaderError] = {}
         self.vals: dict[str, object] = {}
         self.arrays: dict[str, object] = {}
+        self.runs = Runs()
         self.hist: dict | None = None           # {"tex", "fbo", "size", "n", "head"}
         self.prof = None
         self.offscreen: Target | None = None    # for the bench's offscreen run only
@@ -701,6 +743,7 @@ class LookRunner:
         """
         for b in self.built.values():
             b.drop_targets()
+        self.runs = Runs()
         self._drop_history()
 
     def close(self) -> None:
@@ -762,6 +805,7 @@ class LookRunner:
             v["uSensor"] = tuple(c.get("sensor", (0.0, 0.0, 0.0)))
             v["uSweep"] = c.get("sweep", 0.0)
         v.update(lookmeta.uniforms(look, params))
+        v.update(self.runs.at(look, v, now, f.get("rflow", ()), self.on.runs))
         for m, lp, mix in layers:                       # each layer's own, in its own names
             tag = layer_tag(m)
             v.update({f"uL_{tag}_{k[3:]}": x for k, x in lookmeta.uniforms(m, lp).items()})
@@ -1538,6 +1582,7 @@ class Reel:
         self.serial = 0                     # counts switches; at each, a screen starts its transition
         self.trans = ("cut", 0.0)           # the last switch's kind and seconds
         self.look_i = 0
+        self.leaving = None                 # called before a switch that is no cut
         try:
             pos = json.loads(self.pos_file.read_text())
             if pos.get("reel") == rid and 0 <= int(pos.get("index", 0)) < len(self.items):
@@ -1668,14 +1713,12 @@ class Reel:
 
     def step(self, k: int) -> None:
         """Go to the next (k = 1) or the previous (k = -1) item now."""
-        if k >= 0:
-            self.index = self._next_index()
-        else:
-            self.index = (self.index - 1) % len(self.items)
-        self.t = 0.0
-        self.look_i = 0
-        t = self.raw().get("transition") or self.transition
+        index = self._next_index() if k >= 0 else (self.index - 1) % len(self.items)
+        t = self.items[index].get("transition") or self.transition
         t = t if t in TRANSITIONS else "cut"
+        if t != "cut" and self.leaving is not None:
+            self.leaving()
+        self.index, self.t, self.look_i = index, 0.0, 0
         self.trans = (t, TRANSITIONS[t])
         self.serial += 1
         self.save()
@@ -1708,8 +1751,8 @@ def h_rand(n: int) -> float:
 class TransitionGL:
     """One screen's transitions, composited by looks/transitions.glsl.
 
-    keep() copies the outgoing frame at the switch. Then in each frame the incoming item is drawn
-    into a texture, begin(), and composite() mixes the two.
+    keep() takes the outgoing picture just before the switch. Then in each frame the incoming item is
+    drawn into a texture, begin(), and composite() mixes the two.
     """
 
     def __init__(self, header: str, gles: bool):
@@ -1724,6 +1767,7 @@ class TransitionGL:
         GL.glUseProgram(0)
         self.size = (0, 0)
         self.src = self.dst = None          # Targets: the outgoing still, the incoming item
+        self.kept: tuple[int, int] | None = None        # the size of the picture in src, if keep() took one
         self.vao = GL.glGenVertexArrays(1)
 
     def _alloc(self, w: int, h: int) -> None:
@@ -1734,21 +1778,27 @@ class TransitionGL:
                 t.close()
         self.src = Target((w, h), GL.GL_RGBA8, False, False)
         self.dst = Target((w, h), GL.GL_RGBA8, True, False)
-        self.size = (w, h)
+        self.size, self.kept = (w, h), None
 
-    def keep(self, w: int, h: int, fbo: int | None = None, size: tuple[int, int] | None = None) -> None:
-        """Copy the picture that a transition starts from.
+    def keep(self, w: int, h: int, turning: bool, draw) -> None:
+        """Take the picture that a transition starts from: what draw() draws into the framebuffer bound.
 
-        It is the one in `fbo`, of that size, else the one in the framebuffer that is bound.
+        turning: that picture is itself a transition's, which reads both textures here.
         """
         self._alloc(w, h)
-        screen = gl_int(GL.glGetIntegerv(GL.GL_DRAW_FRAMEBUFFER_BINDING))
-        sw, sh = size or (w, h)
-        GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, screen if fbo is None else fbo)
-        GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, self.src.fbo)
-        GL.glBlitFramebuffer(0, 0, sw, sh, 0, 0, w, h, GL.GL_COLOR_BUFFER_BIT,
-                             GL.GL_NEAREST if (sw, sh) == (w, h) else GL.GL_LINEAR)
-        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, screen)
+        self.kept = None
+        into = Target((w, h), GL.GL_RGBA8, True, False) if turning else self.dst
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, into.fbo)
+        GL.glViewport(0, 0, w, h)
+        draw()
+        if turning:
+            self.src.close()
+            self.src = into
+        else:                               # dst has the depth that some scenes need, src doesn't
+            GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, into.fbo)
+            GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, self.src.fbo)
+            GL.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL.GL_COLOR_BUFFER_BIT, GL.GL_NEAREST)
+        self.kept = (w, h)
 
     def begin(self, w: int, h: int) -> int:
         """Bind the texture for the incoming item. Return the framebuffer for composite()."""
@@ -1904,12 +1954,15 @@ class Tracker:
     """DETECT's tracker, on the CPU: boxes that follow the blobs of the motion mask.
 
     The mask is 96 x 60, read back from the GPU two frames late. Blobs are matched to boxes by
-    overlap, best first. A box eases toward its blob, gets a velocity, and is dropped KEEP seconds
-    after its last blob. A feed takes tens of microseconds, because `re` finds the runs.
+    overlap, best first. A box is shown from its third blob on. It glides on at its velocity, is drawn
+    gently to its blob, whose sides jump by whole cells, and fades out in the KEEP seconds after its
+    last one. A feed takes tens of microseconds, because `re` finds the runs.
     """
 
     KEEP = 0.5                              # seconds a box lasts without a blob
+    AHEAD = 0.15                            # seconds it glides on without one
     MIN_CELLS = 4
+    SURE = 3                                # blobs before a box is shown: one alone is mostly noise
 
     def __init__(self):
         self.tracks: list[dict] = []
@@ -1990,29 +2043,39 @@ class Tracker:
             used_t.add(i)
             used_b.add(j)
             tr, b = self.tracks[i], blobs[j]
-            cx0, cy0 = (tr["box"][0] + tr["box"][2]) / 2, (tr["box"][1] + tr["box"][3]) / 2
-            tr["box"] = [a + (c - a) * 0.6 for a, c in zip(tr["box"], b[:4])]
-            cx1, cy1 = (tr["box"][0] + tr["box"][2]) / 2, (tr["box"][1] + tr["box"][3]) / 2
-            if dt > 0:
-                k = 0.4
-                tr["v"] = [tr["v"][0] + ((cx1 - cx0) / dt - tr["v"][0]) * k, tr["v"][1] + ((cy1 - cy0) / dt - tr["v"][1]) * k]
-            tr["seen"], tr["cells"] = t, b[4]
+            was = self.ahead(tr, t)
+            off = [c - a for a, c in zip(was, b[:4])]
+            tr["box"] = [a + o * 0.15 for a, o in zip(was, off)]
+            if dt > 0:                          # (an alpha-beta filter)
+                tr["v"] = [v + (off[k] + off[k + 2]) / 2 * 0.03 / dt for k, v in enumerate(tr["v"])]
+            tr["cells"] += (b[4] - tr["cells"]) * 0.2           # evenly, as the largest ones are shown
+            tr["seen"], tr["n"] = t, tr["n"] + 1
+            if tr["n"] == self.SURE:
+                tr["born"] = t
         for j, b in enumerate(blobs):
             if j not in used_b:
-                self.tracks.append({"id": self.next_id, "box": b[:4], "v": [0.0, 0.0], "born": t, "seen": t, "cells": b[4]})
+                self.tracks.append({"id": self.next_id, "box": b[:4], "v": [0.0, 0.0], "born": t, "seen": t, "cells": b[4], "n": 1})
                 self.next_id = self.next_id % 99 + 1
         # Follow at most 32: the largest, then those seen last.
         self.tracks = sorted((tr for tr in self.tracks if t - tr["seen"] <= self.KEEP),
                              key=lambda tr: (-tr["cells"], -tr["seen"]))[:32]
 
+    def ahead(self, tr: dict, t: float) -> list[float]:
+        """Return where a box is at t, by its velocity. The mask is a few frames behind the picture."""
+        s = min(max(t - tr["seen"], 0.0), self.AHEAD)
+        return [a + tr["v"][k % 2] * s for k, a in enumerate(tr["box"])]
+
     def uniforms(self, t: float, n: int = 8) -> dict:
-        """Return the n largest boxes: uTrk (uv), uTrkMeta (id, velocity in uv/s, age), uTrkN."""
-        live = sorted((tr for tr in self.tracks if t - tr["seen"] <= self.KEEP), key=lambda tr: -tr["cells"])
+        """Return the n largest boxes: uTrk (uv), uTrkMeta (id, velocity in uv/s, age), uTrkN.
+
+        The shader fades a box in by its age. For one about to go, this is the time it has left.
+        """
+        live = sorted((tr for tr in self.tracks if tr["n"] >= self.SURE and t - tr["seen"] <= self.KEEP), key=lambda tr: -tr["cells"])
         live = live[:max(0, min(16, n))]
         boxes, meta = [], []
         for tr in live:
-            boxes += tr["box"]
-            meta += [float(tr["id"]), tr["v"][0], tr["v"][1], max(0.0, t - tr["born"])]
+            boxes += self.ahead(tr, t)
+            meta += [float(tr["id"]), tr["v"][0], tr["v"][1], max(0.0, min(t - tr["born"], tr["seen"] + self.KEEP - t))]
         pad = 16 - len(live)
         return {"uTrk": tuple(boxes + [0.0] * 4 * pad), "uTrkMeta": tuple(meta + [0.0] * 4 * pad),
                 "uTrkN": float(len(live))}

@@ -42,12 +42,12 @@ def cmd(*a) -> None:
         dg.cmd_brightness(list(a))
 
 
-def dimmed(at: int) -> None:
+def dimmed(at: int, to: int = 15) -> None:
     (DEV / "brightness").write_text(str(at * 10))
     (dg.RUN / "brightness.woke").unlink(missing_ok=True)
     (dg.RUN / "brightness.saved").unlink(missing_ok=True)
     cmd("dim", "15")
-    assert level() == 15 and (dg.RUN / "brightness.saved").read_text() == str(at)
+    assert level() == to and (dg.RUN / "brightness.saved").read_text() == str(at)
 
 
 def test_dim_and_restore() -> None:
@@ -59,6 +59,10 @@ def test_dim_and_restore() -> None:
     assert level() == 75
     cmd("restore")
     assert level() == 75
+    for at, to in ((12, 4), (2, 1)):                 # in a dark room, still a dim that can be seen
+        dimmed(at, to)
+        cmd("restore")
+        assert level() == at
 
 
 def test_a_refused_level_is_not_reported_as_set() -> None:

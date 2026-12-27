@@ -1,14 +1,16 @@
-"""Write config/zsh/_digitalis, what Tab offers after `digitalis`.
+"""Write what Tab offers after `digitalis`: config/zsh/_digitalis, and config/bash/digitalis.
 
-It is made from the forms in lib/digitalis/commands.py.
+Both are made from the forms in lib/digitalis/commands.py.
 """
 from __future__ import annotations
+
+import re
 
 import facts
 import forms
 from forms import bare, fixed
 
-FILE = "config/zsh/_digitalis"
+ZSH, BASH = "config/zsh/_digitalis", "config/bash/digitalis"
 WORD = "[^ ]##"                                 # zsh's pattern for one word
 ANY = "( *|)"                                   # and for any more of them, or none
 SAME_LINE = 3                                   # words that can share a description
@@ -83,7 +85,7 @@ def listers(word: str, form) -> list[str]:
         return [quoted("|".join(m.id for m in facts.modes()).join("()")) + " theme list"]
     if word == "NAME" and first == "playlist" and "new" not in form.args:
         return ["'' wall list playlists"]
-    if word == "ID":
+    if word == "ID" and form.command == "wall":
         return [f"'' wall list {kind}s" for kind in ((first,) if first in ("video", "model") else ("video", "model"))]
     return []
 
@@ -150,22 +152,147 @@ class Offers:
             where += step
 
 
-def fill() -> str:
-    """Return the whole file."""
-    offers = Offers()
-    offers.add(offers.at, "", ("COMMAND",), forms.table()[-1])
+def bash_pattern(text: str) -> str:
+    """Return a zsh pattern as bash writes it: (a|b) is @(a|b) there, and (a)## is +(a)."""
+    text = text.replace(ANY, "?( *)").replace(WORD, "+([^ ])")
+    out, i = "", 0
+    opened: list[int] = []                      # where the groups that are still open begin in `out`
+    while i < len(text):
+        if text[i] == "(" and out[-1:] not in ("?", "+"):
+            opened.append(len(out))
+            out += "@"
+        elif text[i] == "(":
+            opened.append(-1)
+        elif text[i] == ")" and (at := opened.pop()) >= 0 and text.startswith("##", i + 1):
+            out = f"{out[:at]}+{out[at + 1:]}"
+            i += 2
+            out += ")"
+            i += 1
+            continue
+        out += text[i]
+        i += 1
+    return out
+
+
+BASH_HEAD = """# DIGITALIS · what Tab offers after `digitalis` in bash. Filled from lib/digitalis/commands.py: change it there, then run
+# python3 tools/docs write
+
+"""
+BASH_CODE = r"""
+# Offer the words that go on from what is typed. $before is the part of a list that stands already.
+_digitalis_words() {
+  local word
+  for word; do
+    [[ $before$word == "$cur"* ]] && COMPREPLY+=("$before$word")
+  done
+}
+
+# Offer what a command of the desktop lists: the first word of each line. $1 is a pattern of words to leave out.
+_digitalis_listed() {
+  local skip=$1 line id
+  while IFS= read -r line; do
+    line=${line##*([ *])} id=${line%% *}
+    [[ $line == *'  '* && $id != $skip ]] && _digitalis_words "$id"
+  done < <(digitalis "${@:2}" 2>/dev/null)
+}
+
+# Offer something where the words before the cursor fit a pattern. A list can have another for what follows a +.
+_digitalis_at() {
+  [[ $said == $1 ]] || return
+  here=1
+  local before=
+  if [[ $cur == *+* && $2 != @(file|open) ]]; then
+    [[ -n $4 && $2 == list ]] && before="${cur%+*}+" && _digitalis_list "$4"
+    return
+  fi
+  case $2 in
+    words)  _digitalis_words "${@:3}" ;;
+    list)   _digitalis_list "$3" ;;
+    listed) _digitalis_listed "${@:3}" ;;
+    file)   compopt -o filenames 2>/dev/null; mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -- "$cur") ;;
+  esac
+}
+
+_digitalis_offer() {
+"""
+BASH_END = r"""}
+
+_digitalis() {
+  local cur words cword said here= extglob
+  # bash cuts a word at a : and a =, and this puts model:knot together again.
+  if declare -F _get_comp_words_by_ref >/dev/null; then
+    _get_comp_words_by_ref -n := cur words cword
+  else
+    cur=${COMP_WORDS[COMP_CWORD]} words=("${COMP_WORDS[@]}") cword=$COMP_CWORD
+  fi
+  local IFS=' '
+  said="${words[*]:1:cword-1}" COMPREPLY=()
+  extglob=$(shopt -p extglob)
+  shopt -s extglob
+  _digitalis_offer
+  $extglob
+  declare -F __ltrim_colon_completions >/dev/null && __ltrim_colon_completions "$cur"
+  return 0
+}
+complete -F _digitalis digitalis
+"""
+
+
+def offers() -> Offers:
+    found = Offers()
+    found.add(found.at, "", ("COMMAND",), forms.table()[-1])
     for form in forms.table():
-        offers.form(form)
-    lists = [f"    ({name}) _digitalis_words {words(offered)} ;;" for name, offered in offers.lists.items()]
+        found.form(form)
+    return found
+
+
+def for_zsh() -> str:
+    """Return the whole file for zsh."""
+    found = offers()
+    lists = [f"    ({name}) _digitalis_words {words(offered)} ;;" for name, offered in found.lists.items()]
 
     def table(places: dict[str, dict]) -> list[str]:
         return [f"  _digitalis_at {quoted(where)} " + (f"words {words(offered)}" if what == "words" else what)
                 for where, here in places.items() for what, offered in here.items()]
-    return "\n".join([HEAD, "_digitalis_list() {", "  case $1 in", *lists, "  esac", "}", CODE + "\n".join(table(offers.after)),
-                      "  [[ -n $here ]] && return ret", *table(offers.at), "  return ret", "}", "", '_digitalis "$@"', ""])
+    return "\n".join([HEAD, "_digitalis_list() {", "  case $1 in", *lists, "  esac", "}", CODE + "\n".join(table(found.after)),
+                      "  [[ -n $here ]] && return ret", *table(found.at), "  return ret", "}", "", '_digitalis "$@"', ""])
+
+
+def for_bash() -> str:
+    """Return the whole file for bash, which shows words without a line about each."""
+    found = offers()
+    bare_words = lambda offered: " ".join(quoted(word) for word in offered)
+    lists = [f"    {name}) _digitalis_words {bare_words(offered)} ;;" for name, offered in found.lists.items()]
+
+    def table(places: dict[str, dict]) -> list[str]:
+        lines = []
+        for where, here in places.items():
+            for what, offered in here.items():
+                if what.startswith("listed "):
+                    skip, rest = re.fullmatch(r"listed ('[^']*') (.*)", what).groups()
+                    what = f"listed {bash_pattern(skip)} {rest}"
+                if not what.startswith("open "):
+                    lines.append(f"  _digitalis_at {quoted(bash_pattern(where))} " + (f"words {bare_words(offered)}" if what == "words" else what))
+                elif places is found.after:         # anything can stand here, so nothing else is offered
+                    lines.append(f"  _digitalis_at {quoted(bash_pattern(where))} open")
+        return lines
+    return "\n".join([BASH_HEAD + "_digitalis_list() {", "  case $1 in", *lists, "  esac", "}", BASH_CODE + "\n".join(table(found.after)),
+                      "  [[ -n $here ]] && return", *table(found.at), BASH_END])
+
+
+FILES = {ZSH: for_zsh, BASH: for_bash}
 
 
 def behind() -> list[str]:
-    """Return a complaint if the file isn't what the forms give."""
-    path = facts.REPO / FILE
-    return [] if path.exists() and path.read_text() == fill() else [f"{FILE}:1: behind lib/digitalis/commands.py. Run python3 tools/docs write"]
+    """Return a complaint for each file that isn't what the forms give."""
+    return [f"{file}:1: behind lib/digitalis/commands.py. Run python3 tools/docs write" for file, fill in FILES.items()
+            if not (path := facts.REPO / file).exists() or path.read_text() != fill()]
+
+
+def write() -> list[str]:
+    """Write the files that are behind, and return their names."""
+    late = [line.partition(":")[0] for line in behind()]
+    for file in late:
+        (facts.REPO / file).parent.mkdir(exist_ok=True)
+        (facts.REPO / file).write_text(FILES[file]())
+    return late

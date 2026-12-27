@@ -2,6 +2,42 @@
 from __future__ import annotations
 
 import collections
+import os
+
+
+class Spare:
+    """The frame rate where the processor draws, because the graphics have no driver.
+
+    At 60 a second a scene then takes one to three processors, and an old laptop has two. So the rate
+    is the highest that leaves the most of them to the windows. It only goes down while the same is
+    drawn, as the cost of a frame hardly changes.
+    """
+
+    RATES = (30.0, 15.0, 10.0, 5.0)
+    MOST = 0.2                              # the share of all processors that the wallpaper may take
+    LOOK = 2.0                              # s of drawing to judge by
+
+    def __init__(self, processors: int = 0) -> None:
+        self.processors = processors or os.process_cpu_count() or 1
+        self.fps = self.RATES[0]
+        self.what: object = None            # what is drawn
+        self.since: tuple[float, float] | None = None
+
+    def look(self, now: float, used: float, what: object) -> None:
+        """Judge by the processor time in s that this process has used so far. Something new to draw starts afresh."""
+        if what != self.what:
+            # Loading it costs more than drawing it, so the first LOOK isn't counted.
+            self.what, self.fps, self.since = what, self.RATES[0], (now + self.LOOK, -1.0)
+        begun, before = self.since
+        if now < begun:
+            return
+        if before >= 0:
+            if now - begun < self.LOOK:
+                return
+            share = (used - before) / (now - begun) / self.processors
+            if share > self.MOST:
+                self.fps = next((r for r in self.RATES if r < self.fps and r <= self.fps * self.MOST / share), self.RATES[-1])
+        self.since = now, used
 
 
 class Pace:

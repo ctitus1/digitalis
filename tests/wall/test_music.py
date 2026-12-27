@@ -100,6 +100,29 @@ def test_the_picture_is_read_by_level_in_loops() -> None:
     assert not bad, "\n".join(bad)
 
 
+def test_a_speed_goes_on_from_where_it_is() -> None:
+    """A step of a speed's slider doesn't move the picture, and one that stays is the plain product.
+
+    uTime times the setting would jump by a minute after an hour on the clock. No look has that.
+    """
+    import types
+
+    import media
+    look, rows = types.SimpleNamespace(id="x"), lambda t: [7.65 * t * (1 + b / 10) for b in range(20)]
+    at = lambda runs, t, speed, react: runs.at(look, {"uP_speed": speed, "uP_react": react}, t, rows(t), ["uR_speed", "uRB_speed"])
+    runs = media.Runs()
+    was = at(runs, 3600.0, 0.5, 0.5)
+    assert was["uR_speed"] == 1800.0 and abs(was["uRB_speed"][10] - 0.5 * 3600 * 1.5) < 0.1, was
+    for speed, react in ((0.6, 0.5), (0.6, 1.0), (0.0, 0.0), (1.0, 0.0)):
+        now = at(runs, 3600.0, speed, react)
+        assert abs(now["uR_speed"] - 1800.0) < 1e-6 and all(abs(a - b) < 0.01 for a, b in zip(now["uRB_speed"], was["uRB_speed"])), (speed, react)
+    assert at(runs, 3601.0, 1.0, 0.0)["uR_speed"] == 1801.0
+    assert at(runs, 2.0, 1.0, 0.0)["uR_speed"] == 2.0                        # the clock started again
+    bad = [f"{f.parent.name}/{f.name}: {m[0]}" for d in (IMAGE, MESH, LAYER) for f in sorted(d.glob("*.glsl"))
+           for m in re.finditer(r"(?:uTime|musicClock\([^;]*?\))\s*\*\s*(?:uP_|\([^()]*uP_)\w*", code(f))]
+    assert not bad, "\n".join(bad)
+
+
 def pictures(cases: dict) -> None:
     """Draw each case in silence and to music.
 
@@ -127,7 +150,8 @@ def pictures(cases: dict) -> None:
             jobs.append({"item": item(react), "out": str(out / f"{name}-{react}-{audio}.png"), "size": "320x200",
                          "frames": 3, "fps": 10, "time": 3.0, "fake_audio": None if audio == "again" else audio})
     (out / "jobs.json").write_text(json.dumps(jobs))
-    env = {**os.environ, **{k: v for k, v in video.igpu_env().items() if k.startswith(("__EGL", "VK_", "LIBVA"))}}
+    # The default colours, not those of the mode that is on: how much a look changes goes by them.
+    env = {**os.environ, "XDG_CONFIG_HOME": str(out), **{k: v for k, v in video.igpu_env().items() if k.startswith(("__EGL", "VK_", "LIBVA"))}}
     r = subprocess.run([sys.executable, str(WALL / "wall.py"), "--render-batch", str(out / "jobs.json")],
                        capture_output=True, text=True, timeout=900, env=env)
     res = [json.loads(ln) for ln in r.stdout.splitlines() if ln.startswith("{")]
@@ -149,7 +173,7 @@ def pictures(cases: dict) -> None:
             d = np.abs(img(name, 0.0, audio) - quiet)
             if (d > 6).mean() > 0.0005:                 # a few pixels' rounding is not the music
                 leaks.append(f"{name} ({audio}): {(d > 6).mean() * 100:.2f}% of the picture moves at MUSIC 0")
-        if np.abs(img(name, 1.0, "kicks") - quiet).mean() < 0.05:
+        if np.abs(img(name, 1.0, "kicks") - quiet).mean() < 0.03:             # RINGS, a few thin lines, has 0.05
             deaf.append(name)
     assert not leaks, "\n".join(leaks)
     assert not deaf, f"MUSIC 1 shows nothing of the music in: {', '.join(deaf)}"
@@ -193,6 +217,7 @@ if __name__ == "__main__":
     for name, fn in (("lint (mesh)", test_mesh_looks_read_the_music_through_react),
                      ("lint (image, layer)", test_image_looks_and_layers_read_the_music_through_react),
                      ("lint (levels)", test_the_picture_is_read_by_level_in_loops),
+                     ("speeds", test_a_speed_goes_on_from_where_it_is),
                      ("pictures (mesh)", render_check), ("pictures (image, layer)", render_check_feeds)):
         try:
             fn()

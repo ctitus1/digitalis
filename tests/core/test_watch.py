@@ -15,8 +15,9 @@ import socket
 import subprocess
 import threading
 import time
+import types
 
-from _sandbox import digitalis, run, sandbox, unreadable
+from _sandbox import digitalis, patched, run, sandbox, unreadable
 
 SLEEP = shutil.which("sleep")
 root = sandbox()
@@ -81,7 +82,8 @@ def test_no_failed_read_turns_the_idle_lock_off() -> None:
     """
     ac = lambda v: json.dumps({"idle": {"ac": v}})  # noqa: E731
     dg.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with patched(READ_AGAIN_S=0.1, on_ac=lambda: True, hw=lambda: type("hw", (), {"batteries": staticmethod(lambda: ["BAT"])})):
+    now = (60, "Charging")
+    with patched(READ_AGAIN_S=0.1, on_ac=lambda: True, hw=lambda: type("hw", (), {"batteries": staticmethod(lambda: ["BAT"]), "battery": staticmethod(lambda: now)})):
         for bad in ("unreadable", "not JSON"):
             for said, held in (("same", False), ("awake", True)):
                 Proc.made.clear()
@@ -93,6 +95,35 @@ def test_no_failed_read_turns_the_idle_lock_off() -> None:
                 dg.STATE_FILE.write_text(ac(said))       # the next round finds it
                 quiet(w.step, "charger", lambda w=w: dg.hold_awake(w))
                 assert bool(Proc.made) == held, (bad, said)
+        for now, held in (((60, "Discharging"), True), ((20, "Charging"), True), ((20, "Discharging"), False)):      # a weak charger
+            dg.hold_awake(w)
+            assert (w.hold is not None) == held, now
+    dg.STATE_FILE.unlink()
+
+
+def test_staying_awake_for_now() -> None:
+    """`idle awake on` holds the idle steps off on battery and without one, until a lock or a login."""
+    dg.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    locked = [None]
+    for bats in (["BAT"], []):
+        Proc.made.clear()
+        with patched(on_ac=lambda bats=bats: not bats, running_pid=lambda _n: locked[0], tell=lambda *_a: True, spawn=lambda *_a, **_k: True,
+                     hw=lambda bats=bats: type("hw", (), {"batteries": staticmethod(lambda: bats), "battery": staticmethod(lambda: None)})):
+            w = dg.Watch(lambda what, why: Proc(what))
+
+            def held(w=w) -> bool:
+                w.ac_awake = None                        # as after the signal
+                dg.hold_awake(w)
+                return w.hold is not None
+            assert not held()
+            quiet(dg.cmd_idle, ["awake", "on"])
+            assert held() and dg.idle_settings() == dg.IDLE_DEFAULT
+            locked[0] = 1
+            assert not held(), "the lock screen's own time to turn the screen off"
+            locked[0] = None
+            assert held()
+            quiet(dg.cmd_idle, ["awake", "off"])
+            assert not held()
     dg.STATE_FILE.unlink()
 
 
@@ -144,18 +175,6 @@ class Proc:
         pass
 
 
-@contextlib.contextmanager
-def patched(**names):
-    real = {k: getattr(dg, k) for k in names}
-    for k, v in names.items():
-        setattr(dg, k, v)
-    try:
-        yield
-    finally:
-        for k, v in real.items():
-            setattr(dg, k, v)
-
-
 def test_a_failing_step_does_not_stop_the_others() -> None:
     """One part of a round raises each time, such as a bad battery reading.
 
@@ -168,7 +187,7 @@ def test_a_failing_step_does_not_stop_the_others() -> None:
         raise ValueError("not a number")
     with patched(in_hyprland=lambda: True, battery_warn=broken, on_ac=lambda: True, trim_hypr_log=lambda: None,
                  keep_residents=lambda *a: kept.append(1), drift_keep=lambda: None, games_watch=lambda: None,
-                 hw=lambda: type("hw", (), {"batteries": staticmethod(lambda: ["BAT"]), "on_ac": staticmethod(lambda: True)})):
+                 hw=lambda: type("hw", (), {"batteries": staticmethod(lambda: ["BAT"]), "battery": staticmethod(lambda: (60, "Charging")), "on_ac": staticmethod(lambda: True)})):
         w = dg.Watch(lambda what, why: Proc(what), ac_awake=True)
         said = [quiet(dg.watch_round, w) for _ in range(5)]
     assert sorted(p.what for p in Proc.made) == ["handle-power-key", "idle"], [p.what for p in Proc.made]
@@ -182,15 +201,16 @@ def test_the_idle_lock_goes_whatever_the_smear_does() -> None:
     The battery's timings apply all the same, and the file is written when that works again.
     """
     Proc.made.clear()
-    ac, full, told = [True], [False], []
+    ac, full, told, drivers, cards = [True], [False], [], [False], []
 
     def write() -> bool:
         if full[0]:
             raise OSError(28, "No space left on device")
         return True
     with patched(in_hyprland=lambda: False, battery_warn=lambda _w: None, on_ac=lambda: ac[0], trim_hypr_log=lambda: None,
-                 write_ghostty_smear=write, signal_pids=lambda *_a: told.append(1),
-                 hw=lambda: type("hw", (), {"batteries": staticmethod(lambda: ["BAT"])})):
+                 write_ghostty_smear=write, signal_pids=lambda *_a: told.append(1), notify=lambda title, *_a, **_k: cards.append(title),
+                 hw=lambda: type("hw", (), {"batteries": staticmethod(lambda: ["BAT"]), "battery": staticmethod(lambda: (60, "Charging")),
+                                       "no_driver": staticmethod(lambda: drivers[0])})):
         w = dg.Watch(lambda what, why: Proc(what), ac_awake=True)
         quiet(dg.watch_round, w)
         assert w.hold and told == [1]
@@ -201,6 +221,11 @@ def test_the_idle_lock_goes_whatever_the_smear_does() -> None:
         quiet(dg.watch_round, w)
         quiet(dg.watch_round, w)
         assert told == [1, 1]
+        drivers[0] = True                                # the wallpaper found out: said once
+        quiet(dg.watch_round, w)
+        ac[0] = True
+        quiet(dg.watch_round, w)
+        assert len(told) == 4 and cards == ["The graphics have no driver"], (told, cards)
 
 
 def test_a_config_folder_the_kernel_had_no_watch_for() -> None:
@@ -330,12 +355,21 @@ def test_residents_come_back() -> None:
         alive["wall"] = True
         rounds(120)
         alive["wall"] = False
-        assert rounds(30) == ["wall"]
+        assert rounds(30) == ["wall"] and rounds(30) == []
+        quiet(dg.retry_residents, w)             # the screens have changed: at once
+        assert [n for n, _t in starts] == ["wall"], starts
         alive["wall"] = True                     # one stopped on purpose stays stopped
         rounds(120)
         alive["wall"] = False
         dg.stopped_mark("wall", True)
         assert rounds(3600) == []
+        # one that ends while Hyprland doesn't say whether it is needed comes back with the answer, at once
+        alive["thaw"], wanted["thaw"] = True, True
+        rounds(120)
+        alive["thaw"], wanted["thaw"] = False, None
+        assert rounds(60) == []
+        wanted["thaw"] = True
+        assert rounds(30) == ["thaw"], starts
     dg.stopped_mark("wall", False)
 
 
@@ -363,7 +397,7 @@ def test_a_death_is_seen_at_once_and_written_down() -> None:
     t0 = time.monotonic()
     try:
         with patched(single_instance=lambda *_a, **_k: True, in_hyprland=lambda: True, hypr_alive=lambda: alive[0], watch_round=look,
-                     HyprConfigWatch=lambda: None, DisplayWatch=lambda: None, RouteWatch=lambda: None, Guard=lambda *_a: None, Unseen=lambda: None,
+                     HyprConfigWatch=lambda: None, DisplayWatch=lambda *_a: None, RouteWatch=lambda: None, Guard=lambda *_a: None, Unseen=lambda: None,
                      write_display_conf=lambda *_a, **_k: None, WATCHED=("overview", "hud"), RESIDENT_SETTLED=0.0, service=start,
                      resident_pid=lambda name: up(here if name == "overview" else others), resident_wanted=lambda _n: True):
             quiet(dg.idle_watch)
@@ -462,7 +496,7 @@ def test_the_guards_hold_is_looked_after() -> None:
                 alive[0] = False
                 os.kill(os.getpid(), signal.SIGUSR1)
     with patched(single_instance=lambda *_a, **_k: True, in_hyprland=lambda: True, hypr_alive=lambda: alive[0], watch_round=rounds.append,
-                 HyprConfigWatch=lambda: None, DisplayWatch=lambda: None, write_display_conf=lambda *_a, **_k: None, Guard=Guard):
+                 HyprConfigWatch=lambda: None, DisplayWatch=lambda *_a: None, write_display_conf=lambda *_a, **_k: None, Guard=Guard):
         t0 = time.monotonic()
         dg.idle_watch()
         assert len(looks) == 2 and looks[0] - t0 < 2 and looks[1] - looks[0] < 3 and len(rounds) == 1, (looks, rounds)
@@ -472,10 +506,12 @@ def test_what_is_wanted() -> None:
     with patched(hyprland_version=lambda: (0, 53, 3)), dg.state_change() as st:
         st["wall_on"], st["zones"] = False, False
     with patched(hyprland_version=lambda: (0, 53, 3)):
-        assert not dg.resident_wanted("wall") and not dg.resident_wanted("zones")
+        assert not dg.resident_wanted("wall") and dg.resident_wanted("zones"), "zones runs without its drag zones too"
         assert dg.resident_wanted("thaw") and dg.resident_wanted("menu")
     with patched(hyprland_version=lambda: (0, 55, 0)):
-        assert not dg.resident_wanted("thaw")
+        assert dg.resident_wanted("thaw") is False
+    with patched(hyprland_version=lambda: None):             # no answer isn't a no
+        assert dg.resident_wanted("thaw") is None
     with patched(kbd_present=lambda: True):
         assert not dg.resident_wanted("kbd")
         with dg.state_change() as st:
@@ -543,11 +579,11 @@ def test_the_watch_and_hyprlands_sockets() -> None:
 
     An event (each title change is four) doesn't make it ask whether Hyprland still runs. Hyprland
     drops a client with 64 waiting events: from the next round it listens again, and looks at the
-    screens then. A config watch that couldn't start is also tried again. If Hyprland is gone, the
-    watch ends.
+    screens then. Once they have been still, what they ended is started again. A config watch that
+    couldn't start is also tried again. If Hyprland is gone, the watch ends.
     """
     os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
-    hypr, synced, armed, trouble = Hypr(), [], [], []
+    hypr, synced, armed, retried, trouble = Hypr(), [], [], [], []
 
     def script() -> None:
         try:
@@ -557,8 +593,12 @@ def test_the_watch_and_hyprlands_sockets() -> None:
                 hypr.clients[0].sendall(b"windowtitle>>1\nactivewindow>>x,y\n")
                 time.sleep(0.005)
             assert hypr.asked - asked <= 2, f"asked {hypr.asked - asked} times whether it is there, for 20 events"
-            hypr.clients[0].sendall(b"monitoraddedv2>>1,TV,x\n")
+            for _ in range(5):                   # a cable with a bad contact
+                hypr.clients[0].sendall(b"monitoraddedv2>>1,TV,x\n")
+                time.sleep(0.02)
             assert until(lambda: len(synced) == 2), "a new screen was missed"
+            assert until(lambda: retried), "what the screens ended stays away"
+            assert len(retried) == 1, "started again while the screens still changed"
             hypr.clients[0].shutdown(socket.SHUT_RDWR)
             hypr.clients[0].close()
             assert until(lambda: len(hypr.clients) == 2), "deaf to the screens for good"
@@ -577,7 +617,10 @@ def test_the_watch_and_hyprlands_sockets() -> None:
             self.fd, self.names, self.short = -1 if len(armed) == 1 else pipe[0], {}, len(armed) < 3
     old = signal.getsignal(signal.SIGTERM)
     try:
-        with patched(watch_round=lambda _w: None, display_sync=lambda: synced.append(1), WATCH_POLL_S=0.2, HyprConfigWatch=NoInotify):
+        with patched(watch_round=lambda _w: None, display_sync=lambda _before: synced.append(1), WATCH_POLL_S=0.2,
+                     SCREENS_STILL=0.3, retry_residents=lambda _w: retried.append(1), HyprConfigWatch=NoInotify,
+                     Pins=lambda: types.SimpleNamespace(run=lambda: None),
+                     Unseen=lambda: types.SimpleNamespace(run=lambda: None, stop=lambda: None)):
             t = threading.Thread(target=script)
             t.start()
             t0 = time.monotonic()
@@ -593,9 +636,60 @@ def test_the_watch_and_hyprlands_sockets() -> None:
 def test_a_battery_that_no_longer_runs_down_is_called_what_it_is() -> None:
     said = []
     for status, title in (("Charging", "Charging"), ("Not charging", "Plugged in"), ("Full", "Battery full"), ("Unknown", "Battery")):
+        dg.CARDS.clear()
         with patched(battery_now=lambda status=status: (18, status), notify=lambda t, b, **_k: said.append((t, b))):
             assert dg.battery_warn(20) is None
         assert said.pop() == (title, "18%") and not said
+
+
+def test_a_game_whose_gamemode_died_gives_performance_mode_back() -> None:
+    """Only GameMode's hook ends the mode that a game began. One begun by hand, or with GameMode there, stays."""
+    for game, daemon, ends in ((True, [], True), (True, [7], False), (False, [], False)):
+        did = []
+        with patched(load_state=lambda game=game: {"perf": True, "perf_game": game}, pids_named=lambda n, d=daemon: {n: d},
+                     spawn=lambda *cmd, did=did, **_k: did.append(cmd[-2:])):
+            dg.lost_game()
+        assert did == ([("perf", "game-end")] if ends else []), (game, daemon, did)
+
+
+def test_a_loose_plug_makes_two_cards_and_not_ten() -> None:
+    said, warned = [], None
+    dg.CARDS.clear()
+    for status in ("Discharging", "Charging") * 5:
+        with patched(battery_now=lambda status=status: (9, status), notify=lambda t, _b, **_k: said.append(t)):
+            warned = dg.battery_warn(warned)
+    assert said == ["Battery at 9%", "Charging"], said
+    dg.CARDS.clear()                                 # a minute later the truth is shown
+    with patched(battery_now=lambda: (9, "Discharging"), notify=lambda t, _b, **_k: said.append(t)):
+        dg.battery_warn(warned)
+    assert said[2:] == ["Battery at 9%"], said
+
+
+def test_a_full_disk_is_said_once() -> None:
+    said, low = [], False
+    for free, cards in ((400, 0), (9, 1), (8, 1), (12, 1), (400, 1), (5, 2)):      # GB of 1000
+        disk = type("d", (), {"f_bavail": free * 10**6, "f_frsize": 1000, "f_blocks": 10**9})
+        with patched(os=type("o", (), {"statvfs": staticmethod(lambda _p, disk=disk: disk)}), notify=lambda t, _b, **_k: said.append(t)):
+            low = dg.disk_warn(low)
+        assert len(said) == cards, (free, said)
+
+
+def test_a_config_that_sources_itself_is_not_reloaded() -> None:
+    conf, own = dg.CONF / "hypr" / "hyprland.conf", root / "elsewhere" / "own.conf"
+    for f in (conf, own):
+        f.parent.mkdir(parents=True, exist_ok=True)
+    conf.write_text(f"source = {own}\n")
+    own.write_text("")
+    reads, said = [], []
+    with patched(hypr_ipc=lambda _c: reads.append(1) or "", notify=lambda t, *_a, **_k: said.append(t)):
+        w = dg.HyprConfigWatch()
+        w.SETTLE = 0
+        for text in (f"source = {own}\n", "gaps_in = 1\n"):
+            own.write_text(text)
+            w.read()
+            quiet(w.fire)
+        os.close(w.fd)
+    assert len(said) == 1 and len(reads) == 1, (said, reads)
 
 
 run(dict(globals()))

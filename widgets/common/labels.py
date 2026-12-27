@@ -16,6 +16,12 @@ from pathlib import Path
 
 from common import hw  # read from sysfs, which wakes no GPU
 
+
+def unseen(words: str) -> str:
+    """Return Pango markup for words that a screen reader says and nobody sees, after a sign on the bar."""
+    return f"<span size='1' alpha='1%' letter_spacing='0'>{words}</span>"
+
+
 SEP = " · "                                   # the one separator
 
 # An `about` is one line, the same in a menu's foot, the panels, the manager and the docs. It tells
@@ -30,7 +36,7 @@ MODES = (
     Mode("orange", "SODIUM", ("sodium", "flipper"), "The orange of old street lamps."),
     Mode("green", "RADIUM", ("radium", "nvidia"), "The green of a luminous watch dial."),
     Mode("purple", "ARGON", ("argon", "foxglove", "violet"), "The violet of an argon tube."),
-    Mode("blue", "NEON", ("neon",), "Neon-sign blue. Neon itself glows red-orange."),
+    Mode("blue", "NEON", ("neon",), "The blue of a neon sign."),
     Mode("pink", "LITHIUM", ("lithium",), "The pink of lithium in a flame."),
     Mode("rainbow", "IRIDIUM", ("iridium",), "The whole spectrum, once round every 2 minutes."),
 )
@@ -83,7 +89,7 @@ SCREEN_EFFECTS = (
     ScreenEffect("crt", "CRT", "Curved glass, scanlines and a shadow mask.", False),
     ScreenEffect("phosphor", "Bloom", "Bright things glow. The gentlest of the four.", False),
     ScreenEffect("chroma", "Chromatic", "Colours part towards the edges, with film grain.", False),
-    ScreenEffect("glitch", "Glitch", "The picture slips now and then. Heavy on battery.", True),
+    ScreenEffect("glitch", "Glitch", "Slips and flickers now and then. Heavy on battery.", True),
 )
 FX = tuple((e.id, e.name) for e in SCREEN_EFFECTS)
 FX_ORDER = tuple(e.id for e in SCREEN_EFFECTS)
@@ -422,3 +428,21 @@ def track_length(seconds: float) -> float:
 def discrete_gpu() -> Path | None:
     """Return the discrete GPU's PCI folder in sysfs, or None. common/hw.py decides which it is."""
     return hw.pci_node(hw.discrete_gpu())
+
+
+def and_list(names: list[str]) -> str:
+    """Return "One, Two and Three"."""
+    return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+
+
+def end_question(verb: str, own: str = "", others: list[str] | None = None) -> str:
+    """Return the question before the session ends: `own`, if the user has written one.
+
+    `others` are the people who are logged in too, and whose programs end with the computer.
+    """
+    return "\n".join(filter(None, (own or f"{verb} now?", others_lose(others or []))))
+
+
+def others_lose(names: list[str]) -> str:
+    """Return what a restart or a shutdown does to the people who are logged in too. "" if there are none."""
+    return f"{and_list(names)} {'is' if len(names) == 1 else 'are'} logged in too, and would lose unsaved work." if names else ""

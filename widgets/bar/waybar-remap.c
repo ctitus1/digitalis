@@ -53,6 +53,11 @@
 // let be. So a scroll that comes GESTURE_GAP_MS after the one before starts a gesture too, stop or
 // none: a hand resting mid-swipe (fingers down, still) that long has ended one stroke anyway.
 //
+// And it keeps a double click from closing what its first half has opened. Waybar runs on-click for
+// each press. DIGITALIS_ONCE is ":" for a press within CLICK_AGAIN_MS of the one before, by the same
+// button at the same place, else empty. A command that begins with it does nothing then
+// (templates/waybar-config.jsonc). GTK asks for a press's source device before the module has it.
+//
 // And it keeps the bar's GTK theme. Each mode selects a GTK theme of its own, and IRIDIUM another
 // every 15 degrees; GTK 3 parses a theme whole each time the name changes (296 KB), 19-24 ms of the
 // bar's main loop every 5 s while IRIDIUM glides (r6-bar), and it can't be told not to from outside:
@@ -65,6 +70,20 @@
 // {{gtk3_panels}}), so what the theme draws, the tray's menus, follows every switch and every
 // IRIDIUM degree, in the bar's own reload. Without the variable (a GTK theme of your own) the bar
 // follows the desktop's theme as any app does.
+//
+// And it ends each tray menu with Quit where the app's own menu has none (Ubuntu's update notifier),
+// or there would be no way to be rid of the icon. Waybar makes a menu with dbusmenu_gtkmenu_new, from
+// the app's name on the session bus, and libdbusmenu puts the app's entries in by position, from the
+// first: what is appended here stays behind them. An app may fill or change its menu at any time, so
+// whether it has a Quit of its own is looked at each time the menu shows, and after each entry that
+// comes. `digitalis close --tray NAME` (lib/digitalis/closing.py) does the quitting. An app that hides
+// entries leaves the lines around them, so a line that parts nothing gets the class "spare", which
+// waybar-style.css gives no room. CSS alone can't tell: GTK 3 has a menu's nodes in the order they came.
+//
+// And it shows the tray while an icon in it shows, and only then. Waybar hides the icon of an app with
+// nothing to say (its status is "Passive"), but looks at the tray itself only when an icon comes or
+// goes, which is before it knows the status: the tray stayed as a gap with a line, and one that was
+// hidden stayed so when an icon in it had something to say. (modules/sni/tray.cpp, 0.15)
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -72,6 +91,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -92,11 +112,16 @@ static GdkCursor *(*cursor_from_name)(GdkDisplay *, const char *);
 static GdkDisplay *(*default_display)(void);
 typedef struct _GdkEvent GdkEvent;
 typedef struct _GdkDevice GdkDevice;
-enum { GDK_SCROLL = 31, GDK_SOURCE_MOUSE = 0 };  // GdkEventType, GdkInputSource
+enum { GDK_BUTTON_PRESS = 4, GDK_SCROLL = 31, GDK_SOURCE_MOUSE = 0 };  // GdkEventType, GdkInputSource
 static GdkDevice *(*real_source_device)(const GdkEvent *);
 static int (*event_type)(const GdkEvent *);
 static int (*device_source)(GdkDevice *);
 static int (*is_scroll_stop)(const GdkEvent *);
+static uint32_t (*event_time)(const GdkEvent *);
+static int (*event_button)(const GdkEvent *, unsigned *);
+static int (*event_place)(const GdkEvent *, double *, double *);
+#define CLICK_AGAIN_MS 400
+#define CLICK_REACH 6                             // px
 // DIGITALIS_SCROLL_GESTURE=<pid>.<count>, in place: put into the environment once, then only its
 // digits change (always as many), so no gesture allocates and the table never moves
 #define GESTURE "DIGITALIS_SCROLL_GESTURE="
@@ -104,12 +129,40 @@ static int (*is_scroll_stop)(const GdkEvent *);
 static char gesture[sizeof GESTURE + 22] = GESTURE "0000000000.0000000000";
 // the theme to keep (DIGITALIS_GTK_THEME, read and taken out of the environment at load), and GTK's
 // and GObject's calls to set it
+typedef struct _GtkWidget GtkWidget;
 typedef struct _GdkScreen GdkScreen;
 typedef struct _GtkStyleProvider GtkStyleProvider;
 static char theme[128];
 static void (*real_add_provider)(GdkScreen *, GtkStyleProvider *, unsigned);
 static void *(*settings_for_screen)(GdkScreen *);
 static void (*object_set)(void *, const char *, ...);
+// for the Quit in a tray menu: libdbusmenu's, GTK's and GLib's (a GtkWidget is a void * here)
+typedef struct _GList { void *data; struct _GList *next, *prev; } GList;
+static void *(*real_menu_new)(char *, char *);
+static void *(*item_with_label)(const char *);
+static void *(*separator_new)(void);
+static const char *(*item_label)(void *);
+static unsigned long (*item_type)(void), (*separator_type)(void);
+static void *(*style_of)(void *);
+static void (*class_add)(void *, const char *), (*class_remove)(void *, const char *);
+static int (*is_a)(void *, unsigned long);
+static void (*menu_append)(void *, void *);
+static GList *(*children_of)(void *);
+static void (*list_free)(GList *);
+static int (*is_visible)(void *);
+static unsigned long (*signal_connect)(void *, const char *, void (*)(void), void *, void (*)(void), int);
+static void *(*object_get)(void *, const char *);
+static void (*object_keep)(void *, const char *, void *, void (*)(void *));
+static void (*real_set_visible)(GtkWidget *, int);
+static GtkWidget *(*parent_of)(GtkWidget *);
+static GtkWidget *(*child_of)(GtkWidget *);
+static const char *(*name_of)(GtkWidget *);
+static unsigned long (*bin_type)(void);
+static void *(*object_ref)(void *);
+static void (*object_unref)(void *);
+static unsigned (*idle_add)(int, int (*)(void *), void *, void (*)(void *));
+static int (*spawn)(const char *, char **, char **, int, void (*)(void *), void *, int *, void **);
+enum { G_SPAWN_QUIET = 1 << 3 | 1 << 4 };       // GSpawnFlags: output and errors go to /dev/null
 
 __attribute__((constructor)) static void init(void) {
     real_get_version = (uint32_t (*)(struct wl_proxy *))dlsym(RTLD_NEXT, "wl_proxy_get_version");
@@ -122,12 +175,42 @@ __attribute__((constructor)) static void init(void) {
     event_type = (int (*)(const GdkEvent *))dlsym(RTLD_DEFAULT, "gdk_event_get_event_type");
     device_source = (int (*)(GdkDevice *))dlsym(RTLD_DEFAULT, "gdk_device_get_source");
     is_scroll_stop = (int (*)(const GdkEvent *))dlsym(RTLD_DEFAULT, "gdk_event_is_scroll_stop_event");
+    event_time = (uint32_t (*)(const GdkEvent *))dlsym(RTLD_DEFAULT, "gdk_event_get_time");
+    event_button = (int (*)(const GdkEvent *, unsigned *))dlsym(RTLD_DEFAULT, "gdk_event_get_button");
+    event_place = (int (*)(const GdkEvent *, double *, double *))dlsym(RTLD_DEFAULT, "gdk_event_get_root_coords");
     real_add_provider = (void (*)(GdkScreen *, GtkStyleProvider *, unsigned))dlsym(RTLD_NEXT, "gtk_style_context_add_provider_for_screen");
     settings_for_screen = (void *(*)(GdkScreen *))dlsym(RTLD_DEFAULT, "gtk_settings_get_for_screen");
     object_set = (void (*)(void *, const char *, ...))dlsym(RTLD_DEFAULT, "g_object_set");
+    real_menu_new = (void *(*)(char *, char *))dlsym(RTLD_NEXT, "dbusmenu_gtkmenu_new");
+    item_with_label = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "gtk_menu_item_new_with_label");
+    separator_new = (void *(*)(void))dlsym(RTLD_DEFAULT, "gtk_separator_menu_item_new");
+    item_label = (const char *(*)(void *))dlsym(RTLD_DEFAULT, "gtk_menu_item_get_label");
+    item_type = (unsigned long (*)(void))dlsym(RTLD_DEFAULT, "gtk_menu_item_get_type");
+    separator_type = (unsigned long (*)(void))dlsym(RTLD_DEFAULT, "gtk_separator_menu_item_get_type");
+    style_of = (void *(*)(void *))dlsym(RTLD_DEFAULT, "gtk_widget_get_style_context");
+    class_add = (void (*)(void *, const char *))dlsym(RTLD_DEFAULT, "gtk_style_context_add_class");
+    class_remove = (void (*)(void *, const char *))dlsym(RTLD_DEFAULT, "gtk_style_context_remove_class");
+    is_a = (int (*)(void *, unsigned long))dlsym(RTLD_DEFAULT, "g_type_check_instance_is_a");
+    menu_append = (void (*)(void *, void *))dlsym(RTLD_DEFAULT, "gtk_menu_shell_append");
+    children_of = (GList *(*)(void *))dlsym(RTLD_DEFAULT, "gtk_container_get_children");
+    list_free = (void (*)(GList *))dlsym(RTLD_DEFAULT, "g_list_free");
+    is_visible = (int (*)(void *))dlsym(RTLD_DEFAULT, "gtk_widget_get_visible");
+    signal_connect = (unsigned long (*)(void *, const char *, void (*)(void), void *, void (*)(void), int))dlsym(RTLD_DEFAULT, "g_signal_connect_data");
+    object_get = (void *(*)(void *, const char *))dlsym(RTLD_DEFAULT, "g_object_get_data");
+    object_keep = (void (*)(void *, const char *, void *, void (*)(void *)))dlsym(RTLD_DEFAULT, "g_object_set_data_full");
+    real_set_visible = (void (*)(GtkWidget *, int))dlsym(RTLD_NEXT, "gtk_widget_set_visible");
+    parent_of = (GtkWidget *(*)(GtkWidget *))dlsym(RTLD_DEFAULT, "gtk_widget_get_parent");
+    child_of = (GtkWidget *(*)(GtkWidget *))dlsym(RTLD_DEFAULT, "gtk_bin_get_child");
+    name_of = (const char *(*)(GtkWidget *))dlsym(RTLD_DEFAULT, "gtk_widget_get_name");
+    bin_type = (unsigned long (*)(void))dlsym(RTLD_DEFAULT, "gtk_bin_get_type");
+    object_ref = (void *(*)(void *))dlsym(RTLD_DEFAULT, "g_object_ref");
+    object_unref = (void (*)(void *))dlsym(RTLD_DEFAULT, "g_object_unref");
+    idle_add = (unsigned (*)(int, int (*)(void *), void *, void (*)(void *)))dlsym(RTLD_DEFAULT, "g_idle_add_full");
+    spawn = (int (*)(const char *, char **, char **, int, void (*)(void *), void *, int *, void **))dlsym(RTLD_DEFAULT, "g_spawn_async");
     // set now, before waybar starts its threads: later it is only ever overwritten, so the
     // environment's table is never moved under a thread reading it
     setenv("DIGITALIS_SCROLL", "", 0);
+    setenv("DIGITALIS_ONCE", "", 1);
     if (is_scroll_stop)
         putenv(gesture);
     const char *run = getenv("XDG_RUNTIME_DIR");
@@ -189,7 +272,6 @@ GdkCursor *gdk_cursor_new_for_display(GdkDisplay *display, int type) {
 }
 
 // no tooltips (see the top): what gtkmm's set_tooltip_markup / set_tooltip_text call
-typedef struct _GtkWidget GtkWidget;
 
 void gtk_widget_set_tooltip_markup(GtkWidget *widget, const char *markup) {
     (void)widget;
@@ -199,6 +281,24 @@ void gtk_widget_set_tooltip_markup(GtkWidget *widget, const char *markup) {
 void gtk_widget_set_tooltip_text(GtkWidget *widget, const char *text) {
     (void)widget;
     (void)text;
+}
+
+// whether this press is the second of a double click (see the top). It comes this way more than once
+static void pressed(const GdkEvent *event) {
+    static uint32_t last;
+    static unsigned button;
+    static double x, y;
+    uint32_t at = event_time(event);
+    unsigned b = 0;
+    double px = 0, py = 0;
+    if (at == last && button)
+        return;
+    event_button(event, &b);
+    event_place(event, &px, &py);
+    double dx = px - x, dy = py - y;
+    int again = b == button && at - last < CLICK_AGAIN_MS && dx * dx + dy * dy <= CLICK_REACH * CLICK_REACH;
+    setenv("DIGITALIS_ONCE", again ? ":" : "", 1);
+    last = at, button = b, x = px, y = py;
 }
 
 // what scrolled, and which gesture (see the top): GTK's own calls, for every kind of event, come
@@ -211,6 +311,8 @@ GdkDevice *gdk_event_get_source_device(const GdkEvent *event) {
     static unsigned count;
     static long long at = -GESTURE_GAP_MS - 1;      // the last scroll of the gesture, ms (monotonic)
     GdkDevice *d = real_source_device ? real_source_device(event) : NULL;
+    if (event && event_type && event_time && event_button && event_place && event_type(event) == GDK_BUTTON_PRESS)
+        pressed(event);
     if (d && event && event_type && device_source && event_type(event) == GDK_SCROLL) {
         int wheel = device_source(d) == GDK_SOURCE_MOUSE;
         const char *now = wheel ? "wheel" : "smooth";
@@ -251,4 +353,127 @@ void gtk_style_context_add_provider_for_screen(GdkScreen *screen, GtkStyleProvid
     }
     if (real_add_provider)
         real_add_provider(screen, provider, priority);
+}
+
+// the tray's box, if `w` is that or the event box around it, else NULL. Waybar names the box "tray"
+static GtkWidget *tray_box(GtkWidget *w) {
+    if (is_a(w, bin_type()))
+        w = child_of(w);
+    const char *name = w ? name_of(w) : NULL;
+    return name && strcmp(name, "tray") == 0 ? w : NULL;
+}
+
+// what gtkmm's set_visible calls: for an icon in the tray, and for the tray (see the top)
+void gtk_widget_set_visible(GtkWidget *widget, int visible) {
+    if (!real_set_visible)
+        return;
+    if (!widget || !parent_of || !child_of || !name_of || !bin_type || !is_a || !children_of || !list_free || !is_visible) {
+        real_set_visible(widget, visible);
+        return;
+    }
+    GtkWidget *up = parent_of(widget), *box = tray_box(widget);
+    if (!box) {
+        real_set_visible(widget, visible);
+        box = up ? tray_box(up) : NULL;
+        widget = box ? parent_of(box) : NULL;
+        if (!widget)
+            return;
+    }
+    int any = 0;
+    GList *icons = children_of(box);
+    for (GList *l = icons; l; l = l->next)
+        any |= is_visible(l->data);
+    list_free(icons);
+    real_set_visible(widget, any);
+}
+
+// Quit in a tray menu (see the top). A menu has "digitalis-line" and "digitalis-quit", its last two
+// entries, and the latter "digitalis-name", the app's name on the bus
+static int says_quit(const char *label) {
+    char plain[8] = "";
+    size_t n = 0;
+    for (; label && *label && n < sizeof plain - 1; label++)
+        if (*label != '_')                       // it marks the letter to press
+            plain[n++] = *label;
+    // the word alone, or with the app's name behind it. As tray_quit in lib/digitalis/closing.py
+    return (strncasecmp(plain, "quit", 4) == 0 || strncasecmp(plain, "exit", 4) == 0) && !((plain[4] | 32) >= 'a' && (plain[4] | 32) <= 'z');
+}
+
+static void tidy(void *menu) {
+    void *line = object_get(menu, "digitalis-line"), *quit = object_get(menu, "digitalis-quit");
+    int has = 0;
+    GList *all = children_of(menu);
+    for (GList *l = all; l; l = l->next)
+        if (l->data != line && l->data != quit && is_visible(l->data) && is_a(l->data, item_type()))
+            has |= says_quit(item_label(l->data));
+    real_set_visible(line, !has);
+    real_set_visible(quit, !has);
+    // a line needs an entry above it since the last line, and one below
+    void *open = NULL;
+    int entry = 0;
+    for (GList *l = all; l; l = l->next) {
+        if (!is_visible(l->data))
+            continue;
+        if (!is_a(l->data, separator_type())) {
+            if (open)
+                class_remove(style_of(open), "spare");
+            open = NULL;
+            entry = 1;
+            continue;
+        }
+        class_add(style_of(l->data), "spare");
+        if (entry)
+            open = l->data;
+        entry = 0;
+    }
+    list_free(all);
+}
+
+static void menu_shows(void *menu, void *data) {
+    (void)data;
+    tidy(menu);
+}
+
+static int entries_came(void *menu) {
+    object_keep(menu, "digitalis-soon", NULL, NULL);
+    tidy(menu);
+    return 0;                                    // G_SOURCE_REMOVE
+}
+
+// libdbusmenu appends an entry and only then moves it to its place, so look when it is done
+static void entry_comes(void *menu, void *entry, int position, void *data) {
+    (void)entry;
+    (void)position;
+    (void)data;
+    if (object_get(menu, "digitalis-soon"))
+        return;
+    object_keep(menu, "digitalis-soon", menu, NULL);
+    idle_add(0, entries_came, object_ref(menu), object_unref);        // 0: ahead of the drawing
+}
+
+static void quit_clicked(void *item, void *data) {
+    (void)data;
+    char program[512];
+    const char *home = getenv("HOME");
+    snprintf(program, sizeof program, "%s/.local/bin/digitalis", home ? home : "");
+    char *argv[] = {program, "close", "--tray", object_get(item, "digitalis-name"), NULL};
+    spawn(NULL, argv, NULL, G_SPAWN_QUIET, NULL, NULL, NULL, NULL);
+}
+
+void *dbusmenu_gtkmenu_new(char *name, char *path) {
+    void *menu = real_menu_new ? real_menu_new(name, path) : NULL;
+    if (!menu || !name || !item_with_label || !separator_new || !item_label || !item_type || !separator_type || !style_of || !class_add
+        || !class_remove || !is_a || !menu_append || !children_of || !list_free
+        || !is_visible || !real_set_visible || !signal_connect || !object_get || !object_keep || !object_ref || !object_unref || !idle_add || !spawn)
+        return menu;
+    void *line = separator_new(), *quit = item_with_label("Quit");
+    object_keep(menu, "digitalis-line", object_ref(line), object_unref);
+    object_keep(menu, "digitalis-quit", object_ref(quit), object_unref);
+    object_keep(quit, "digitalis-name", strdup(name), free);
+    menu_append(menu, line);
+    menu_append(menu, quit);
+    signal_connect(quit, "activate", (void (*)(void))quit_clicked, NULL, NULL, 0);
+    signal_connect(menu, "map", (void (*)(void))menu_shows, NULL, NULL, 0);
+    signal_connect(menu, "insert", (void (*)(void))entry_comes, NULL, NULL, 0);
+    return menu;
 }

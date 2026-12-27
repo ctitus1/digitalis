@@ -14,9 +14,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _machine import HOME, REPO, Machine, make_ubuntu, missing, until  # noqa: E402
+from _machine import HOME, IN_HYPRLAND, REPO, Machine, make_ubuntu, missing, until  # noqa: E402
 
 INSTALL = "~/digitalis/install/install.sh"
+# In GNOME's terminal, Ubuntu's own defaults for GNOME count. Over ssh they don't.
+IN_GNOME = "export XDG_CURRENT_DESKTOP=ubuntu:GNOME; "
+BUTTONS = f"{IN_GNOME}gsettings get org.gnome.desktop.wm.preferences button-layout"
 CONSISTENT = "{ dconf dump /org/gnome/desktop/; systemctl --global list-unit-files --state=enabled --no-legend; ls -A ~ ~/.config ~/.local/share ~/.local/bin; } 2>/dev/null"
 
 
@@ -90,24 +93,27 @@ def case_new(check: Case) -> None:
         check("the dry run lists and asks nothing", not code and not asked, said)
         check("and changes nothing", there == (now := m.out(files)), set(now.split()) ^ set(there.split()))
         check("GNOME comes up before", m.login("ubuntu"))
-        before = m.out(CONSISTENT)
-        code, said, asked = m.tty(INSTALL)
+        before, buttons = m.out(CONSISTENT), m.out(BUTTONS)
+        code, said, asked = m.tty(IN_GNOME + INSTALL)
         check("the installer finishes", not code and "Digitalis is installed" in said, said)
         check("with one password", asked == 1, asked)
         check("there are file watches enough", int(m.out("cat /proc/sys/fs/inotify/max_user_instances")) >= 512)
         check("in few lines", len(said.splitlines()) < 90, f"{len(said.splitlines())} lines")
-        code, said, _ = m.tty(INSTALL)
+        check("GNOME's windows keep their buttons", "minimize" in buttons and m.out(BUTTONS) == buttons, m.out(BUTTONS))
+        code, said, _ = m.tty(IN_GNOME + INSTALL)
         check("a second run changes nothing", not code and "Moved your" not in said and "Linked" not in said, said)
         m.desk("gnome-session-quit --logout --no-prompt")
         check("Hyprland comes up", m.login())
         desktop(m, check, "first")
         logout(m, check)
         check("GNOME comes up after it", m.login("ubuntu"))
+        check("and its windows still have their buttons", m.out(BUTTONS) == buttons, m.out(BUTTONS))
         time.sleep(5)
         check(f"a picture: {m.shot('gnome')}", True)
         code, said, _ = m.tty("~/digitalis/install/uninstall.sh --yes")
         check("the uninstaller finishes", not code, said)
         check("and leaves no system file", not (said := m.out("ls /etc/sysctl.d /etc/pam.d | grep digitalis")), said)
+        check("and the buttons on GNOME's windows", m.out(BUTTONS) == buttons, m.out(BUTTONS))
         after = m.out(CONSISTENT)
         lost = sorted(set(before.splitlines()) - set(after.splitlines()))
         check("and GNOME's settings and the services are as before", not lost, "\n".join(lost))
@@ -196,22 +202,32 @@ def second(m: Machine) -> bool:
 
 
 def case_update(check: Case) -> None:
-    """The last release, updated to this commit by git and the installer, as docs/start/install.md says."""
+    """The last release, updated in its running desktop to this commit by its own `digitalis update`, as docs/start/install.md says."""
     with Machine("update") as m:
         clone(m)
         if not check("there's a release before this", tags := newest()):
             return
         tag = tags[0]
-        check(f"it's checked out ({tag})", not (r := m.ssh(f"cd ~/digitalis && git switch -q --detach {tag}")).returncode, r.stderr)
-        code, said, _ = m.tty(INSTALL)
+        # A release is one commit on top of the last one, so this commit's files become that.
+        r = m.ssh(f"cd ~/digitalis && next=$(git -c user.name=x -c user.email=x@example.invalid commit-tree -p {tag}^0 -m next 'main^{{tree}}') && git switch -q -C main {tag} && "
+                  "git clone -q --bare . ~/public.git && git remote set-url origin ~/public.git && git fetch -q && git branch -q -u origin/main && git push -q origin $next:refs/heads/main")
+        check(f"it's checked out ({tag})", not r.returncode and m.out("git -C ~/digitalis describe --tags") == tag, r.stderr)
+        code, said, _ = m.tty(IN_GNOME + INSTALL)
         check(f"{tag} installs", not code, said)
         check("Hyprland comes up", m.login())
-        m.desk("digitalis theme radium; echo 'bind = SUPER, F12, exec, true' >> ~/.config/hypr/local.conf")
-        m.ssh("cd ~/digitalis && git switch -q main")
-        code, said, _ = m.tty(INSTALL)
-        check("the update installs over it", not code, said)
+        m.desk("digitalis theme radium; digitalis zones off; echo 'bind = SUPER, F12, exec, true' >> ~/.config/hypr/local.conf")
+        code, said, asked = m.tty(IN_HYPRLAND + "digitalis update")
+        check("digitalis update goes through, and restarts what runs", not code and "Restarted " in said and "Not all of the desktop" not in said, said)
+        check("without a password", not asked, said)
+        until(lambda: "Nothing is wrong" in m.desk("digitalis doctor"), 10)
+        said = m.desk("digitalis doctor")
+        check("all of the desktop runs, and runs the new version", "Nothing is wrong" in said and "Stopped on purpose" not in said and "off" in m.desk("digitalis zones"), said)
+        check("nothing of the old version is left", not (left := m.out("pgrep -a wl-paste")), left)
+        check(f"a picture: {m.shot('update-at-once')}", True)
         m.desk("digitalis session end logout")
-        check("Hyprland comes up again", m.greeter(20) and m.login())
+        m.greeter(20)
+        check("GNOME's windows have their buttons, whatever the old version did, once the session is over", "minimize" in m.out(BUTTONS), m.out(BUTTONS))
+        check("Hyprland comes up again", m.login())
         desktop(m, check, "updated")
         check("in the mode it was in", "green" in m.desk("digitalis theme"), m.desk("digitalis theme"))
         check("with the user's own settings", "F12" in m.out("cat ~/.config/hypr/local.conf"))
@@ -224,7 +240,8 @@ def case_suite(check: Case) -> None:
         check("Hyprland comes up", m.login())
         m.desk("digitalis idle lock never; digitalis idle sleep never")
         said = m.desk("cd ~/digitalis && tools/check --full 2>&1; echo exit $?", 2400)
-        check("every test passes", said.endswith("exit 0"), said)
+        (HOME / "suite.log").write_text(said)
+        check(f"every test passes: {HOME / 'suite.log'}", said.endswith("exit 0"), said)
         print(indent(said[said.find("Skipped"):] if "Skipped" in said else ""))
 
 

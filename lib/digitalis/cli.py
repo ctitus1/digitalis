@@ -11,8 +11,9 @@ import importlib
 import os
 import sys
 
-from .base import Fail, NoSuch, near, usage
+from .base import HOME, RUN, SELF, Fail, NoSuch, near, usage
 from .gpu import app_gpu_env
+from .proc import elsewhere, lock_age, notify, outside, spawn
 
 # command -> "module:function", called with the arguments after the command. The names are text, so
 # that a key press imports only the module it needs. docs/decisions/0003-python-from-the-checkout.md
@@ -32,19 +33,30 @@ COMMANDS = {
     "zones": "residents:cmd_zones", "cursor": "looks:cmd_cursor", "lock": "lock:cmd_lock", "sleep": "lock:cmd_sleep",
     "lockart": "lock:cmd_lockart", "modal": "residents:cmd_modal", "close": "closing:cmd_close",
     "drift": "iridium:cmd_drift", "games": "games:cmd_games", "docs": "docs:cmd_docs", "doctor": "doctor:cmd_doctor",
-    "update": "update:cmd_update",
+    "night": "night:cmd_night",
+    "text": "comfort:cmd_text", "pointer": "comfort:cmd_pointer", "motion": "comfort:cmd_motion",
+    "update": "update:cmd_update", "notifications": "notes:cmd_notifications", "dnd": "notes:cmd_dnd",
+    "version": "status:cmd_version", "autostart": "autostart:cmd_autostart",
 }
 
 # Other words for a command. They are only suggested, never run.
 SAID = {"mode": "theme", "colour": "theme", "color": "theme", "wallpaper": "wall", "effect": "fx", "lighting": "kbd", "keyboard": "kbd",
         "screenshot": "shot", "record": "shot", "console": "hud", "clipboard": "clip", "shortcuts": "keys", "performance": "perf",
-        "screen": "display", "suspend": "sleep", "help": "help", "manual": "docs", "man": "docs", "upgrade": "update", "pull": "update"}
+        "screen": "display", "font": "text", "fontsize": "text", "mouse": "pointer", "animations": "motion", "nightlight": "night",
+        "bluelight": "night", "redshift": "night", "sunset": "night",
+        "suspend": "sleep", "help": "help", "manual": "docs", "man": "docs", "upgrade": "update", "pull": "update",
+        "notification": "notifications", "notify": "notifications", "quiet": "dnd", "about": "version",
+        "startup": "autostart", "login": "autostart"}
 
 # These take no arguments. Anything after them is refused, not ignored.
-NO_ARGS = ("menu", "power", "clip", "llm", "emoji", "keys", "win", "bootseq", "status", "peek", "btop", "lock", "sleep", "drift")
+NO_ARGS = ("menu", "power", "llm", "emoji", "keys", "win", "bootseq", "status", "peek", "btop", "lock", "sleep", "drift", "version")
 
 
 ASKS_HELP = ("-h", "--help")
+ASKS_VERSION = ("-V", "--version")
+# Nobody waits for these: the bar, the watch or a login runs them, so a failure is no card.
+UNASKED = ("waybar", "bar", "drift", "idle", "lockart", "session", "render")
+SAY_IT = ("lock", "sleep")                      # these show a card of their own if they fail
 COLS_MIN = 20           # a narrower window gets the text for a file
 
 
@@ -61,6 +73,22 @@ def show_help(words: list[str]) -> None:
     from . import commands                  # late: a key press never needs the table
     as_json = "--json" in words
     words = [w for w in words if w != "--json"]
+    try:
+        cols = os.get_terminal_size(sys.stdout.fileno()).columns
+    except (OSError, ValueError):           # a file or a pipe
+        cols = 0
+    cols = cols if cols >= COLS_MIN else 0
+    if words and words != ["all"] and (len(words) > 1 or words[0] not in (*COMMANDS, "help")) and not as_json and not words[0].startswith("-"):
+        if len(words) > 1 and words[0] in COMMANDS and commands.forms(" ".join(words)):
+            print(commands.usage_text(" ".join(words)))         # as in `help wall playlist`
+            return
+        # a typing mistake first: `wal` is wall, and not all that has "wal" in its text
+        close = len(words) == 1 and (words[0] in SAID or near(words[0], COMMANDS))
+        if not close and (found := commands.about(words, cols)):
+            print(found)
+            return
+        if len(words) > 1 and min(map(len, words)) > 2:
+            raise NoSuch(f"No command is about {' '.join(words)!r}.\n  digitalis help all lists them, and Super+Shift+T finds settings.")
     if len(words) > 1:
         usage("help")
     name = "" if words in ([], ["all"]) else words[0] if words == ["help"] else known(words[0])
@@ -68,11 +96,6 @@ def show_help(words: list[str]) -> None:
         import json
         print(json.dumps(commands.records(name), ensure_ascii=False, indent=1))
         return
-    try:
-        cols = os.get_terminal_size(sys.stdout.fileno()).columns
-    except (OSError, ValueError):           # a file or a pipe
-        cols = 0
-    cols = cols if cols >= COLS_MIN else 0
     print(commands.help_of(name, cols) if name else commands.help_all(cols) if words else commands.help_common(cols))
 
 
@@ -81,18 +104,55 @@ def command(argv: list[str]) -> int:
     if not argv or argv[0] in ASKS_HELP or argv[0] == "help":
         show_help([] if not argv or argv[0] in ASKS_HELP or argv[1:2] and argv[1] in ASKS_HELP else argv[1:])
         return 0
-    name, args = known(argv[0]), argv[1:]
+    name, args = known("version" if argv[0] in ASKS_VERSION else argv[0]), argv[1:]
     if args and args[0] in ASKS_HELP:
         show_help([name])
         return 0
     if args and name in NO_ARGS:            # `digitalis power off` must not open the menu
         usage(name)
+    if os.environ.pop("DIGITALIS_RELAYED", None) is None and outside():
+        from .relay import relayed          # late: a key press comes from the desktop
+        if (status := relayed([name, *args])) is not None:
+            return status
     module, _, fn = COMMANDS[name].partition(":")
     run = getattr(importlib.import_module(f"digitalis.{module}"), fn)
     gc.freeze()                 # what is loaded stays, so the collector needn't look at it
     gc.enable()                 # bin/dg turned it off
     run(args)
     return 0
+
+
+def unseen(argv: list[str]) -> bool:
+    """Return whether nobody sees what this prints: a key, a menu row or a click on the bar started it."""
+    if not argv or argv[0] in (*UNASKED, *SAY_IT) or argv[:2] in (["brightness", "dim"], ["brightness", "restore"]) or outside():
+        return False
+    try:
+        where = os.readlink("/proc/self/fd/2")
+    except OSError:
+        return False
+    return where == os.devnull or where.endswith("/digitalis/waybar.log")
+
+
+def show(argv: list[str], text: str) -> None:
+    """Show why a command failed as a notification, if its words would reach nobody."""
+    if not unseen(argv):
+        return
+    import re
+    first, _, rest = text.replace(f"{HOME}/", "~/").partition("\n")
+    title, more = re.match(r"(.+?)(?:[.:]\s+(.*)|[.:]?$)", first + " ").groups()
+    notify(title.strip(), "\n".join(filter(None, [(more or "").strip(), *(line.strip() for line in rest.splitlines())])), tag="digitalis-failed")
+
+
+def watch_again(argv: list[str]) -> None:
+    """Start the session's watch if it has ended, as after `killall python3`. It then starts the rest.
+
+    The bar's supervisor does that too, but both can be gone.
+    """
+    if not argv or argv[0] in UNASKED or outside():
+        return
+    # Nobody has the lock, but somebody had it: the watch has run. Not while the session ends.
+    if (RUN / "idle.lock").exists() and lock_age("idle") is None and lock_age("session-end") is None and not elsewhere():
+        spawn(sys.executable, SELF, "idle", "watch", log=RUN / "idle.log")
 
 
 CANT_WRITE = (errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EACCES, errno.EPERM)
@@ -121,9 +181,11 @@ def main(argv: list[str]) -> int:
         rc = command(argv)
         if sys.stdout:
             sys.stdout.flush()              # here, or a closed pipe shows only as Python exits
+        watch_again(argv)
         return rc
     except Fail as e:
         print(f"digitalis: {e}", file=sys.stderr)
+        show(argv, str(e))
         drop_output()
         return e.status
     except BrokenPipeError:                 # the reader has ended, as after `| head`
@@ -131,11 +193,20 @@ def main(argv: list[str]) -> int:
         return 0
     except KeyboardInterrupt:
         return 130
+    except SystemExit as e:
+        if e.code == 2:                     # usage()
+            show(argv, f"digitalis {' '.join(argv)} makes no sense.\ndigitalis help {argv[0]} has its forms.")
+        raise
     except OSError as e:                    # a full disk, or a folder that belongs to root
         if e.errno not in CANT_WRITE:
             raise
         where = str(e.filename or "")       # write_atomic writes to a .dgtmp file beside it
         where = os.path.dirname(where) if where.endswith(".dgtmp") else where
-        print(f"digitalis: Couldn't save or open a file. {e.strerror}." + (f"\n  {where}" if where else ""), file=sys.stderr)
+        why = f"Couldn't save or open a file. {e.strerror}." + (f"\n  {where}" if where else "")
+        print(f"digitalis: {why}", file=sys.stderr)
+        show(argv, why)
         drop_output()
         return 1
+    except Exception as e:
+        show(argv, f"digitalis {' '.join(argv)} failed.\n{type(e).__name__}: {e}")
+        raise

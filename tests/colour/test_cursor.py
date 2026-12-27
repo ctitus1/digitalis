@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -72,6 +73,13 @@ def main() -> None:
             seen[picture] = shape
             for n in names:
                 assert Path(d, name, "cursors", n).read_bytes() == picture, f"{n} isn't {shape}"
+        # A larger pointer needs Bibata's large pictures. Nobody else pays for them.
+        folder = d
+        sizes = lambda theme: {struct.unpack_from("<I", d, 20 + 12 * i)[0] for d in [Path(folder, theme, "cursors/left_ptr").read_bytes()]
+                               for i in range(struct.unpack_from("<I", d, 12)[0])}
+        large = cur.build("#2b2827", "#f17b00", "#7a3e00", "#ffd0a8", True)
+        assert large == name + "-large" and max(sizes(name)) == 64 and max(sizes(large)) == 96, (large, sizes(name), sizes(large))
+        assert [max(sizes(cur.build_live("#2b2827", "#f17b00", "#7a3e00", "#ffd0a8", wide))) for wide in (False, True, True)] == [64, 96, 96]
         given = cur.for_hyprland(name)
         assert given == f"{name}/hyprland", given
         theme, whole = Path(d, given), Path(d, name, "cursors")

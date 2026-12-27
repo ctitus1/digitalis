@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Has Hyprland draw the pointer again after a mode switch, in the new cursor theme.
 
 `hyprctl setcursor` loads a theme but doesn't redraw the pointer. kick() puts a transparent surface
@@ -7,25 +6,15 @@ arrow, and removes the surface, all in one message. Hyprland draws no frame in b
 underneath then sets its own cursor again.
 
 docs/decisions/0024-redrawing-the-pointer.md has the reasons and what else was tried.
-This is a small Wayland client in plain Python, with no bindings to install. As a script it exits
-with 0 if the cursor was asked for.
 """
 from __future__ import annotations
 
-import array
 import os
-import select
-import socket
 import struct
-import sys
 import time
-from pathlib import Path
 
-try:
-    from common import hypr
-except ImportError:                     # run as a script: widgets/ is the package root
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from common import hypr
+from common import hypr
+from common.wayland import Client, string
 
 SHAPE_DEFAULT, SHAPE_CROSSHAIR = 1, 8          # wp_cursor_shape_device_v1.shape
 OVERLAY = 3                                     # zwlr_layer_shell_v1.layer
@@ -37,11 +26,6 @@ FIXED_IN = (0, 57)
 WARPS = 3                                       # warps at most, one for each frame
 # Seconds that a kick waits at most for a Digitalis layer to release the keyboard (_unsafe).
 HOLD_MAX = 10.0
-
-
-def _string(s: str) -> bytes:
-    b = s.encode() + b"\0"
-    return struct.pack("<I", len(b)) + b + b"\0" * (-len(b) % 4)
 
 
 _version: tuple | None = None
@@ -113,87 +97,6 @@ def _spot() -> tuple[int, int, int, int] | None:
     return None
 
 
-class Client:
-    """One connection to the compositor. lib/digitalis/brightness.py uses it too."""
-
-    def __init__(self) -> None:
-        path = os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
-        self.sock.settimeout(1)
-        self.sock.connect(path)
-        self.next = 2
-        self.buf = b""
-        self.handlers: dict[int, object] = {}
-        self.globals: dict[str, tuple[int, int]] = {}
-        self.registry = self.new(self._global)
-        self.send(1, 1, struct.pack("<I", self.registry))             # wl_display.get_registry
-        self.roundtrip()
-
-    def new(self, handler=None) -> int:
-        i, self.next = self.next, self.next + 1
-        if handler:
-            self.handlers[i] = handler
-        return i
-
-    def send(self, obj: int, op: int, payload: bytes = b"", fds: tuple = ()) -> None:
-        msg = struct.pack("<II", obj, ((8 + len(payload)) << 16) | op) + payload
-        if fds:
-            self.sock.sendmsg([msg], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))])
-        else:
-            self.sock.sendall(msg)
-
-    def dispatch(self, timeout: float) -> bool:
-        if not select.select([self.sock], [], [], max(0.0, timeout))[0]:
-            return False
-        data, anc, _f, _a = self.sock.recvmsg(1 << 16, socket.CMSG_SPACE(16 * 4))
-        if not data:
-            raise OSError("the compositor closed the connection")
-        for level, kind, cdata in anc:                                # such as a keymap, which nothing here needs
-            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
-                for fd in array.array("i", cdata[:len(cdata) - len(cdata) % 4]):
-                    os.close(fd)
-        self.buf += data
-        while len(self.buf) >= 8:
-            obj, so = struct.unpack_from("<II", self.buf)
-            size, op = so >> 16, so & 0xFFFF
-            if size < 8 or len(self.buf) < size:
-                break
-            p, self.buf = self.buf[8:size], self.buf[size:]
-            if obj == 1 and op == 0:                                  # wl_display.error(object, code, message)
-                raise OSError("Wayland protocol error: " + p[12:].split(b"\0")[0].decode(errors="replace"))
-            h = self.handlers.get(obj)
-            if h:
-                h(op, p)
-        return True
-
-    def _global(self, op: int, p: bytes) -> None:
-        if op == 0:                                                   # global(name, interface, version)
-            name, n = struct.unpack_from("<II", p)
-            iface = p[8:8 + n - 1].decode(errors="replace")
-            self.globals.setdefault(iface, (name, struct.unpack_from("<I", p, 8 + n + (-n % 4))[0]))
-
-    def close(self) -> None:
-        self.sock.close()
-        # The handlers and this object refer to each other. Uncleared, each kick left 9 KB until
-        # Python's garbage collector ran.
-        self.handlers.clear()
-
-    def bind(self, iface: str, version: int, handler=None) -> int:
-        name, have = self.globals[iface]
-        i = self.new(handler)
-        self.send(self.registry, 0, struct.pack("<I", name) + _string(iface) + struct.pack("<II", min(version, have), i))
-        return i
-
-    def roundtrip(self) -> None:
-        done = []
-        cb = self.new(lambda op, p: done.append(1))
-        self.send(1, 0, struct.pack("<I", cb))                        # wl_display.sync
-        end = time.monotonic() + 1
-        while not done and time.monotonic() < end:
-            self.dispatch(end - time.monotonic())
-        self.handlers.pop(cb, None)
-
-
 def kick(wait: float = 0.15) -> bool:
     """Ask for the cursor again, and return whether that worked.
 
@@ -242,7 +145,7 @@ def kick(wait: float = 0.15) -> bool:
             elif op == 1:                                             # closed
                 state["closed"] = True
         layer = c.new(on_layer)
-        c.send(shell, 0, struct.pack("<III", layer, surface, 0) + struct.pack("<I", OVERLAY) + _string("digitalis-cursor"))
+        c.send(shell, 0, struct.pack("<III", layer, surface, 0) + struct.pack("<I", OVERLAY) + string("digitalis-cursor"))
         x, y, gx, gy = spot
         c.send(layer, 0, struct.pack("<II", SIZE, SIZE))              # set_size
         c.send(layer, 1, struct.pack("<I", TOP | LEFT))               # set_anchor
@@ -295,11 +198,10 @@ def kick(wait: float = 0.15) -> bool:
             # One write, so that Hyprland draws no frame in between: another shape first, so that
             # the arrow counts as a change, then the arrow. Then the surface goes.
             s = state["serial"]
-            c.sock.sendall(b"".join(struct.pack("<II", obj, ((8 + len(pl)) << 16) | op) + pl for obj, op, pl in (
-                (device, 1, struct.pack("<II", s, SHAPE_CROSSHAIR)),
-                (device, 1, struct.pack("<II", s, SHAPE_DEFAULT)),
-                (layer, 7, b""),                                      # zwlr_layer_surface_v1.destroy
-                (surface, 0, b""))))                                  # wl_surface.destroy
+            c.send_all((device, 1, struct.pack("<II", s, SHAPE_CROSSHAIR)),
+                       (device, 1, struct.pack("<II", s, SHAPE_DEFAULT)),
+                       (layer, 7),                                    # zwlr_layer_surface_v1.destroy
+                       (surface, 0))                                  # wl_surface.destroy
         else:
             c.send(layer, 7)
             c.send(surface, 0)
@@ -307,10 +209,3 @@ def kick(wait: float = 0.15) -> bool:
         return asked
     finally:
         c.close()
-
-
-if __name__ == "__main__":
-    try:
-        sys.exit(0 if kick() else 1)
-    except (OSError, KeyError, ValueError, struct.error):
-        sys.exit(1)

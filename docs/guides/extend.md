@@ -24,7 +24,7 @@ is called `custom/` and a name of your choice.
 | Key | Is |
 |---|---|
 | `exec` | The command. It needs one |
-| `interval` | Seconds between two runs. Without it the command stays, and each line it prints is the new value |
+| `interval` | Seconds between two runs, above 0. Without it the command stays, and each line it prints is the new value |
 | `label` | The word before the value, in capitals like the others |
 | `after`, `before` | The part it stands beside, by its name in [`waybar-config.jsonc`](../../templates/waybar-config.jsonc). Without either it comes after what is playing |
 | `on-click` | A command for a click |
@@ -33,7 +33,9 @@ It also takes the other options of [Waybar's custom module](https://github.com/A
 its own, with its path as `exec`.
 
 For a colour, print JSON and add `"return-type": "json"`: `{"text": "3 GiB", "class": "warn"}`. The classes `idle` and `off` are dim, `warn` and `crit`
-take the warning and error colours. Print an empty line, or nothing, and the reading goes until there is something to say.
+take the warning and error colours. The text is Pango markup then: write `&amp;` for `&` and `&lt;` for `<`. Print an empty line, or nothing, and the reading goes until there is something to say.
+
+A value shows 40 characters at most, then **…**. If a reading stays away, `digitalis doctor` names a command that isn't there.
 
 On a narrow bar your readings give way together, after the built-in ones and before the song's title. A command that stays goes on running meanwhile.
 Each screen has its own bar, which runs the command for itself.
@@ -107,8 +109,8 @@ hyprctl dispatch exec "~/.local/bin/digitalis quick restart"
 ```
 
 Then rest the pointer on the reading or run `digitalis quick local`. For a click too, give the reading
-`"on-click": "~/.local/bin/digitalis quick local"`. If the file fails, the other panels still work. `digitalis doctor` names a mistake in its Python, and
-`$XDG_RUNTIME_DIR/digitalis/quick.log` has every error. The arrow keys follow the order on the bar. Where that isn't known, yours comes after **MEDIA**.
+`"on-click": "~/.local/bin/digitalis quick local"`. If the file fails, the other panels still work, and yours says what is wrong and in which line, as `digitalis
+doctor` does. `$XDG_RUNTIME_DIR/digitalis/quick.log` has every error. The file has 5 seconds to run. The arrow keys follow the order on the bar. Where that isn't known, yours comes after **MEDIA**.
 
 ## Your music player in Media
 
@@ -127,7 +129,7 @@ spaces: for an argument with a space in it, name a script instead.
 
 ## A row in the Digitalis menu
 
-`~/.config/digitalis/menu.local.json` adds rows to the end of the Digitalis menu, under **LOCAL**, and to the Power menu. Open the menu again to see
+`~/.config/digitalis/menu.local.json` adds rows to the end of the Digitalis menu, under **LOCAL**, and to the Power menu. Lines can have `//` comments. Open the menu again to see
 them.
 
 ```json
@@ -177,6 +179,20 @@ A command of your own can run before the end too, as in `"do": [["digitalis", "s
 `session end` takes `logout`, `reboot`, `firmware` or `poweroff`. What stands after `--` runs while everything is still open, and is ended after 60
 seconds. If it fails, nothing closes, and the notification shows the last line that it wrote to its error output. Don't write
 `["spawn", "systemctl", "reboot"]`: your apps would get no time to save.
+
+## From a script, cron or another computer
+
+A script can run any [command](../reference/commands.md) of `digitalis`. Over ssh, from cron, a systemd timer or a text console, the command reaches
+the desktop that you're logged in to, and what it says and its exit status come back. Give cron the whole path. This goes to Neon at eight in the evening:
+
+```text
+0 20 * * * ~/.local/bin/digitalis theme neon
+```
+
+If no desktop of yours runs, a setting is saved for the next login, and a command that would show something ends with 1 and says so. The exit status is
+0 if it worked, 1 if it didn't and 2 if the command makes no sense. `digitalis help --json` lists every form, with what each one changes.
+
+A command that a shortcut, a menu row or a click on the bar starts has no terminal to print to, so if it fails, a notification says why.
 
 ## A menu that a program opens
 

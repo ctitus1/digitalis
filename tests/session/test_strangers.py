@@ -1,8 +1,9 @@
-# long, covers: config/hypr/scripts/dg.sh lib/digitalis/closing.py
-"""What an app says is only text: a window's title at Super+Q."""
+# long, covers: config/hypr/scripts/dg.sh lib/digitalis/closing.py lib/digitalis/notes.py
+"""What an app says is only text: a window's title at Super+Q, and a notification that is copied."""
+import subprocess
 from pathlib import Path
 
-from _rig import Session, check, done, enter, until
+from _rig import SLOW, Session, check, done, enter, until
 
 enter(__file__)
 s = Session()
@@ -29,4 +30,17 @@ for place, go in (("1", ""), ("special:scratch", "movetoworkspace special:scratc
     check(f"a window of Steam's on {place} is hidden", until(lambda: where(steam) == "special:digitalis-closing", 3))
     check("and comes back there", until(lambda place=place: where(steam) == place, 8))
 
+subprocess.run(["notify-send", "-a", "Bank", "Your code is 4711", "-t", "300"], check=True)
+until(lambda: "4711" not in subprocess.run(["makoctl", "list"], capture_output=True, text=True).stdout, 3)
+s.dg_start("notifications")
+check("an earlier notification is listed", until(lambda: "Your code is 4711" in (s.card().get("top") or []), SLOW) and s.has_keys())
+s.enter_keys(["code", "Return"])
+check("and copied", until(lambda: subprocess.run(["wl-paste", "-n"], capture_output=True, text=True).stdout == "Your code is 4711", SLOW))
+lines = []
+for f in Path("/proc").glob("[0-9]*/cmdline"):
+    try:
+        lines.append(f.read_bytes())
+    except OSError:
+        pass
+check("and stands on no command line, which any account can read", any(b"wl-copy" in x for x in lines) and not any(b"4711" in x for x in lines))
 done()

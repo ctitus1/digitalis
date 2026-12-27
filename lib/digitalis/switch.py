@@ -22,7 +22,7 @@ from .hypr import hypr_ipc, in_hyprland
 from .state import DRIFT_MODE, Unread, fragment_lock, load_state, state_change
 from .palette import load_palette
 from .looks import (
-    apply_btop, apply_cursor, gtk_looks, interface_confirm, interface_now, interface_set, title_bars_on, write_looks,
+    apply_btop, apply_cursor, apply_editor_scheme, gtk_looks, interface_confirm, interface_now, interface_set, title_bars_on, write_looks,
 )
 from .lock import LOCK_DIR, lock_art, lock_build_later
 from .effects import perf_border, shader_again
@@ -174,7 +174,8 @@ def apply_mode(want: str, hypr: bool = True) -> None:
     # the files that programs watch, and the signals. The fastest wait for BORDERS_AFTER_S.
     t0 = time.monotonic()
     reload_apps(pids, btop)
-    work = [interface_set(changes)]
+    work = [interface_set(changes), threading.Thread(target=apply_editor_scheme, args=(want,))]
+    work[-1].start()
     try:
         ours = [h for h in held if h[0] == CURRENT / "palette.json"]       # the widgets read this one
         write_held([h for h in held if h not in ours])

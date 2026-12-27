@@ -1,4 +1,5 @@
 """widgets/common/hypr.py against a stand-in for Hyprland's sockets that behaves as 0.53's do."""
+import contextlib
 import errno
 import json
 import os
@@ -52,6 +53,8 @@ class Fake:
             c.close()
 
     def answer(self, q: str) -> str:
+        if q == "j/binds":
+            return "[]"
         if q.removeprefix("j/") in self.said:
             return json.dumps(self.said[q.removeprefix("j/")])
         if q.lstrip("/").startswith("dispatch"):
@@ -115,6 +118,32 @@ def flags(request: str) -> str:
     return out
 
 
+def test_answered(folder: Path) -> None:
+    """A key's question outlasts a Hyprland that stands still, until it isn't wanted or Hyprland has ended."""
+    (folder / "slow").mkdir()
+    cmd = socket.socket(socket.AF_UNIX)
+    cmd.bind(str(folder / "slow/.socket.sock"))
+    cmd.listen(8)
+    real, hypr.folder = hypr.folder, lambda: folder / "slow"
+    try:
+        def serve() -> None:
+            time.sleep(1.2)                              # longer than one request waits
+            while True:
+                with cmd.accept()[0] as c, contextlib.suppress(OSError):
+                    if c.recv(1023):                     # the first has been given up by now
+                        c.sendall(b"[1]")
+                        return
+        threading.Thread(target=serve, daemon=True).start()
+        assert hypr.answered("clients") == [[1]]
+        end = time.monotonic() + 0.5                     # nobody answers from here on
+        assert hypr.answered("clients", wanted=lambda: time.monotonic() < end) is None
+        cmd.close()
+        (folder / "slow/.socket.sock").unlink()
+        assert hypr.answered("clients") is None, "Hyprland has ended"
+    finally:
+        hypr.folder = real
+
+
 def test_no_flags_by_chance(f: Fake) -> None:
     """A "/" in a request must not turn the letters before it into flags.
 
@@ -142,7 +171,8 @@ def test_events(f: Fake) -> None:
         if ln == b"bad>>":
             raise ValueError("odd")
         seen.append(ln)
-    threading.Thread(target=hypr.follow, args=(saw, lambda: again.append(1)), daemon=True).start()
+    jobs = hypr.Jobs()
+    threading.Thread(target=hypr.follow, args=(saw, lambda: again.append(1), "events", jobs), daemon=True, name="follower").start()
     c = f.ev.accept()[0]
     for piece in (b"work", b"spacev2>>3,3\nbad>>\nopen", b"window>>1,2,3,\xc3", b"\xa4\n"):
         c.sendall(piece)
@@ -156,6 +186,10 @@ def test_events(f: Fake) -> None:
         time.sleep(0.01)
     assert seen == [b"workspacev2>>3,3", "openwindow>>1,2,3,ä".encode(), b"after>>"], seen
     assert again == [1]
+    by, done = [], threading.Event()
+    jobs.add(lambda: 1 / 0)
+    jobs.add(lambda: (by.append(threading.current_thread().name), done.set()))
+    assert done.wait(2) and by == ["follower"], f"a job wakes the thread, also after one that failed: {by}"
 
 
 def test_busy_is_not_gone(folder: Path) -> None:
@@ -234,6 +268,7 @@ def main() -> None:
         f.cmd.close()
         test_full_house(d.parent)
         test_busy_is_not_gone(d.parent)
+        test_answered(d.parent)
     assert hypr.get("clients") is None and hypr.options("a", "b") == [{}, {}]
 
 

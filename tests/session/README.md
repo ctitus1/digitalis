@@ -8,6 +8,7 @@ Each `test_*.py` here logs in to Digitalis: Hyprland with the installed config, 
 python3 tests/session/test_lock.py                       # one of them, on this checkout
 BOX_BRANCH=some-branch python3 tests/session/test_lock.py    # on another branch, as committed
 BOX_KEEP=~/box python3 tests/session/test_lock.py        # leaves the box there: home, and in say/run every log
+BOX_SOFT=1 tools/dev box COMMAND                         # the widgets draw as without a graphics driver, with the processor
 python3 tests/session/test_monkey.py 7 90                # another seed, more steps
 ```
 
@@ -32,7 +33,7 @@ print(s.card()["rows"], s.troubles())       # what the menu shows, and what was 
 ```
 
 The session is up before the script starts, so its settings go to `box`: `--own` for your own files, `--mode` and `--set`. `enter()` with
-`writable` or `binds` needs a session that the script starts itself. As at a real login, the templates are rendered before Hyprland starts.
+`writable`, `binds` or `lang` needs a session that the script starts itself. As at a real login, the templates are rendered before Hyprland starts.
 
 `tools/dev try` tries your own files, and `tools/dev shot` takes pictures. [Which to use](../../docs/develop/testing.md#the-sealed-session)
 
@@ -46,12 +47,15 @@ libpam. The password is `right`.
 - **The screen.** Hyprland is given a parent display (`_parent.py`) that shows nothing and names the
   integrated GPU's render node, the only device in the box. Its monitors are headless ones: `eDP-1` stands for
   the panel, `HDMI-A-9` for a TV. There is no socket of your session in there, no NVIDIA node, no HID device.
+- **What Hyprland says of a real screen.** With headless ones it never sends new dmabuf formats. `_relay.py` does so in its place (`test_new_tables.py`).
 - **logind and polkit** (`_logind.py`), on a system bus of the box's own. Asked to sleep, logind waits for the
   delay locks as the real one does, then writes down whether the session was locked: `asleep locked` or
   `asleep open`. Nothing is suspended, so `_sleep.py` adds the time to the lock screen's clock.
 - **`systemctl`, `notify-send`, `udevadm`, `lspci` and `nvidia-smi`** (`STUBS` in `_rig.py`). The first two
   note what they were asked (`said("systemctl")`).
 - PipeWire, NetworkManager and BlueZ aren't there, as on a machine without them (`test_volume.py` starts a PipeWire of its own).
+- **A sandbox in the sandbox.** `bwrap` can't start a second one, so Files shows no thumbnails and no wallpaper can be imported.
+- GNOME's settings portal isn't there: GNOME's own apps start dark and don't follow a switch.
 
 So it can't show what a real suspend, a real monitor or the NVIDIA card does, nor how anything looks.
 
@@ -74,5 +78,8 @@ Try it as a script of `tools/dev box` first. A test then begins with `enter(__fi
 `Session()` returns once the login is up; `s.keys.press("super+Tab")` and `s.type("text")` go through Hyprland's binds;
 `until(...)` waits for a state, so nothing sleeps for a fixed time; `s.look()` has the session's watch look round now, not at
 the end of its 30 s. The keys are those of `Keyboard.ROWS`, by their usual other names too.
+
+`Session(screen="1366x768@1")` is a small screen, `Session(x11=True)` has XWayland and `enter(..., lang="de_DE.UTF-8")` a language: the locale is made if
+the computer lacks it. `s.unplug()` fails if the screen stays: Hyprland can't take away one that mirrors.
 
 `enter(..., writable=("lib/…",))` gives the test a copy of a file to change, and `enter(..., own=True)` the person's own files.

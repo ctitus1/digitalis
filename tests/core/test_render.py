@@ -5,6 +5,8 @@ import contextlib
 import io
 import json
 import re
+import shutil
+import subprocess
 import tomllib
 
 from _sandbox import digitalis, run, sandbox
@@ -50,6 +52,29 @@ def test_every_template_in_every_mode() -> None:
         for f in ("gpu", "display", "input", "fx", "perf", "gaps", "env", "plugins"):
             assert (dg.CURRENT / f"{f}.conf").exists(), f
     assert not list(root.rglob("*.dgtmp"))
+
+
+def test_editor_schemes() -> None:
+    """Each built-in mode has one that names itself, and the accent by which the GTK 4 table finds the mode."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        dg.render_all("custom", apply=False)
+    folder = dg.expand("~/.local/share/gtksourceview-5/styles")
+    for mode in dg.BUILTIN_MODES[:-1]:
+        text = (folder / f"digitalis-{mode}.xml").read_text()
+        assert f'id="digitalis-{mode}"' in text and dg.gtk_tool().ADW_ACCENTS[mode] in text, mode
+        assert dg.load_palette()["mode"][mode]["primary_text"] in text
+    assert 'id="digitalis"' in (folder / "digitalis.xml").read_text() and dg.editor_scheme("custom") == dg.editor_scheme("mine") == "digitalis"
+    # a template of the user's own, from before a mode had its own scheme, and one that another file is made from
+    dg.OWN.mkdir(parents=True, exist_ok=True)
+    (dg.OWN / "sourceview.xml").write_text('<!-- DIGITALIS --><style-scheme name="Mine" id="digitalis"><color value="{{bg}}"/></style-scheme>')
+    dg.OWN_MANIFEST.write_text('[[t]]\nsrc = "sourceview.xml"\nout = "~/elsewhere/my.xml"\n')
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            dg.render_all("green", apply=False)
+        assert 'name="Mine" id="digitalis-green"' in (folder / "digitalis-green.xml").read_text()
+        assert [f.name for f in dg.expand("~/elsewhere").iterdir()] == ["my.xml"]
+    finally:
+        shutil.rmtree(dg.OWN)
 
 
 def test_one_folder_that_cannot_be_written() -> None:
@@ -145,6 +170,32 @@ def test_a_palette_written_again_is_read_again() -> None:
     assert palette.read_toml(f) == {"a": 1} and palette.read_toml(f) is palette.read_toml(f)
     f.write_text("a = 22\n")
     assert palette.read_toml(f) == {"a": 22}
+
+
+def test_the_first_layout_has_latin_letters() -> None:
+    """Hyprland finds a shortcut by the first layout: with a Russian one there, Super+T was dead."""
+    from digitalis.render import latin_first
+    for given, want in ((("us,ru", ""), ("us,ru", "", 0)), (("ru", ""), ("us,ru", "", 1)), (("ru,de", ",nodeadkeys"), ("de,ru", "nodeadkeys,", 1)),
+                        (("il,gr,ru,ara,us", ""), ("us,il,gr,ru", "", 1)), (("us", "dvorak"), ("us", "dvorak", 0))):
+        assert latin_first(*given) == want, (given, latin_first(*given))
+
+
+def test_gnomes_settings_of_the_pointer() -> None:
+    """Only what was changed there comes along, or everybody's typing would get GNOME's defaults."""
+    from digitalis import render
+    base = "org.gnome.desktop.peripherals"
+    said = f"{base}.mouse left-handed true\n{base}.touchpad natural-scroll true\n{base}.keyboard repeat-interval uint32 20\n{base}.keyboard delay uint32 500\n"
+    real, render.sh = render.sh, lambda *_a, **_k: subprocess.CompletedProcess([], 0, said)
+    try:
+        assert render.own_peripherals() == ["input:left_handed = true", "input:repeat_rate = 50"]
+    finally:
+        render.sh = real
+
+
+def test_a_disabled_button_is_never_lit() -> None:
+    """.on, .primary and :disabled weigh the same in CSS, so the last one wins. APPLY in Screens looked ready with nothing to apply."""
+    css = (dg.REPO / "templates/cards.css").read_text()
+    assert css.index("button.wm-btn:disabled {") > css.index("button.wm-btn.primary {")
 
 
 run(dict(globals()))

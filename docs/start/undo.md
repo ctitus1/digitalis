@@ -1,6 +1,6 @@
 # Take Digitalis off again
 
-One script removes it and puts back what it had moved aside. GNOME was there all along.
+One script removes it and puts back what it had moved aside.
 
 If you only want GNOME for today, there's nothing to undo: log out and pick **Ubuntu** from the gear menu.
 
@@ -31,6 +31,7 @@ If the boot or login screens are installed, it asks about them separately, at th
 |---|---|
 | `--dry-run` | List everything it would do, and do none of it. |
 | `--yes` | Don't ask, not even inside Hyprland. The boot and login screens go back to the system's too. sudo may still want your password. |
+| `--everyone` | Take out what all accounts share, even if another one uses Digitalis. |
 <!-- /facts -->
 
 ## What goes
@@ -42,7 +43,7 @@ If the boot or login screens are installed, it asks about them separately, at th
 | Launcher entries, default apps, bookmarks in Files | Removes its own |
 | GNOME's settings | Sets back those that still have the value Digitalis gave them, to what `install.state` says or else to GNOME's default. Dark style stays unless the record says it was something else |
 | btop and Claude Code | Gives btop its default theme, and Claude Code the status line it had before the [usage reading](../guides/claude.md) |
-| The system | Lets the services it stopped start by themselves again, except those of packages the installer added, and removes the lock screen's password check and the keyboard rule |
+| The system | Lets the services it stopped start by themselves again, except those of packages the installer added, and removes the lock screen's password check and the keyboard rule. That's for every account, so it all stays if another one uses Digitalis too or yours may not use `sudo`. `--everyone` takes it out even so |
 
 ## What stays
 

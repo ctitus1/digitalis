@@ -10,7 +10,7 @@ import library as L
 from common import labels
 from manage.base import (
     CHOICE_NAMES, GLYPH, MEDIA, PREFS, RIG_PARAMS, RUN, SEP, SIDE_W, TAB_KIND, VA_PLUGINS, bg, box, btn, clear,
-    drop_popover, lbl, mesh_anims, read_json, reason, run_dg, scene_still, spacer, trough, wheel_scrolls)
+    lbl, mesh_anims, read_json, reason, run_dg, scene_still, spacer, trough, wheel_scrolls)
 from manage.views import StripView, cut_name, cut_tip, draw_progress
 
 
@@ -123,6 +123,12 @@ class Settings:
         f = self.win.get_focus() if self.win else None
         inside = f is not None and (f is self.side or f.is_ancestor(self.side))
         tag = next((k for k, w in self.tagged.items() if w is f), None) if inside else None
+        # WORKAROUND(gtk 4.22, docs/develop/architecture.md#larger-widgets): a text field that goes with
+        # the keyboard in it can end the program, as GTK still tells its input method about it.
+        if inside and isinstance(f, Gtk.Text):
+            self.win.set_focus(None)
+        if self.rename_back is not None:            # a name being typed goes with its field: save it
+            GLib.idle_add(lambda save=self.rename_save: (save(), False)[1])
         for b in (self.side_top, self.insp, self.side_acts):
             clear(b)
         self.title_row_box, self.rename_back, self.hero_view = None, None, None
@@ -135,7 +141,7 @@ class Settings:
             GLib.idle_add(lambda: (adj.set_value(min(keep, max(0.0, adj.get_upper() - adj.get_page_size()))), False)[1])
         if inside:
             w = self.tagged.get(tag) if tag else None
-            GLib.idle_add(lambda: ((w is not None and w.get_root() is not None and w.grab_focus()) or self.focus_grid(), False)[1])
+            GLib.idle_add(lambda: ((self.rename_back is None and w is not None and w.get_root() is not None and w.grab_focus()) or self.focus_grid(), False)[1])
 
     def title_row(self, text: str, rename: bool = False) -> None:
         row = box(spacing=8, cls="wm-title-row")
@@ -161,7 +167,13 @@ class Settings:
 
     def update_undo(self) -> None:
         if self.undo_btn is not None and self.undo_btn.get_root() is not None:
-            self.undo_btn.set_sensitive(bool(self.history or self.trash or self.reel_back) and not self.committing)
+            some = bool(self.history or self.trash or self.reel_back)
+            if not some and self.undo_btn.has_focus():
+                self.focus_grid()
+            self.undo_btn.set_visible(some)
+            self.undo_btn.set_sensitive(not self.committing)
+            # Without a pick it is the only button there.
+            self.side_acts.set_visible(some or self.side_acts.get_last_child() is not self.undo_btn or self.reel_menu is not None)
 
     def section(self, text: str, right: str = "", reset: Gtk.Button | None = None) -> None:
         """Add a block's heading, with a RESET button and `right` (a cost, a count) beside it."""
@@ -189,8 +201,7 @@ class Settings:
         off = not self.st["wall_on"]
         self.title_row(dict(labels.KINDS_PLURAL)[kind])
         none = kind != "scene" and not self.entries(kind)
-        fact = ("couldn't be read" if none and self.trouble else "none yet" if none else "the wallpaper is off" if off
-                else "none picked")
+        fact = ("couldn't be read" if none and self.trouble else "none yet" if none else "none picked")
         self.side_top.append(lbl(fact, "wm-meta", ellipsize=True))
         if not none:                                # without any, the list says how to add one
             self.insp.append(lbl("Pick one and the wallpaper comes back on." if off else "Pick one and it becomes the wallpaper.",
@@ -203,7 +214,6 @@ class Settings:
                                  "Models: OBJ, PLY, STL, glTF 2.0 or GLB, up to 1 GiB.", "wm-about", wrap=True))
             row = box(spacing=8)
             row.set_margin_top(8)
-            row.append(btn("ADD FILES…", "wm-btn", self.add_files))
             row.append(btn("SCAN FOLDERS", "wm-btn", self.scan_folders))
             self.insp.append(row)
             folder = str(L.MEDIA).replace(str(Path.home()), "~")
@@ -396,7 +406,7 @@ class Settings:
         looks = L.looks(kind)
         meta = looks.get(self.edit.get("look"))
         if meta is None:
-            self.insp.append(lbl("No effects found. They belong in widgets/wall/looks." if not looks else "Pick an effect and its settings are here.",
+            self.insp.append(lbl("No effects found. A part of Digitalis is missing." if not looks else "Pick an effect and its settings are here.",
                                  "wm-about", wrap=True))
             return
         name = getattr(meta, "name", "") or meta.id
@@ -693,21 +703,6 @@ class Settings:
         return "TO PLAYLIST ▾" if self.narrow else "ADD TO PLAYLIST ▾"
 
     def reel_button(self) -> Gtk.Button:
-        """Return ADD TO PLAYLIST with its menu: the playlists, and a new one."""
-        mb = btn(self.reel_word(), "wm-btn", self.reel_menu_open, "Add to playlist")
-        pop = Gtk.Popover(has_arrow=False, position=Gtk.PositionType.TOP, halign=Gtk.Align.START)
-        pop.set_parent(mb)
-        mb.connect("destroy", lambda *_: drop_popover(pop))
-        pop.connect("closed", lambda *_: self.keys_back(mb))
-        pop.add_css_class("wm-pop")
-        col = box(True, 0)
-        for rid, r in self.lib.get("reels", {}).items():
-            b = btn(r.get("name") or rid, "wm-pop-row", lambda rid=rid, r=r, pop=pop: (pop.popdown(), self.add_to_reel(rid, r)))
-            b.get_child().set_xalign(0.0)
-            col.append(b)
-        nb = btn("A new playlist", "wm-pop-row", lambda pop=pop: (pop.popdown(), self.add_to_reel(None)))
-        nb.get_child().set_xalign(0.0)
-        col.append(nb)
-        pop.set_child(col)
-        self.reel_menu, self.reel_menu_pop = mb, pop
-        return mb
+        """Return ADD TO PLAYLIST. Its menu is reel_menu_open()."""
+        self.reel_menu = btn(self.reel_word(), "wm-btn", self.reel_menu_open, "Add to playlist")
+        return self.reel_menu

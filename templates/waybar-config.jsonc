@@ -32,19 +32,24 @@
                      "custom/local"],
   "modules-center": [],
   "fixed-center": false,           // empty, it still sat in the middle, and cut a title that reached past half the bar
-  "modules-right":  ["custom/rec", "custom/perf",
+  "modules-right":  ["custom/rec", "custom/mic", "custom/perf",
                      "custom/claude", "custom/ollama",
                      "custom/system",
                      "bluetooth", "custom/net",
-                     "pulseaudio", "custom/brt", "custom/kbd", "battery",
-                     "tray", "group/more", "clock",
+                     "pulseaudio", "custom/brt", "custom/kbd", "custom/screens", "battery",
+                     "custom/layout", "tray", "group/more", "clock", "custom/dnd",
                      "custom/mode", "custom/power"],
 
+  // A command that opens something starts with $DIGITALIS_ONCE. It is empty, and ":" for the second
+  // press of a double click, which would close it again (widgets/bar/waybar-remap.c).
+  //
+  // widgets/bar/name.sh writes this name and the mode's. On a very narrow bar both are short.
   "custom/logo": {
-    "format": "DIGITALIS",
+    "exec": "{{repo}}/widgets/bar/name.sh logo",
+    "return-type": "json", "interval": "once", "signal": 9,
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/menu.sh menu",
-    "on-click-right": "~/.local/bin/digitalis hud"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/menu.sh menu",
+    "on-click-right": "$DIGITALIS_ONCE ~/.local/bin/digitalis hud"
   },
 
   // The workspace tabs: the number, then an icon for each window, or for each app with a count, or
@@ -64,7 +69,7 @@
     "tooltip": false,
     "exec": "{{repo}}/widgets/bar/follow.sh dropdown",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl dispatch togglespecialworkspace dropdown",
+    "on-click": "$DIGITALIS_ONCE hyprctl dispatch togglespecialworkspace dropdown",
     "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
     "smooth-scrolling-threshold": 1.4
   },
@@ -72,7 +77,7 @@
     "tooltip": false,
     "exec": "{{repo}}/widgets/bar/follow.sh scratch",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "hyprctl dispatch togglespecialworkspace scratch",
+    "on-click": "$DIGITALIS_ONCE hyprctl dispatch togglespecialworkspace scratch",
     "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
     "smooth-scrolling-threshold": 1.4
   },
@@ -161,7 +166,7 @@
     "tooltip": false,
     "exec": "{{repo}}/widgets/bar/follow.sh more",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "~/.config/hypr/scripts/dg.sh overview",
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh overview",
     "on-scroll-up": "{{repo}}/widgets/bar/ws.sh step -1", "on-scroll-down": "{{repo}}/widgets/bar/ws.sh step 1",
     "smooth-scrolling-threshold": 1.4
   },
@@ -172,11 +177,20 @@
     // The date is the label and the time the value, like every readout. In font_desc, the family
     // needs a comma after it. Without it, Pango reads "Barlow Semi Condensed SemiBold" as the
     // family "Barlow Semi" at condensed width, which isn't installed, and draws another bold font.
-    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%' text_transform='uppercase'>{0:%a %d %b}</span> {0:%H:%M}",
-    "format-alt": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%' text_transform='uppercase'>{0:%A %d %B · W%V}</span> {0:%H:%M}",
+    "format": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%' text_transform='uppercase'>{0:L%a %d %b}</span> {0:L%H:%M}",
+    "format-alt": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%' text_transform='uppercase'>{0:L%A %d %B · W%V}</span> {0:L%H:%M}",
     "format-alt-click": "click-right",
-    "on-click": "~/.config/hypr/scripts/dg.sh quick calendar",
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick calendar",
     "tooltip": false
+  },
+
+  // Only while Do not disturb is on: a crossed-out bell beside the time. It is a part of the clock,
+  // and opens the same panel (follow_dnd in widgets/common/tabs.py).
+  "custom/dnd": {
+    "exec": "{{repo}}/widgets/bar/follow.sh dnd",
+    "return-type": "json", "restart-interval": 5,
+    "tooltip": false,
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick calendar"
   },
 
   // The media buttons, hidden if there is nothing to control. They have the same player as the
@@ -186,8 +200,9 @@
     "exec": "{{repo}}/widgets/bar/follow.sh transport",
     "return-type": "json",
     "restart-interval": 5,
-    "format": "{icon}",
+    "format": "{icon}<span size='1' alpha='1%'> previous</span>",
     "format-icons": {"Playing": "󰒮", "Paused": "󰒮"},
+    "hide-empty-text": true,
     "tooltip": false,
     "on-click": "playerctl previous"
   },
@@ -196,8 +211,9 @@
     "exec": "{{repo}}/widgets/bar/follow.sh transport",
     "return-type": "json",
     "restart-interval": 5,
-    "format": "{icon}",
+    "format": "{icon}<span size='1' alpha='1%'> {alt}</span>",
     "format-icons": {"Playing": "󰏤", "Paused": "󰐊"},
+    "hide-empty-text": true,
     "tooltip": false,
     "on-click": "playerctl play-pause"
   },
@@ -206,8 +222,9 @@
     "exec": "{{repo}}/widgets/bar/follow.sh transport",
     "return-type": "json",
     "restart-interval": 5,
-    "format": "{icon}",
+    "format": "{icon}<span size='1' alpha='1%'> next</span>",
     "format-icons": {"Playing": "󰒭", "Paused": "󰒭"},
+    "hide-empty-text": true,
     "tooltip": false,
     "on-click": "playerctl next"
   },
@@ -227,7 +244,7 @@
     // A click goes to the player and hushes the panel, which would otherwise open over the window
     // that the click raised. With nothing playing, the slot is hidden. If quick.local.py names a
     // music player (MediaLocal), it shows NOT PLAYING, and a click starts that player.
-    "on-click": "~/.config/hypr/scripts/dg.sh quick hush media & ~/.local/bin/digitalis media focus",
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick hush media & $DIGITALIS_ONCE ~/.local/bin/digitalis media focus",
     "on-click-right": "playerctl next",
     "on-click-middle": "playerctl previous",
     "on-scroll-up": "playerctl position 5+",
@@ -239,9 +256,10 @@
     // A switch writes the tab's words before it tells the bar (bar_mode in
     // lib/digitalis/palette.py). Reading them takes a millisecond, so the name changes in the same
     // frame as the colours.
-    "exec": "cat {{current}}/bar-mode.json 2>/dev/null || ~/.local/bin/digitalis waybar mode",
+    "exec": "{{repo}}/widgets/bar/name.sh mode",
     "return-type": "json",
-    // no interval: it runs once, then on signal 9, when the mode or the screen effect changes
+    // no interval: it runs once, then on signal 9, when the mode or the screen effect changes, or
+    // the name gives way
     "signal": 9,
     "tooltip": false,
     // A click changes the mode (a right click to the one before) and hushes the display panel,
@@ -250,7 +268,7 @@
     "on-click": "~/.config/hypr/scripts/dg.sh quick hush mode & ~/.local/bin/digitalis theme toggle",
     "on-click-right": "~/.config/hypr/scripts/dg.sh quick hush mode & ~/.local/bin/digitalis theme prev",
     // a middle click opens the Digitalis menu, and the panel stays shut until the pointer leaves
-    "on-click-middle": "~/.config/hypr/scripts/dg.sh quick close & ~/.config/hypr/scripts/menu.sh menu"
+    "on-click-middle": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick close & $DIGITALIS_ONCE ~/.config/hypr/scripts/menu.sh menu"
   },
 
   // Only while the capture overlay records (widgets/snap): a red dot and the time. A click stops
@@ -263,6 +281,15 @@
     "signal": 10,
     "tooltip": false,
     "on-click": "~/.local/bin/digitalis shot stop"
+  },
+
+  // Only while a program listens to a microphone (follow_mic in widgets/common/tabs.py).
+  "custom/mic": {
+    "exec": "{{repo}}/widgets/bar/follow.sh mic",
+    "return-type": "json", "restart-interval": 5,
+    "tooltip": false,
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick audio",
+    "on-click-right": "~/.config/hypr/scripts/hwkeys.sh mic-mute"
   },
 
   "custom/perf": {
@@ -286,17 +313,17 @@
     "interval": "once",
     "signal": 1,
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick hush ai & ~/.local/bin/digitalis agent claude"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick hush ai & $DIGITALIS_ONCE ~/.local/bin/digitalis agent claude"
   },
 
   // the local model; a click opens opencode in a terminal
   "custom/ollama": {
-    // a stream: it asks Ollama every 10 s and writes a line when the answer changes
+    // a stream: it asks Ollama every 30 s and writes a line when the answer changes
     "exec": "~/.local/bin/digitalis waybar ollama",
     "return-type": "json",
     "restart-interval": 5,
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick hush ai & ~/.local/bin/digitalis agent opencode"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick hush ai & $DIGITALIS_ONCE ~/.local/bin/digitalis agent opencode"
   },
 
   // CPU, MEM, TEMP and GPU in one module, for one panel and one click (btop, focused if it is
@@ -308,7 +335,7 @@
     "restart-interval": 5,
     "tooltip": false,
     // hush by the panel's name, because the module shows four readouts
-    "on-click": "~/.config/hypr/scripts/dg.sh quick hush system & ~/.local/bin/digitalis btop"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick hush system & $DIGITALIS_ONCE ~/.local/bin/digitalis btop"
   },
 
   // Download and upload on the default route, each with a small dim arrow (↓340K ↑12K), or off. The
@@ -319,28 +346,28 @@
     "align": 0,
     "restart-interval": 5,
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick network"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick network"
   },
 
   "bluetooth": {
     // on or off (dim), or how many devices are connected
-    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BT</span> on",
-    "format-off": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BT</span> off",
-    "format-disabled": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BT</span> off",
-    "format-no-controller": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BT</span> none",
-    "format-connected": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BT</span> {num_connections}",
+    "format": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800'>BT</span> on",
+    "format-off": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800'>BT</span> off",
+    "format-disabled": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800'>BT</span> off",
+    "format-no-controller": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800'>BT</span> none",
+    "format-connected": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>BT</span> {num_connections}",
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick bluetooth"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick bluetooth"
   },
 
   // Waybar's wireplumber module keeps the last volume for good once PipeWire has been away. This
   // one, over pipewire-pulse, finds it again. Each state is an upper limit.
   "pulseaudio": {
-    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>VOL</span> {volume}%",
-    "format-muted": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>VOL</span> muted",
+    "format": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>VOL</span> {volume}%",
+    "format-muted": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800'>VOL</span> muted",
     "states": { "normal": 100, "over": 255 },      // louder than 100 % (an app may set it): it distorts, so it says so
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick audio",
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick audio",
     "on-click-right": "~/.config/hypr/scripts/hwkeys.sh mute",
     "scroll-step": 5,
     "smooth-scrolling-threshold": 1.4
@@ -352,7 +379,7 @@
   "custom/brt": {
     "exec": "{{repo}}/widgets/bar/follow.sh brt",
     "return-type": "json", "restart-interval": 5,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick display",
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick display",
     "on-scroll-up": "~/.local/bin/digitalis brightness up",
     "on-scroll-down": "~/.local/bin/digitalis brightness down",
     "smooth-scrolling-threshold": 1.4,
@@ -369,12 +396,12 @@
     // word, too small to see. Waybar says "full" for a full battery on the charger, and "plugged" for
     // one held at a limit. The plug has the accent, from the style, and the value
     // the text's grey: a fixed one, because a new mode only reads the style again.
-    "format": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> on battery</span>",
-    "format-charging": "<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> charging</span> <span font_desc='{{fonts.mono}} 10' line_height='0.6' rise='-300'></span>",
-    "format-plugged": "<span color='#eeedec'><span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%</span><span size='1' alpha='1%'> plugged in</span> <span font_desc='{{fonts.mono}} 10' line_height='0.6' rise='-300'></span>",
-    "format-full": "<span color='#eeedec'><span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%</span><span size='1' alpha='1%'> plugged in, full</span> <span font_desc='{{fonts.mono}} 10' line_height='0.6' rise='-300'></span>",
+    "format": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> on battery</span>",
+    "format-charging": "<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%<span size='1' alpha='1%'> charging</span> <span font_desc='{{fonts.mono}} 13.333px' line_height='0.6' rise='-300'></span>",
+    "format-plugged": "<span color='#eeedec'><span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%</span><span size='1' alpha='1%'> plugged in</span> <span font_desc='{{fonts.mono}} 13.333px' line_height='0.6' rise='-300'></span>",
+    "format-full": "<span color='#eeedec'><span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>BAT</span> {capacity}%</span><span size='1' alpha='1%'> plugged in, full</span> <span font_desc='{{fonts.mono}} 13.333px' line_height='0.6' rise='-300'></span>",
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick power"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick power"
   },
 
   // Your own readout, beside what is playing. Your program writes one line of JSON to
@@ -388,18 +415,28 @@
   "custom/local": {
     "exec": "exec {{repo}}/widgets/bar/own.sh file",
     "return-type": "json", "restart-interval": 5,
-    "format": "\u2064<span font_desc='{{fonts.display}}, SemiBold 9.5' letter_spacing='800' alpha='78%'>{alt}</span> {}",
+    "format": "\u2064<span font_desc='{{fonts.display}}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>{alt}</span> {}",
     "hide-empty-text": true,
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick local"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick local"
+  },
+
+  // The keyboard layout, only for who has more than one (Watcher.keyboard in widgets/common/tabs.py).
+  // A click goes to the next one, as Super+Shift+Space does, and the card names it.
+  "custom/layout": {
+    "exec": "{{repo}}/widgets/bar/follow.sh layout",
+    "return-type": "json", "restart-interval": 5,
+    "tooltip": false,
+    "on-click": "~/.config/hypr/scripts/hwkeys.sh layout"
   },
 
   // The apps' tray icons, never more than three wide. Waybar's tray has no limit, so there are two
   // trays: this one draws the first three icons, and the second, in a drawer, the rest. The style
   // hides the others in each (#tray). The drawer's handle is the count of what it holds (+2).
   // Passive icons show too, so that both trays count alike.
-  "tray": { "icon-size": 14, "spacing": 0, "show-passive-items": true },
-  "tray#more": { "icon-size": 14, "spacing": 0, "show-passive-items": true },
+  // An app marks its icon as passive while it has nothing to say, and Waybar then leaves it out.
+  "tray": { "icon-size": 14, "spacing": 0 },
+  "tray#more": { "icon-size": 14, "spacing": 0 },
   "custom/more": {
     // a stream: it writes a line when an icon appears or goes (the watcher's D-Bus signals)
     "exec": "~/.local/bin/digitalis waybar tray",
@@ -413,6 +450,18 @@
     "modules": ["custom/more", "tray#more"]
   },
 
+  // the screens: rest on it for the panel, click for the window
+  "custom/screens": {
+    "exec": "~/.local/bin/digitalis waybar screens",
+    "return-type": "json",
+    // sent when a screen comes or goes, or is set; the slow poll is for one that was set by hand
+    "interval": 300,
+    "signal": 11,
+    "tooltip": false,
+    "on-click": "$DIGITALIS_ONCE ~/.local/bin/digitalis display open",
+    "on-click-right": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick screens"
+  },
+
   // the keyboard lighting, with its own panel (effect, brightness, speed)
   "custom/kbd": {
     "exec": "~/.local/bin/digitalis waybar kbd",
@@ -421,13 +470,13 @@
     "interval": 300,
     "signal": 7,
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick lighting"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick lighting"
   },
 
   "custom/power": {
-    "format": "⏻",
+    "format": "⏻<span size='1' alpha='1%'> power</span>",
     "tooltip": false,
-    "on-click": "~/.config/hypr/scripts/dg.sh quick power",
-    "on-click-right": "~/.local/bin/digitalis power"
+    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick power",
+    "on-click-right": "$DIGITALIS_ONCE ~/.local/bin/digitalis power"
   }
 }

@@ -1,10 +1,11 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Screenshots and recordings: the capture toolbar over a frozen picture of the screens.
 
 It starts with the session and stays, so that the overlay opens within a few frames. The screens are
 frozen before it shows, so a capture is what was on them when the key was pressed.
 
-This file is the overlay. frames.py freezes the screens, record.py records, files.py saves captures.
+This file is the overlay. frames.py freezes the screens, marks.py draws on them, record.py records,
+files.py saves captures.
 
 `digitalis shot` sends the words in common/protocol.py to snap.sock.
 SIGUSR2 reads the colours again. SIGTERM finishes a recording, then exits.
@@ -32,27 +33,25 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-gi.require_version("Graphene", "1.0")
+gi.require_version("Gsk", "4.0")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, Gio, GLib, Graphene, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gsk, Gtk  # noqa: E402
 
 from common import pixels  # noqa: E402
 from common.hypr import get as hj  # noqa: E402
-from common import modal  # noqa: E402
+from common import modal, motion, procs  # noqa: E402
 from common.keep import keep  # noqa: E402
+from common.paint import rect, rgba  # noqa: E402
 from common.apps import app_name  # noqa: E402
-from common import resident, words  # noqa: E402
-from common.settings import json_object, read as read_settings  # noqa: E402
+from common import resident, sheets, words  # noqa: E402
+from common.current import CURRENT, colours  # noqa: E402
 from common.protocol import BAR_REC  # noqa: E402
-from files import CONF, Line, notify, save_shot  # noqa: E402
-from frames import Frame, Settle, gdk_monitor, grab, rec_geom, screen_sizes, unlocked, visible_windows  # noqa: E402
-from record import (SETTINGS, Adopted, Recorder, backends, find_tools, look_for, no_recorder, options, save_setting,  # noqa: E402
-                    settings, started)
+from files import Line, clear_cards, crop, notify, save_shot  # noqa: E402
+from frames import Frame, Settle, cards_gone, gdk_monitor, grab, no_effect, rec_geom, screen_sizes, unlocked, visible_windows  # noqa: E402
+from record import (SETTINGS, Adopted, Recorder, backends, find_tools, look_for, no_recorder, options, save_setting, settings)  # noqa: E402
 
 LayerShell = _env.layer_shell()
 
-CURRENT = CONF / "digitalis" / "current"
-STATE = CONF / "digitalis" / "state.json"
 RUN = _env.runtime_dir()                # never a guessable name in /tmp
 SOCK = RUN / "snap.sock"
 NS = "digitalis-snap"
@@ -62,9 +61,13 @@ BAR_RESCAN = 2.0                          # s between searches of /proc for a ba
 
 # Nerd Font (Material Design) glyphs
 G = {"area": "\U000f0489", "screen": "\U000f0379", "window": "\U000f0614", "shot": "\U000f0100",
-     "rec": "\U000f0567", "pointer": "\U000f01bf"}
+     "rec": "\U000f0567", "pointer": "\U000f01bf",
+     "arrow": "\U000f09c6", "box": "\U000f0763", "text": "\U000f0284", "hide": "\U000f0209", "undo": "\U000f054c"}
 AREAS = (("area", "SELECTION", "S"), ("screen", "SCREEN", "C"), ("window", "WINDOW", "W"))
 KINDS = (("shot", "Screenshot"), ("rec", "Recording"))
+TOOLS = (("arrow", "Draw an arrow", "A"), ("box", "Draw a box", "B"), ("text", "Write", "T"), ("hide", "Black something out", "H"))
+SOUND = {"off": ("SILENT", "Record without sound"), "computer": ("SOUND", "Record what the computer plays"),
+         "microphone": ("MIC", "Record the microphone")}
 NO_SCREEN = "No screen was found. digitalis display lists the ones Hyprland knows."
 NO_GRIM = "grim isn't installed, and it takes the picture.\nsudo apt install grim adds it."
 NOTHING = {"shot": "No screenshot", "rec": "No recording"}       # titles of the notifications for a failure
@@ -72,28 +75,18 @@ DIM = 0.58            # opacity of the background colour outside the capture
 FADE_IN, FADE_OUT = 0.15, 0.10
 BAR_RISE = 10         # px the toolbar rises while it fades in
 BAR_MARGIN = 40
+BAR_SIDE = 12         # px that stay free beside the toolbar on a narrow screen
+NARROW = 830          # logical px: narrower screens get a small toolbar
 GRAB = 9              # logical px on each side of an edge that grab it
+LENS, LENS_ZOOM = 21, 6                   # the magnifier: screen px across, and logical px for each
 SLIP = 4              # px that a selection has at least; less is a click
 M_MMAP_THRESHOLD = -3                     # mallopt's parameter (glibc's malloc.h)
 
 
 # ─────────────────────────────────────────────────────────────── plumbing
-def palette() -> dict:
-    pal = json_object(CURRENT / "palette.json")
-    modes, last = pal.get("modes") or {}, pal.get("mode")
-    return modes.get(read_settings(STATE, mode=last)["mode"]) or modes.get(last) or {}
-
-
-def rgba(h: str | None, a: float = 1.0) -> Gdk.RGBA:
-    c = Gdk.RGBA()
-    if not h or not c.parse(h):
-        c.parse("#808080")
-    c.alpha = max(0.0, min(1.0, a))
-    return c
-
-
-def rect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
-    return Graphene.Rect().init(x, y, max(0.0, w), max(0.0, h))
+def red(col: dict) -> tuple:
+    c = rgba(col.get("record") or "#ea3d38")
+    return c.red, c.green, c.blue
 
 
 def go_hint(kind: str, area: str, target, can_record: bool) -> tuple[str, bool]:
@@ -157,7 +150,7 @@ class MonView:
         click.connect("pressed", lambda g, n, x, y: app.click(self, n, x, y))
         self.canvas.add_controller(click)
         cancel = Gtk.GestureClick(button=3)
-        cancel.connect("pressed", lambda *_: app.close())
+        cancel.connect("pressed", lambda *_: app.back())
         self.canvas.add_controller(cancel)
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", lambda c, x, y: app.motion(self, x, y))
@@ -166,6 +159,7 @@ class MonView:
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)    # before a toolbar button sees Enter / Space
         keys.connect("key-pressed", app.key)
         win.add_controller(keys)
+        self.keys = keys
         win.connect("notify::is-active", lambda w, _p: None if w.is_active() else app.unfocused())
         self.win = win
         self.cursor = None
@@ -228,6 +222,11 @@ class Snap(Gtk.Application):
         self.windows: list[dict] = []
         self.win_pick, self.win_locked = None, False
         self.drag: dict | None = None
+        self.tool: str | None = None          # one of TOOLS: a press draws instead of selecting
+        self.marks: list = []                 # marks.Mark, oldest first
+        self.typing = None                    # the text mark that takes the keys
+        self.im: Gtk.IMContext | None = None  # while typing: dead keys and input methods work
+        self.lens: tuple | None = None        # (screen, x, y) in its pixels, while an edge is dragged
         self.fade, self.anim = 0.0, None
         self.tick_w, self.tick_id = None, 0
         self.can_hide = False
@@ -263,10 +262,9 @@ class Snap(Gtk.Application):
         p = CURRENT / "snap.css"
         try:
             m = p.stat().st_mtime
-            if force or m != self.css_mtime:
-                self.css.load_from_path(str(p))
+            if (force or m != self.css_mtime) and sheets.load(self.css, p):
                 self.css_mtime = m
-        except (OSError, GLib.Error):
+        except OSError:
             pass
 
     def restyle(self) -> None:
@@ -277,7 +275,7 @@ class Snap(Gtk.Application):
         if not self.frames:
             return
         with self.steady:
-            self.col = palette()
+            self.col = colours()
             for v in self.views.values():
                 v.canvas.queue_draw()
             self.load_css()
@@ -289,7 +287,7 @@ class Snap(Gtk.Application):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_USER)
         self.load_css(True)
-        self.col = palette()
+        self.col = colours()
         self.cfg = settings()
         self.tools, self.tools_t = find_tools(), time.monotonic()
         # Without layer surfaces the overlay would be tiled windows that hold the keyboard. open()
@@ -302,17 +300,19 @@ class Snap(Gtk.Application):
         self.bar = self.build_bar()
         self.screens = Gdk.Display.get_default().get_monitors()       # keep it: its signals end with the object
         self.screens.connect("items-changed", self.screens_changed)
-        self.settle = Settle()
+        self.settle = Settle(lambda: GLib.idle_add(self.early_escape))
         self.settle.start()
         RUN.mkdir(parents=True, exist_ok=True)
-        self.adopt()
+        was_recording = self.adopt()
         self.watch_lock()
         resident.on_signal(signal.SIGUSR2, self.restyle, stay=True)
         resident.on_signal(signal.SIGTERM, self.shutdown_soon)
         resident.on_signal(signal.SIGINT, self.shutdown_soon)
         resident.write_pid("snap")
         words.serve(SOCK, self.command)
-        if self.first:
+        if was_recording and self.first and self.first.startswith("toggle"):
+            self.rec.stop()                      # the key was pressed to end that recording
+        elif self.first:
             GLib.idle_add(lambda: (self.command(self.first.split()), False)[1])
         elif self.layer:
             GLib.idle_add(lambda: (self.warm(), False)[1])
@@ -358,11 +358,11 @@ class Snap(Gtk.Application):
             state["id"] = clock.connect("after-paint", painted)
         GLib.timeout_add(600, done)             # in case no frame is drawn
 
-    def adopt(self) -> None:
-        """Take over the recorder in REC_MARK, left by a snap that died, or remove the mark.
+    def adopt(self) -> bool:
+        """Take over the recorder in REC_MARK, left by a snap that died. Return whether there was one.
 
-        That recorder got the signal to finish, but it can still be writing, or its reaper was
-        killed. The bar then shows it, and it can be stopped as usual.
+        That recorder got the signal to finish. It can still be writing, or its reaper was killed: the
+        bar then shows it, and it can be stopped as usual. Or it has finished, and nobody has said so.
         """
         try:
             first, second = (REC_MARK.read_text().splitlines() + ["", ""])[:2]
@@ -372,12 +372,11 @@ class Snap(Gtk.Application):
             t0 = float(t0)
         except (OSError, ValueError, KeyError, TypeError):
             self.rec_mark(None)
-            return
-        if not start or started(pid) != start:
-            self.rec_mark(None)
-            return
+            return False
         out = Path(info["out"]) if info.get("out") else None
-        self.rec.adopt(Adopted(pid, start), out, str(info.get("label") or "recorder"), t0, state == "stopping")
+        there = bool(start) and procs.born(pid) == start
+        self.rec.adopt(Adopted(pid, start) if there else None, out, str(info.get("label") or "recorder"), t0, state == "stopping")
+        return True
 
     def watch_lock(self) -> None:
         """End a recording and close the overlay when the screen locks.
@@ -421,7 +420,7 @@ class Snap(Gtk.Application):
             self.waiting = 0
         if self.rec.active():
             print("snap: the screen locks: the recording ends", file=sys.stderr, flush=True)
-            self.rec.stop()
+            self.rec.stop("It ended as the screen locked.")
         if any(v.win.get_visible() for v in self.views.values()):
             self.unmap()
 
@@ -461,6 +460,7 @@ class Snap(Gtk.Application):
         bar.set_halign(Gtk.Align.START)          # place_bar() centres it
         bar.set_valign(Gtk.Align.END)
         bar.set_margin_bottom(BAR_MARGIN)
+        bar.set_margin_end(BAR_SIDE)
         head = hbox("snap-head")
         self.tab = label("SCREENSHOT", "snap-tab")
         head.append(self.tab)
@@ -475,24 +475,27 @@ class Snap(Gtk.Application):
         # The hint for Esc is also the cancel button.
         x = Gtk.Button(css_classes=["snap-x"], tooltip_text="Cancel (Esc or right click)")
         esc = hbox(None, 5)
-        for w in (label("ESC", "snap-key"), label("CANCEL", "snap-hint")):
+        self.hint_esc = label("CANCEL", "snap-hint")
+        for w in (label("ESC", "snap-key"), self.hint_esc):
             w.set_valign(Gtk.Align.CENTER)
             esc.append(w)
         x.set_child(esc)
         x.set_valign(Gtk.Align.CENTER)
-        x.connect("clicked", lambda *_: self.close())
+        x.connect("clicked", lambda *_: self.back())
         head.append(x)
         bar.append(head)
 
         body = Gtk.CenterBox(css_classes=["snap-body"])
         areas = hbox("snap-seg")
-        self.area_btn = {}
+        self.area_btn, self.area_word = {}, []
         for key, word, k in AREAS:
             b = Gtk.Button(css_classes=["snap-area"], tooltip_text=f"{word.title()} ({k})")
             inner = hbox(None, 6)                # the glyph overhangs: see .snap-glyph in snap.css
             inner.append(label(G[key], "snap-glyph"))
-            inner.append(label(word, "snap-word"))
+            self.area_word.append(label(word, "snap-word"))
+            inner.append(self.area_word[-1])
             b.set_child(inner)
+            resident.name_it(b, word.title())
             b.connect("clicked", lambda _b, a=key: self.set_area(a))
             areas.append(b)
             self.area_btn[key] = b
@@ -507,12 +510,25 @@ class Snap(Gtk.Application):
         self.shoot.connect("clicked", lambda *_: self.capture())
         body.set_center_widget(self.shoot)
         right = hbox(None, 10)
+        self.tools_box = hbox("snap-seg")
+        self.tool_btn = {}
+        for key, name, k in (*TOOLS, ("undo", "Undo", "Ctrl+Z")):
+            b = Gtk.Button(label=G[key], css_classes=["snap-kind"], tooltip_text=f"{name} ({k})")
+            resident.name_it(b, name)
+            b.connect("clicked", lambda _b, t=key: self.undo() if t == "undo" else self.set_tool(t))
+            self.tools_box.append(b)
+            self.tool_btn[key] = b
+        right.append(self.tools_box)
+        self.snd = Gtk.Button(css_classes=["snap-tog", "word", "sound"])
+        self.snd.set_child(label("", ""))
+        self.snd.connect("clicked", lambda *_: self.next_sound())
+        right.append(self.snd)
         self.ptr = Gtk.Button(label=G["pointer"], css_classes=["snap-tog"], tooltip_text="Show pointer (P)")
         resident.name_it(self.ptr, "Show pointer")
         self.ptr.connect("clicked", lambda *_: self.toggle_pointer())
         right.append(self.ptr)
         self.gpu = Gtk.Button(label="GPU", css_classes=["snap-tog", "word"])      # no glyph says GPU
-        resident.name_it(self.gpu, "Prefer the GPU")
+        resident.name_it(self.gpu, "Record on the GPU")
         self.gpu.connect("clicked", lambda *_: self.toggle_gpu())
         right.append(self.gpu)
         kinds = hbox("snap-seg")
@@ -584,6 +600,16 @@ class Snap(Gtk.Application):
         elif cmd == "quit":
             self.shutdown_soon()
 
+    def early_escape(self) -> bool:
+        """Call off an opening that hasn't the keyboard yet: the window in front got this Esc."""
+        self.freezing = None
+        if self.shown and not any(v.win.is_active() for v in self.views.values()):
+            self.close()
+        if self.waiting and self.asked is not None:
+            GLib.source_remove(self.waiting)
+            self.waiting = 0
+        return False
+
     def soon(self, ms: int, fn, *args) -> None:
         """Run a capture after a pause. Only one waits, as self.waiting. locking() cancels it."""
         def now() -> bool:
@@ -606,6 +632,8 @@ class Snap(Gtk.Application):
         t0 = time.perf_counter()
         if not self.layer:
             notify("The capture toolbar can't open here", "The keys for the whole screen and for the window still work.", urgency="critical")
+            return
+        if modal.refused():                      # the password prompt has the keyboard
             return
         look_for(self.tools)
         if not self.tools.get("grim"):
@@ -635,7 +663,10 @@ class Snap(Gtk.Application):
                     q[what] = hj(what)
             asker = threading.Thread(target=ask, daemon=True)
             asker.start()
-            ok = bool(frames) and grab(frames)
+            clear_cards()
+            cards_gone(self.settle.escaped if self.settle else 0.0)
+            with no_effect(frames):
+                ok = bool(frames) and grab(frames)
             asker.join(2)
             # Ask after the picture too, so that none from a lock, or from before one, is kept.
             q["unlocked"] = unlocked()
@@ -649,7 +680,7 @@ class Snap(Gtk.Application):
         if asked is not self.freezing:
             return False
         self.freezing = None
-        if q.get("unlocked") is False:
+        if q.get("unlocked") is False or modal.refused():     # a password prompt can have come up meanwhile
             return False
         if frames and not ok:
             notify(NOTHING[asked["kind"]], "The screen couldn't be read.", urgency="critical")
@@ -670,7 +701,7 @@ class Snap(Gtk.Application):
         for f in frames:
             f.textures()
         self.load_css()
-        self.col = palette()
+        self.col = colours()
         self.cfg = settings()
         cur = q.get("cursorpos") or {}
         cx, cy = cur.get("x", 0), cur.get("y", 0)
@@ -688,7 +719,8 @@ class Snap(Gtk.Application):
                 self.sel = None
         self.kind, self.area = kind, area
         self.can_hide = self.hides_pointer()
-        self.drag = None
+        self.drag = self.lens = self.tool = None
+        self.marks = []
         self.fade = 0.0
         names = {f.name for f in frames}
         for name, v in list(self.views.items()):
@@ -712,6 +744,10 @@ class Snap(Gtk.Application):
             self.bar_view = view
         self.bar.set_opacity(0.0)
         self.bar.remove_css_class("faded")
+        narrow = home.lw < NARROW                # an upright screen: the glyphs alone, or it wouldn't fit
+        (self.bar.add_css_class if narrow else self.bar.remove_css_class)("narrow")
+        for w in self.area_word:
+            w.set_visible(not narrow)
         self.shown = True
         self.sync()
         # Show the toolbar's screen last: the last one gets the keyboard, and Tab walks the toolbar.
@@ -728,7 +764,8 @@ class Snap(Gtk.Application):
         if not self.shown:
             return
         self.shown = False
-        self.drag = None
+        self.drag = self.lens = None
+        self.end_typing()
         # Release the keyboard now, not after the fade. Keys typed meanwhile would be lost, and the
         # shortcuts of Hyprland would do nothing.
         for v in self.views.values():
@@ -739,6 +776,8 @@ class Snap(Gtk.Application):
         """Hide the overlay and free the frozen pictures. See big_blocks_back() for their memory."""
         self.shown = False
         self.anim = None
+        self.end_typing()
+        self.marks, self.lens = [], None
         self.stop_tick()
         for v in self.views.values():
             v.hide()
@@ -749,7 +788,7 @@ class Snap(Gtk.Application):
         self.refresh_tools()
 
     def animate(self, to: float, dur: float, done=None) -> None:
-        self.anim = (time.monotonic(), self.fade, to, dur, done)
+        self.anim = (time.monotonic(), self.fade, to, motion.length(dur), done)
         w = self.bar_view.canvas if self.bar_view else None
         if w is not None and self.tick_w is not w:
             self.stop_tick()
@@ -765,7 +804,7 @@ class Snap(Gtk.Application):
             self.tick_w, self.tick_id = None, 0
             return GLib.SOURCE_REMOVE
         t0, a, b, dur, done = self.anim
-        p = min(1.0, (time.monotonic() - t0) / dur)
+        p = min(1.0, (time.monotonic() - t0) / dur) if dur else 1.0
         e = 1 - (1 - p) ** 3
         self.fade = a + (b - a) * e
         self.bar.set_opacity(self.fade)
@@ -855,12 +894,14 @@ class Snap(Gtk.Application):
         hole = self.hole(f)
         if hole is None:
             s.append_color(dim, full)
+            self.draw_marks(f, s, a)
             return
         x, y, w, h, inside = hole
         s.append_color(dim, rect(0, 0, W, y))
         s.append_color(dim, rect(0, y + h, W, H - y - h))
         s.append_color(dim, rect(0, y, x, h))
         s.append_color(dim, rect(x + w, y, W - x - w, h))
+        self.draw_marks(f, s, a)
         px = 1 / f.k                                    # one device pixel
         t = 2 * px
         acc = rgba(c.get("primary"), a)
@@ -876,6 +917,51 @@ class Snap(Gtk.Application):
             for cx, cy in ((x - px, y - px), (x + w + px, y - px), (x - px, y + h + px), (x + w + px, y + h + px)):
                 s.append_color(edge, rect(cx - hs / 2 - px, cy - hs / 2 - px, hs + 2 * px, hs + 2 * px))
                 s.append_color(acc, rect(cx - hs / 2, cy - hs / 2, hs, hs))
+            if self.lens and self.lens[0] == f.name:
+                self.draw_lens(f, s, tex is f.tex_c, a)
+
+    def draw_marks(self, f: Frame, s: Gtk.Snapshot, a: float) -> None:
+        if self.kind != "shot":
+            return                               # a film would not have them
+        colour, font = red(self.col), self.font()
+        for m in self.marks:
+            if m.screen != f.name:
+                continue
+            if a < 1:
+                s.push_opacity(a)
+            for part in m.parts(font):
+                cr = s.append_cairo(rect(*(v / f.k for v in part)))
+                cr.scale(1 / f.k, 1 / f.k)
+                m.draw(cr, colour, font, caret=m is self.typing)
+            if a < 1:
+                s.pop()
+
+    def draw_lens(self, f: Frame, s: Gtk.Snapshot, pointer: bool, a: float) -> None:
+        """Draw the pixels around the dragged corner, magnified, on its outer side."""
+        _, px, py = self.lens
+        n, k = LENS, f.k
+        x0, y0 = max(0, min(f.pw - n, px - n // 2)), max(0, min(f.ph - n, py - n // 2))
+        pix = f.pix_c if pointer else (f.pix or f.pix_c)
+        tex = Gdk.MemoryTexture.new(n, n, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(crop(pix, f.pw * 3, x0, y0, n, n)), n * 3)
+        z = round(LENS_ZOOM * k) / k             # whole device pixels for each
+        side, gap, one = n * z, 20, 1 / k
+        _, sx, sy, sw, sh = self.sel
+        lx = px / k + gap if px * 2 >= 2 * sx + sw else px / k - gap - side
+        ly = py / k + gap if py * 2 >= 2 * sy + sh else py / k - gap - side
+        if not 4 <= lx <= f.lw - side - 4:
+            lx = 2 * px / k - lx - side
+        if not 4 <= ly <= f.lh - side - 4:
+            ly = 2 * py / k - ly - side
+        lx, ly = round(lx * k) / k, round(ly * k) / k
+        s.append_color(rgba(self.col.get("border_strong"), a), rect(lx - one, ly - one, side + 2 * one, side + 2 * one))
+        s.append_scaled_texture(tex, Gsk.ScalingFilter.NEAREST, rect(lx, ly, side, side))
+        # The lines run along the pixel edges that the selection ends on.
+        acc = rgba(self.col.get("primary"), a)
+        s.append_color(acc, rect(lx + (px - x0) * z - one / 2, ly, one, side))
+        s.append_color(acc, rect(lx, ly + (py - y0) * z - one / 2, side, one))
+
+    def font(self) -> str:
+        return self.col.get("ui")
 
     def redraw(self, light: bool = False) -> None:
         """Draw everything again and update the toolbar.
@@ -937,6 +1023,19 @@ class Snap(Gtk.Application):
         self.ptr.set_sensitive(ok)
         self.ptr.set_tooltip_text(("Hide pointer (P)" if on else "Show pointer (P)") if ok else
                                   ("This recorder always draws the pointer" if plan else "Nothing to record with"))
+        self.tools_box.set_visible(self.kind == "shot")
+        for key, name, k in TOOLS:
+            b = self.tool_btn[key]
+            (b.add_css_class if key == self.tool else b.remove_css_class)("on")
+            b.set_sensitive(t is not None or key == self.tool)
+            b.set_tooltip_text(f"{name} ({k})" if t else f"{name}: select something first")
+        self.tool_btn["undo"].set_sensitive(bool(self.marks))
+        self.snd.set_visible(self.kind == "rec")
+        word, tip = SOUND[o["audio"]]
+        self.snd.get_child().set_label(word)
+        self.snd.set_tooltip_text(f"{tip}. Click to change (M)")
+        resident.name_it(self.snd, tip)
+        (self.snd.add_css_class if o["audio"] != "off" else self.snd.remove_css_class)("on")
         self.gpu.set_visible(self.kind == "rec")
         (self.gpu.add_css_class if o["gpu"] else self.gpu.remove_css_class)("on")
         if self.kind == "rec":
@@ -949,6 +1048,9 @@ class Snap(Gtk.Application):
     def hint(self, t) -> None:
         """Show what Enter would do now. See go_hint()."""
         word, works = go_hint(self.kind, self.area, t, self.can_record)
+        if self.typing:
+            word, works = "DONE", True
+        self.hint_esc.set_label("DISCARD" if self.typing else "BACK" if self.tool else "CANCEL")
         self.hint_go.set_label(word)
         self.hint_key.set_visible(works)
 
@@ -964,10 +1066,11 @@ class Snap(Gtk.Application):
             # Start on a whole device pixel. Plain centring can start between two, at a scale of
             # 1.25 for example, and then both side edges are blurred.
             n = pixels.step_for(f.k)
-            bw = self.bar.measure(Gtk.Orientation.HORIZONTAL, -1)[1] - self.bar.get_margin_start()
-            self.bar.set_margin_start(max(0, int(f.lw - bw) // 2 // n * n))
+            bw = self.bar.measure(Gtk.Orientation.HORIZONTAL, -1)[1] - self.bar.get_margin_start() - BAR_SIDE
+            bw = min(bw, f.lw - 2 * BAR_SIDE)
+            self.bar.set_margin_start(int(f.lw - bw) // 2 // n * n)
         if self.area == "area" and f is not None and self.sel and self.sel[0] == f.name:
-            bh = self.bar.measure(Gtk.Orientation.VERTICAL, bw + self.bar.get_margin_start())[1]
+            bh = self.bar.measure(Gtk.Orientation.VERTICAL, bw + self.bar.get_margin_start() + BAR_SIDE)[1]
             x, y, w, h = (q / f.k for q in self.sel[1:])
             g = GRAB
             edges = ((x - g, y - g, w + 2 * g, 2 * g), (x - g, y + h - g, w + 2 * g, 2 * g),
@@ -990,7 +1093,7 @@ class Snap(Gtk.Application):
             return f'{SETTINGS.name} sets the recorder to "{o["backend"]}".'
         if o["gpu"]:
             return "Record on the CPU instead (G)"
-        return "Prefer the GPU (G)"
+        return "Record on the GPU (G)"
 
     def place_size(self, v: MonView, t) -> None:
         f = v.frame
@@ -1063,7 +1166,9 @@ class Snap(Gtk.Application):
         if not self.shown or v.frame is None:
             return
         f = v.frame
-        if self.area == "area":
+        if self.tool:
+            v.set_cursor("text" if self.tool == "text" else "crosshair")
+        elif self.area == "area":
             if not self.drag:
                 v.set_cursor(self.cursor_for(self.hit(f, x, y)))
         elif self.area == "window":
@@ -1080,7 +1185,7 @@ class Snap(Gtk.Application):
                 self.redraw()
 
     def click(self, v: MonView, n: int, x: float, y: float) -> None:
-        if not self.shown or v.frame is None:
+        if not self.shown or v.frame is None or self.tool:
             return
         f = v.frame
         if self.area == "window":
@@ -1099,6 +1204,9 @@ class Snap(Gtk.Application):
             self.capture()
 
     def drag_begin(self, v: MonView, x: float, y: float) -> None:
+        if self.shown and self.tool and v.frame is not None:
+            self.start_mark(v.frame, x * v.frame.k, y * v.frame.k)
+            return
         if not self.shown or self.area != "area" or v.frame is None:
             self.drag = None
             return
@@ -1122,6 +1230,10 @@ class Snap(Gtk.Application):
         ddx, ddy = dx * k, dy * k
         cl = lambda val, hi: max(0, min(hi, round(val)))  # noqa: E731
         op = d["op"]
+        if op == "mark":
+            self.marks[-1].x1, self.marks[-1].y1 = cl(d["x0"] + ddx, W), cl(d["y0"] + ddy, H)
+            v.canvas.queue_draw()
+            return
         if op is None:
             x0, y0 = cl(d["x0"], W), cl(d["y0"], H)
             x1, y1 = cl(d["x0"] + ddx, W), cl(d["y0"] + ddy, H)
@@ -1142,11 +1254,92 @@ class Snap(Gtk.Application):
             if b:
                 y1 = cl(oy + oh + ddy, H)
             self.sel = [f.name, min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)]
+        if op != "move":
+            _, x, y, w, h = self.sel
+            px, py = cl(d["x0"] + ddx, W), cl(d["y0"] + ddy, H)
+            if op is not None:                   # an edge: the line it lies on, not where it was gripped
+                px = (x if abs(px - x) < abs(px - x - w) else x + w) if op[0] or op[2] else px
+                py = (y if abs(py - y) < abs(py - y - h) else y + h) if op[1] or op[3] else py
+            self.lens = (f.name, px, py)
         self.redraw(light=True)
+
+    def start_mark(self, f: Frame, x: float, y: float) -> None:
+        """Begin what the tool draws at this place, in the screen's pixels."""
+        from marks import Mark                   # cairo and Pango: not needed until somebody draws
+        self.end_typing()
+        self.marks.append(Mark(f.name, self.tool, x, y, x, y, f.k))
+        if self.tool == "text":
+            self.marks[-1].y0 -= 12 * f.k         # the line's middle is where the pointer is
+            self.begin_typing()
+        else:
+            self.drag = {"f": f, "op": "mark", "x0": x, "y0": y, "moved": False, "was": self.sel, "orig": None}
+        self.redraw()
+
+    def begin_typing(self) -> None:
+        m = self.typing = self.marks[-1]
+        self.im = Gtk.IMMulticontext()
+
+        def commit(_im, text: str) -> None:
+            if self.typing is m:
+                m.text += text
+                self.redraw()
+        self.im.connect("commit", commit)
+        for v in self.views.values():
+            v.keys.set_im_context(self.im)       # a click can move the keyboard to its screen
+            if v.win.is_active():
+                self.im.set_client_widget(v.canvas)
+        self.im.focus_in()
+
+    def end_typing(self, drop: bool = False) -> None:
+        """Take the keys back from the text being typed. drop: throw it away, as if it is empty."""
+        m, self.typing = self.typing, None
+        if m is None:
+            return
+        for v in self.views.values():
+            v.keys.set_im_context(None)
+        self.im.set_client_widget(None)
+        self.im = None
+        if (drop or not m.text.strip()) and m in self.marks:
+            self.marks.remove(m)
+
+    def undo(self) -> None:
+        if self.typing:
+            self.end_typing(drop=True)
+        elif self.marks and not self.drag:
+            self.marks.pop()
+        self.redraw()
+
+    def set_tool(self, tool: str) -> None:
+        """Take up a tool, or put it away if it is the one in use."""
+        if not self.shown or self.kind != "shot" or (self.target() is None and tool != self.tool):
+            return
+        self.end_typing()
+        self.tool = None if tool == self.tool else tool
+        for v in self.views.values():
+            v.set_cursor("text" if self.tool == "text" else "crosshair" if self.tool or self.area == "area" else "default")
+        self.redraw()
+
+    def back(self) -> None:
+        """Do what Esc does: drop the text being typed, put the tool away, or close."""
+        if self.typing:
+            self.end_typing(drop=True)
+            self.redraw()
+        elif self.tool:
+            self.set_tool(self.tool)
+        else:
+            self.close()
 
     def drag_end(self, v: MonView) -> None:
         d, self.drag = self.drag, None
+        self.lens = None
         self.bar.remove_css_class("faded")
+        if d and d["op"] == "mark":
+            m = self.marks[-1] if self.marks else None
+            if m and max(abs(m.x1 - m.x0), abs(m.y1 - m.y0)) < SLIP * m.k:
+                self.marks.pop()                 # a click draws nothing
+            if self.shown:
+                self.redraw()
+            return
         if d and d["moved"] and self.sel and min(self.sel[3:]) < SLIP:
             # A press that hardly moved is a click: restore the selection from before it. If one
             # this small were kept, the next press would drag its edge. Dragging an edge onto the
@@ -1154,8 +1347,8 @@ class Snap(Gtk.Application):
             self.sel = d["was"] if d["op"] is None else None
             self.redraw()
         elif self.shown:
-            self.place_bar()
-        if self.shown and v.frame is not None and self.area == "area":
+            self.redraw()
+        if self.shown and v.frame is not None and self.area == "area" and not self.tool:
             ptr = v.canvas.get_native().get_surface()
             seat = Gdk.Display.get_default().get_default_seat()
             ok, px, py, _m = ptr.get_device_position(seat.get_pointer()) if ptr and seat else (False, 0, 0, 0)
@@ -1167,10 +1360,11 @@ class Snap(Gtk.Application):
         """Return the key that the letter shortcuts use, as GTK's accelerators do.
 
         On a layout without Latin letters, such as Cyrillic, that is the letter that the first
-        layout has on the same key. Keys that aren't letters, such as Escape, stay as they are.
+        layout has on the same key. Hebrew has an apostrophe on W, so any sign is looked up, not only
+        a letter. Keys such as Escape stay as they are.
         """
         kv = Gdk.keyval_to_lower(keyval)
-        if kv < 0x100:
+        if kv > 0xff00 or Gdk.KEY_a <= kv <= Gdk.KEY_z:
             return kv
         ok, latin, *_ = Gdk.Display.get_default().translate_key(code, 0, 0)
         return Gdk.keyval_to_lower(latin) if ok and 0x20 < latin < 0x100 else kv
@@ -1179,8 +1373,26 @@ class Snap(Gtk.Application):
         if not self.shown:
             return False
         kv = self.latin(keyval, code)
+        ctrl, m = state & Gdk.ModifierType.CONTROL_MASK, self.typing
         if kv == Gdk.KEY_Escape:
-            self.close()
+            self.back()
+        elif ctrl and kv == Gdk.KEY_z:
+            self.undo()
+        elif ctrl and kv in (Gdk.KEY_c, Gdk.KEY_s):
+            if self.kind == "shot":              # they never start a recording
+                self.capture(keep=kv == Gdk.KEY_s)
+        elif m:
+            if kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not state & Gdk.ModifierType.SHIFT_MASK:
+                self.end_typing()
+            elif kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+                m.text += "\n"
+            elif kv == Gdk.KEY_BackSpace:
+                m.text = m.text[:-1]
+            self.redraw()
+        elif ctrl and kv == Gdk.KEY_a:
+            self.set_area("screen")
+        elif ctrl and kv < 0xff00:
+            return False                         # not the letter alone
         elif kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
             word, works = go_hint(self.kind, self.area, self.target(), self.can_record)
             if works and word == "SELECT":
@@ -1195,6 +1407,10 @@ class Snap(Gtk.Application):
             self.toggle_pointer()
         elif kv == Gdk.KEY_g and self.kind == "rec":
             self.toggle_gpu()
+        elif kv == Gdk.KEY_m and self.kind == "rec":
+            self.next_sound()
+        elif self.kind == "shot" and (tool := next((t for t, _n, k in TOOLS if kv == ord(k.lower())), None)):
+            self.set_tool(tool)
         elif kv in (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Up, Gdk.KEY_Down) and self.area == "area":
             f = self.frame(self.sel[0]) if self.sel else None
             if f is None:
@@ -1227,11 +1443,15 @@ class Snap(Gtk.Application):
         if not self.shown:
             return
         self.area = area
+        self.end_typing()
+        self.tool = None
         for v in self.views.values():
             v.set_cursor(self.cursor_for(None) if area == "area" else "default")
         self.redraw()
 
     def set_kind(self, kind: str) -> None:
+        if kind != self.kind and self.tool:
+            self.set_tool(self.tool)
         self.kind = kind
         self.redraw()
 
@@ -1245,6 +1465,13 @@ class Snap(Gtk.Application):
         self.can_hide = self.hides_pointer()
         self.redraw()
 
+    def next_sound(self) -> None:
+        now = list(SOUND).index(options(self.cfg)["audio"])
+        if not save_setting("audio", list(SOUND)[(now + 1) % len(SOUND)]):
+            notify("The sound choice wasn't saved", f"{SETTINGS.name} couldn't be written.")
+        self.cfg = settings()
+        self.redraw()
+
     def toggle_pointer(self) -> None:
         if self.kind == "rec" and not self.can_hide:
             return
@@ -1252,16 +1479,18 @@ class Snap(Gtk.Application):
         self.redraw()
 
     # capture -------------------------------------------------------------------------
-    def capture(self) -> None:
+    def capture(self, keep: bool = True) -> None:
+        """Take what is marked out. keep=False only copies a screenshot."""
         if not self.shown:
             return
+        self.end_typing()
         t = self.target()
         if not t or (self.kind == "rec" and not self.can_record):
             return                               # the toolbar says why
         f, x, y, w, h = t
         if self.kind == "shot":
             pix = f.pix_c if (self.pointer["shot"] and f.pix_c) else (f.pix or f.pix_c)
-            self.save.put(save_shot, self.wanted(), pix, f.pw, x, y, w, h)
+            self.save.put(save_shot, self.wanted(), pix, f.pw, x, y, w, h, self.painter(f), keep)
         self.unmap()
         if self.kind == "rec":
             geom = None if self.area == "screen" else rec_geom(f, x, y, w, h)
@@ -1272,6 +1501,15 @@ class Snap(Gtk.Application):
             self.rec.pending = True
             # The overlay has to be off the screen before the recorder's first frame.
             GLib.timeout_add(150, lambda: (self.rec.start(name, geom, cursor), False)[1])
+
+    def painter(self, f: Frame):
+        """Return what puts this screen's marks on a picture of a part of it, or None without marks."""
+        marks = [m for m in self.marks if m.screen == f.name]
+        if not marks:
+            return None
+        from marks import paint
+        colour, font = red(self.col), self.font()
+        return lambda data, w, h, x, y: paint(data, w, h, x, y, marks, colour, font)
 
     def wanted(self):
         """Return a function that says later whether a picture asked for now may be taken or kept.
@@ -1292,12 +1530,15 @@ class Snap(Gtk.Application):
         if not shown and not self.tools.get("grim"):
             notify(NOTHING["shot"], NO_GRIM, urgency="critical")
             return
-        self.take.put(self.instant_io, self.shots, self.wanted(), what, shown, self.pointer["shot"], screen_sizes())
+        self.end_typing()
+        paints = {f.name: self.painter(f) for f in shown}
+        self.take.put(self.instant_io, self.shots, self.wanted(), what, shown, self.pointer["shot"], screen_sizes(), paints)
 
-    def instant_io(self, shot: int, wanted, what: str, shown: list, ptr: bool, sizes: dict) -> None:
+    def instant_io(self, shot: int, wanted, what: str, shown: list, ptr: bool, sizes: dict,
+                   paints: dict | None = None) -> None:
         """Take the picture for instant(). Runs on self.take, where it waits for grim and Hyprland.
 
-        shown: The frozen frames of an open overlay, or an empty list.
+        shown: The frozen frames of an open overlay, or an empty list. paints: painter() for each.
         """
         if shot != self.shots or not wanted():
             return
@@ -1323,9 +1564,14 @@ class Snap(Gtk.Application):
             focused = next((m["name"] for m in mons if m.get("focused")), None)
             f = next((f for f in frames if f.contains(cur.get("x", 0), cur.get("y", 0))),
                      next((f for f in frames if f.name == focused), frames[0]))
-        if not shown and not grab([f], plain=not ptr, pointer=ptr):
-            notify(NOTHING["shot"], "The screen couldn't be read.", urgency="critical")
-            return
+        if not shown:
+            clear_cards()
+            cards_gone(self.settle.escaped if self.settle else 0.0)
+            with no_effect([f]):
+                ok = grab([f], plain=not ptr, pointer=ptr)
+            if not ok:
+                notify(NOTHING["shot"], "The screen couldn't be read.", urgency="critical")
+                return
         pix = f.pix_c if (ptr and f.pix_c) else (f.pix or f.pix_c)
         x, y, w, h = 0, 0, f.pw, f.ph
         if what == "window":
@@ -1340,7 +1586,7 @@ class Snap(Gtk.Application):
             return                               # a later request replaces this one
         if shown:
             GLib.idle_add(lambda: (self.unmap() if self.frames is shown else None, False)[1])
-        self.save.put(save_shot, wanted, pix, f.pw, x, y, w, h)
+        self.save.put(save_shot, wanted, pix, f.pw, x, y, w, h, (paints or {}).get(f.name))
 
     # recording indicator: in the bar ----------------------------------------------------
     # The bar shows it with config/hypr/scripts/rec.sh. A chip over the windows would cover their
@@ -1368,15 +1614,9 @@ class Snap(Gtk.Application):
         A search of /proc takes a few ms, so keep the PIDs and check each one every time. If no
         waybar was found, wait BAR_RESCAN before the next search.
         """
-        def waybar(pid: int) -> bool:
-            try:
-                with open(f"/proc/{pid}/comm", "rb") as f:
-                    return f.read().rstrip(b"\n") == b"waybar" and os.stat(f"/proc/{pid}").st_uid == os.getuid()
-            except OSError:
-                return False
-        self.bar_pids = [p for p in self.bar_pids if waybar(p)]
+        self.bar_pids = [p for p in self.bar_pids if procs.name(p) == "waybar"]
         if not self.bar_pids and time.monotonic() >= self.bar_scan_t:
-            self.bar_pids = [int(p) for p in os.listdir("/proc") if p.isdigit() and waybar(int(p))]
+            self.bar_pids = [p for p in procs.mine() if procs.name(p) == "waybar"]
             if not self.bar_pids:
                 self.bar_scan_t = time.monotonic() + BAR_RESCAN
         for pid in self.bar_pids:
@@ -1403,6 +1643,7 @@ class Snap(Gtk.Application):
         if self.rec.proc is None:
             return False
         self.bar_tell()
+        self.rec.watch_disk()
         self.chip_next()
         return False
 

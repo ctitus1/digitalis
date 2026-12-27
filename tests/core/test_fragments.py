@@ -9,10 +9,11 @@ import io
 import json
 import threading
 
-from _sandbox import digitalis, run, sandbox, unreadable
+from _sandbox import digitalis, patched, run, sandbox, unreadable
 
 root = sandbox()
 dg = digitalis()
+dg.wait_for = lambda done, seconds: dg.hypr_outputs()      # no Hyprland is here to settle, and each wait took 3 s
 
 
 def quiet(fn, *a):
@@ -43,7 +44,7 @@ def during(name: str, act, then) -> None:
 def agree() -> None:
     st = dg.load_state()
     gaps, perf, fx, disp = ((dg.CURRENT / f).read_text() for f in ("gaps.conf", "perf.conf", "fx.conf", "display.conf"))
-    assert ("gaps_in = 4" in gaps) == st["gaps"], (st["gaps"], gaps)
+    assert ("gaps_in = 0" in gaps) == (not st["gaps"]) and "gaps_in = 4" not in gaps, (st["gaps"], gaps)     # on is what the user's files say
     assert ("animations:enabled = false" in perf) == st["perf"], (st["perf"], perf)
     assert ("crt.frag" in fx) == (st["fx"] == "crt"), (st["fx"], fx)
     assert f"mode {dg.display_settings(st)['mode']}," in disp, disp
@@ -77,18 +78,6 @@ def test_two_keys_at_once() -> None:
     agree()
 
 
-@contextlib.contextmanager
-def patched(**names):
-    real = {k: getattr(dg, k) for k in names}
-    for k, v in names.items():
-        setattr(dg, k, v)
-    try:
-        yield
-    finally:
-        for k, v in real.items():
-            setattr(dg, k, v)
-
-
 def test_a_choice_of_screens_is_applied_whoever_writes_it() -> None:
     """IRIDIUM writes display.conf between Super+P's choice and its own write.
 
@@ -102,7 +91,7 @@ def test_a_choice_of_screens_is_applied_whoever_writes_it() -> None:
         with patched(display_sync=real):
             dg.render_all("orange", quiet=True)
         return real(*a, **k)
-    with patched(display_sync=sync, in_hyprland=lambda: True, hypr_outputs=list, hyprctl=lambda *a: sent.append(a)):
+    with patched(display_sync=sync, in_hyprland=lambda: True, hypr_outputs=lambda **_k: [], hyprctl=lambda *a: sent.append(a)):
         quiet(dg.cmd_display, ["mirror"])
         assert sent == [("reload",)], sent
         quiet(dg.cmd_display, ["mirror"])                    # what is on already: nothing to read again
@@ -116,7 +105,8 @@ def test_a_screen_that_comes_while_everything_is_rendered() -> None:
     once.
     """
     sent, outs = [], [{"name": "eDP-1"}]
-    with patched(in_hyprland=lambda: True, hyprctl=lambda *a: sent.append(a), hypr_outputs=lambda: outs, kernel_ports=lambda: {"eDP-1": True, "DP-1": True}):
+    with patched(in_hyprland=lambda: True, hyprctl=lambda *a: sent.append(a), hypr_outputs=lambda *_a, **_k: outs, kernel_ports=lambda: {"eDP-1": True, "DP-1": True},
+                 wait_for=lambda *_a: outs):
         quiet(dg.cmd_display, ["external"])
         for change in (lambda: outs.append({"name": "DP-1"}), lambda: outs.pop()):       # plugged in, and out again
             sent.clear()
@@ -135,7 +125,7 @@ def test_a_render_of_the_files_only_reloads_nothing() -> None:
     reload to the program that made the choice.
     """
     sent, conf = [], dg.CURRENT / "display.conf"
-    with patched(in_hyprland=lambda: True, hypr_outputs=list, hyprctl=lambda *a: sent.append(a)):
+    with patched(in_hyprland=lambda: True, hypr_outputs=lambda **_k: [], hyprctl=lambda *a: sent.append(a)):
         with dg.state_change() as st:
             st["display"] = {"mode": "mirror"}
         quiet(dg.cmd_render, [])
@@ -150,7 +140,7 @@ def test_a_render_of_the_files_only_reloads_nothing() -> None:
 def test_the_screens_are_looked_at_again_after_a_failed_try() -> None:
     tries = []
 
-    def sync() -> None:
+    def sync(_before: list) -> None:
         tries.append(1)
         if len(tries) == 1:
             raise dg.Unread("state.json")
@@ -228,7 +218,7 @@ def test_what_cannot_be_read_is_not_written() -> None:
     def reload_() -> None:
         with contextlib.redirect_stdout(io.StringIO()):
             dg.cmd_theme(["reload"])
-    with patched(READ_AGAIN_S=0.1, BAR_STEADY_S=0, BORDERS_AFTER_S=0, in_hyprland=lambda: True, hypr_outputs=list,
+    with patched(READ_AGAIN_S=0.1, BAR_STEADY_S=0, BORDERS_AFTER_S=0, in_hyprland=lambda: True, hypr_outputs=lambda **_k: [],
                  hyprctl=lambda *a: None, hypr_ipc=lambda _c: ""):
         reload_()
         right, state = files(), dg.STATE_FILE.read_text()
@@ -268,6 +258,34 @@ def test_an_effect_switched_off_stays_off() -> None:
     assert "EMPTY" in " ".join(sent[1:]) and not any("crt.frag" in s for s in sent[1:]), sent
 
 
+def test_a_built_pointer_while_hyprland_stands_still() -> None:
+    """X11 programs still get their size, and nothing falls over."""
+    tool = type("t", (), {"available": staticmethod(lambda: True), "build": staticmethod(lambda *_c: "x"), "built": staticmethod(lambda _n: True)})
+    did = []
+
+    def still(_c, timeout=2):
+        raise TimeoutError("timed out")
+    with patched(cursor_tool=lambda: tool, cursor_large=lambda: False, apply_cursor=lambda _m, _large: did.append("shown"), in_hyprland=lambda: True, hypr_ipc=still,
+                 apply_x_resources=lambda: did.append("x")):
+        quiet(dg.cmd_cursor, [])
+    assert did == ["shown", "x"], did
+
+
+def test_how_large_the_pointer_can_be() -> None:
+    """Hyprland takes a picture of the size times the largest scale, rounded up, and there is none above 96 pixels."""
+    from digitalis import comfort
+    screens = lambda *scales: [{"scale": s} for s in scales]
+    for outs, most, large in ((screens(1), 96, {96}), (screens(1.25), 48, {48, 64, 96}), (screens(1, 2), 48, {48, 64, 96}), (screens(2.25), 32, {24, 48, 64, 96}),
+                              ([*screens(1), {"scale": 2, "disabled": True}], 96, {96}), ([], 96, {96})):
+        assert comfort.cursor_most(outs) == most, (outs, most)
+        assert {n for n in (16, 24, 48, 64, 96) if dg.cursor_large(outs, n)} == large, (outs, large)
+    started = []
+    with patched(spawn=lambda *cmd, **_k: started.append(cmd[2:]), cursor_size=lambda _now=None: 48, cursor_shown=lambda: ("Digitalis-Cursor-1", 48)):
+        for outs in (screens(1), [], screens(1.25)):
+            dg.cursor_follow(outs)
+    assert started == [("cursor",)], started
+
+
 def test_the_wallpaper_hears_what_is_on_at_last() -> None:
     """The wallpaper hears the last state of performance mode.
 
@@ -292,6 +310,11 @@ def test_smear_follows_the_charger_and_perf() -> None:
             assert "gtk-custom-css" in (dg.CURRENT / "ghostty-smear").read_text()
             power[0] = False
             assert dg.write_ghostty_smear() and "on battery" in (dg.CURRENT / "ghostty-smear").read_text()
+            power[0] = True
+            assert dg.write_ghostty_smear()
+            assert dg.hw().note_driver("llvmpipe (LLVM 22.1.2, 256 bits)") and dg.write_ghostty_smear()
+            assert "no graphics driver" in (dg.CURRENT / "ghostty-smear").read_text()
+            assert not dg.hw().note_driver("Mesa Intel(R) HD Graphics 5500") and dg.write_ghostty_smear()
             dg.cmd_perf(["on"])
             assert "performance mode" in (dg.CURRENT / "ghostty-smear").read_text()
     finally:

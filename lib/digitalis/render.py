@@ -4,6 +4,8 @@ docs/develop/mode-switch.md#from-a-colour-to-a-file has the way from a colour to
 """
 from __future__ import annotations
 
+import contextlib
+import itertools
 import json
 import os
 import re
@@ -15,10 +17,10 @@ from .base import CURRENT, HOME, REPO, RUN, TEMPLATES, backup_once, Fail, NoSuch
 from .proc import elsewhere, sh
 from .hypr import in_hyprland
 from .state import MODE_ALIASES, all_modes, fragment_lock, load_state, theme_lock
-from .palette import bar_mode, load_palette, palette_builder
+from .palette import bar_mode, load_palette, mode_name, palette_builder
 from .gpu import write_gpu_conf
 from .looks import (
-    CURSOR_SIZE, apply_looks, cursor_theme_name, gtk_tool, interface_now, interface_set, mode_icons,
+    CURSOR_SIZE, EDITOR_SCHEME, apply_looks, cursor_size, cursor_theme_name, editor_scheme, gtk_tool, interface_now, interface_set, mode_icons,
 )
 from .lock import lock_art
 from .display import display_sync, write_display_conf
@@ -80,6 +82,8 @@ def build_context(pal: dict, mode: str, build: bool = False) -> dict:
     # libadwaita's accent names as Digitalis colours (templates/gtk4-vars.css)
     gt = gtk_tool()
     ctx["adw_table"] = gt.adw_table_css(m, gt.adw_slots(pal["mode"], mode, palette_builder())).rstrip("\n")
+    # the editors' colour scheme (templates/sourceview.xml). write_schemes makes one for each mode
+    ctx.update(scheme=EDITOR_SCHEME, scheme_name="Digitalis", adw_accent=gt.ADW_ACCENTS[gt.adw_slot(mode, m, palette_builder())])
     # the colours named by Digitalis-panels, the GTK theme that the panels keep
     ctx["gtk_panels"] = gt.panel_names(m, palette_builder(), gt.adw_slot(mode, m, palette_builder())).rstrip("\n")
     # the same for its GTK 3 part, which the bar keeps for the tray's menus
@@ -87,7 +91,7 @@ def build_context(pal: dict, mode: str, build: bool = False) -> dict:
     ctx["icon_theme"] = mode_icons(pal["mode"][mode], build=build)       # for Qt apps too (qt6ct.conf)
     # XCURSOR_THEME for the apps started at login: the mode's, once it is built
     ctx["cursor_theme"] = cursor_theme_name()
-    ctx["cursor_size"] = str(CURSOR_SIZE)
+    ctx["cursor_size"] = str(CURSOR_SIZE)        # render_all asks for the present one
     ctx["bar_fade"] = "120ms"                    # render_all has another at times
     return ctx
 
@@ -162,6 +166,18 @@ def fill(name: str, ctx: dict) -> tuple[str, str, list[Fault]]:
     return text, render(text, ctx, name), faults
 
 
+# Programs that don't follow GNOME's text size themselves: a template, and in its result what grows with the text.
+TEXT_SIZES = {"mako": re.compile(r'(font_desc="[^"]*? |^font=.*? |^width=)([\d.]+)(?="|$)', re.M),
+              "qt6ct.conf": re.compile(r'(^(?:fixed|general)="[^,]*,)([\d.]+)', re.M)}
+
+
+def text_factor() -> float:
+    try:
+        return max(0.8, min(2.0, float(interface_now(("text-scaling-factor",)).get("text-scaling-factor", "1"))))
+    except ValueError:
+        return 1.0
+
+
 def filled(ctx: dict, only: set[str] | None = None) -> tuple[list[tuple[Path, str, Entry]], list[Fault]]:
     """Return what to write where, and the mistakes in the user's files. Write nothing.
 
@@ -193,6 +209,9 @@ def filled(ctx: dict, only: set[str] | None = None) -> tuple[list[tuple[Path, st
             if isinstance(why, Fail):
                 raise
             raise Fail(f"Couldn't read a template, so the colours stay as they are.\n  {why.filename or e.srcs}: {why.strerror}") from None
+        for src in TEXT_SIZES.keys() & set(e.srcs):
+            if (f := text_factor()) != 1:
+                text = TEXT_SIZES[src].sub(lambda m, f=f: f"{m[1]}{float(m[2]) * f:.4g}", text)
         if "waybar-config.jsonc" in e.srcs:
             text, wrong = bar_config(text)
             faults += wrong
@@ -215,6 +234,26 @@ PREVIEW_SRCS = {"waybar-colors.css", "waybar-style.css", "hud.css", "menu.css", 
 # The palette and sheet of Qt apps, which IRIDIUM writes with each GTK step. Their order doesn't
 # matter: qt6ct reads them 3 s after the last change in its folder.
 QT_SRCS = {"qt6ct-colors.conf", "qt6ct.conf", "qt.qss", *(f"qt-{n}.xpm" for n in ("up", "down", "check", "dash", "dot"))}
+
+
+def write_schemes(pal: dict) -> None:
+    """Write Text Editor's and gedit's colour scheme for each built-in mode, beside `digitalis`, the present mode's.
+
+    A running editor knows only the schemes that were there at its start. So it follows a switch only
+    if each mode has one, and the setting picks it (apply_editor_scheme).
+    """
+    outs = [expand(e.out) for e in entries()[0] if "sourceview.xml" in e.srcs and not e.own]
+    gt, pb = gtk_tool(), palette_builder()
+    for mode, m in pal["mode"].items():
+        name = editor_scheme(mode)
+        if name == EDITOR_SCHEME:
+            continue
+        ctx = {k: str(v) for k, v in m.items()} | {
+            "mode": mode, "scheme": name, "scheme_name": f"Digitalis {mode_name(m)}", "adw_accent": gt.ADW_ACCENTS[gt.adw_slot(mode, m, pb)]}
+        # the user's own template may have the ID written out
+        text = re.sub(r'(<style-scheme\s[^>]*?\bid=")[^"]*', rf"\g<1>{name}", fill("sourceview.xml", ctx)[1], count=1)
+        for out in outs:
+            write_out(out.with_name(f"{name}.xml"), text)
 
 
 RENDERED = RUN / "rendered"           # its time is when a full render last read the templates
@@ -270,6 +309,8 @@ def render_all(mode: str, quiet: bool = False, only: set[str] | None = None, app
     # the fade over. So it is off while the hue moves, or the bar would trail behind, and during a
     # switch, because the bar's gradients don't fade (apply_mode).
     ctx["bar_fade"] = bar_fade or ("0ms" if live or pal["mode"][mode].get("drift") else "120ms")
+    if full:
+        ctx["cursor_size"] = str(cursor_size())
     if ctx_out is not None:
         ctx_out.update(ctx)
     # Render everything before writing anything, so that a faulty template leaves the desktop as it
@@ -289,11 +330,10 @@ def render_all(mode: str, quiet: bool = False, only: set[str] | None = None, app
             continue
         if write_out(out, text):
             written.append(out)
-    # The lock screen's pictures for this mode, or none until they are drawn in the background. The
-    # drawing starts only after a full render, and not for each hue in passing. In a switch,
-    # apply_mode starts it after saving the mode, which the drawing reads.
-    if full or "hyprlock-colors.conf" in only:
-        lock_art(pal["mode"][mode], build=full and held is None and not pal["mode"][mode].get("drift"))
+    # The lock screen's pictures for this mode, drawn in the background. Not for each hue in passing,
+    # and in a switch, apply_mode starts it after saving the mode, which the drawing reads.
+    if full and held is None and not pal["mode"][mode].get("drift"):
+        lock_art(pal["mode"][mode])
     # The palette for the widgets. It is replaced in one step, because they may be reading it.
     palette = json.dumps({"mode": mode, "modes": pal["mode"], "swatch": pal["swatch"], "fonts": pal["fonts"]}, indent=1)
     if held is not None:
@@ -311,6 +351,7 @@ def render_all(mode: str, quiet: bool = False, only: set[str] | None = None, app
         print(f"Updated {len(written)} file{'' if len(written) == 1 else 's'} for {pal['mode'][mode].get('label') or mode}")
         if mine := replaced():
             print(f"Yours in place of the built-in ones: {', '.join(mine)}")
+    write_schemes(pal)
     if write_input_conf():
         written.append(CURRENT / "input.conf")
     with fragment_lock():      # hyprland.conf sources these, so they must always exist
@@ -322,7 +363,8 @@ def render_all(mode: str, quiet: bool = False, only: set[str] | None = None, app
     RENDERED.touch()
     os.utime(RENDERED, (began, began))      # so a template saved meanwhile counts as newer
     if apply and in_hyprland():
-        display_sync()
+        with contextlib.suppress(Fail):       # Hyprland is busy: the rest still gets its colours
+            display_sync()
     # An existing one is left to whoever has Hyprland read it.
     elif not (CURRENT / "display.conf").exists():
         with fragment_lock():
@@ -385,13 +427,70 @@ def system_keyboard() -> tuple[str, str, str]:
     return "us", "", ""
 
 
+# GNOME's settings of the pointer and of typing: (schema, key, GNOME's default, Hyprland's lines for another value).
+# Only what the user changed there counts. The rest is as hyprland.conf has it.
+PERIPHERALS = (
+    ("mouse", "left-handed", "false", lambda v: ["left_handed = true"]),
+    ("mouse", "natural-scroll", "false", lambda v: ["natural_scroll = true"]),
+    ("touchpad", "natural-scroll", "true", lambda v: ["touchpad:natural_scroll = false"]),
+    ("touchpad", "tap-to-click", "true", lambda v: ["touchpad:tap-to-click = false"]),
+    ("touchpad", "disable-while-typing", "true", lambda v: ["touchpad:disable_while_typing = false"]),
+    ("touchpad", "click-method", "'fingers'", lambda v: ["touchpad:clickfinger_behavior = false"] if v == "'areas'" else []),
+    ("keyboard", "delay", "uint32 500", lambda v: [f"repeat_delay = {v.split()[-1]}"]),
+    ("keyboard", "repeat-interval", "uint32 30", lambda v: [f"repeat_rate = {round(1000 / max(1, int(v.split()[-1])))}"]),
+    ("keyboard", "repeat", "true", lambda v: ["repeat_rate = 0"]),
+    ("keyboard", "numlock-state", "false", lambda v: ["numlock_by_default = true"]),
+)
+
+
+def own_peripherals() -> list[str]:
+    """Return Hyprland's lines for what the user changed in GNOME's mouse, touchpad and typing settings."""
+    base = "org.gnome.desktop.peripherals"
+    r = sh("gsettings", "list-recursively", base, capture=True, timeout=2)
+    there = {tuple(line.split(None, 2)[:2]): line.split(None, 2)[2] for line in (r.stdout if r else "").splitlines() if line.count(" ") >= 2}
+    return [f"input:{line}" for schema, key, default, lines in PERIPHERALS
+            if (v := there.get((f"{base}.{schema}", key), default)) != default for line in lines(v)]
+
+
+MOST_LAYOUTS = 4                         # that xkb takes at once
+
+
+def latin_first(layout: str, variant: str) -> tuple[str, str, int]:
+    """Return the layouts and variants with one that types Latin letters in front, and where the user's first one is now.
+
+    Hyprland finds a shortcut by what its key types in the first layout. With a Russian, Greek or
+    Hebrew one there, none with a letter works, whichever layout is on.
+    """
+    from common.layout import typed      # late: it loads ctypes
+    both = [*itertools.zip_longest(layout.split(","), variant.split(",") if variant else (), fillvalue="")][:MOST_LAYOUTS]
+    latin = [n for n, (lay, var) in enumerate(both) if "t" in (keys := typed((lay, var, "")).values()) or not keys]
+    if latin[:1] == [0]:
+        first = 0
+    elif latin:
+        both.insert(0, both.pop(latin[0]))
+        first = 1
+    else:
+        both, first = [("us", ""), *both[:MOST_LAYOUTS - 1]], 1
+    layouts, variants = zip(*both, strict=True)
+    return ",".join(layouts), ",".join(variants) if any(variants) else "", first
+
+
 def write_input_conf() -> bool:
-    """Write current/input.conf, the system's keyboard layout, and return whether it changed.
+    """Write current/input.conf, what the system says of the keyboard and the pointer, and return whether it changed.
 
     Hyprland applies it at its next reload. A layout of the user's own belongs in
     ~/.config/hypr/local.conf.
     """
     layout, variant, options = system_keyboard()
-    return write_atomic(CURRENT / "input.conf",
-                 "# DIGITALIS generated: the system's keyboard layout (GNOME's input sources, else /etc/default/keyboard)\n"
-                 f"input:kb_layout = {layout}\ninput:kb_variant = {variant}\ninput:kb_options = {options}\n")
+    layout, variant, first = latin_first(layout, variant)
+    lines = ["# DIGITALIS generated: the system's keyboard layout (GNOME's input sources, else /etc/default/keyboard)",
+             f"input:kb_layout = {layout}", f"input:kb_variant = {variant}", f"input:kb_options = {options}"]
+    if "," in layout:
+        lines += ["# With several layouts, GNOME's key for the next one. Super alone still opens the launcher.",
+                  "unbind = SUPER, Space", "binddu = SUPER, Space, next keyboard layout, exec, ~/.config/hypr/scripts/hwkeys.sh layout"]
+    if first:
+        lines += ["# The shortcuts need a layout with Latin letters in front. Your own first one is on from the start all the same.",
+                  f"exec-once = hyprctl switchxkblayout all {first}"]
+    if mine := own_peripherals():
+        lines += ["# changed in GNOME's settings", *mine]
+    return write_atomic(CURRENT / "input.conf", "\n".join(lines) + "\n")

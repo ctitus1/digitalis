@@ -19,7 +19,10 @@ from OpenGL import GL
 
 from base import MEDIA
 from gl import gl_int
+from pace import Spare
 from scenes import Scenes
+
+from common import hw
 
 gi.require_foreign("cairo")
 
@@ -130,7 +133,6 @@ class WallArea(Gtk.Widget):
         self.connector = monitor.get_connector() if monitor is not None else None   # Hyprland's name for the screen
         self.gl: Scenes | None = None
         self.state = "new"                  # "ok" once realized and able to draw, or "failed"
-        self.holder: NativePixels | None = None
         # The corner tag: its key and value, its window over this one, and the widget that dims with
         # the picture (WallApp._ease).
         self.labels: tuple[Gtk.Label, Gtk.Label] | None = None
@@ -145,6 +147,7 @@ class WallArea(Gtk.Widget):
         # Pairs of GTK's frame number and the time that frame was started.
         self.asked: collections.deque[tuple[int, float]] = collections.deque(maxlen=16)
         self.said: set[str] = set()         # what it has logged, each once
+        self.covered = 0.0                  # how much WallApp._come_tick still hides, 0 to 1
         self.prof = None                    # the bench's timing of a scene (media.Profiler)
         self.painting: tuple | None = None  # (frame clock, handler of its paint)
         self.ctx: Gdk.GLContext | None = None
@@ -153,13 +156,21 @@ class WallArea(Gtk.Widget):
         self.bufs: list[dict] = []          # {"tex", "fbo", "size", "free", "sync", "ctx", "orphan"}
         self.depth: tuple[int, tuple] | None = None     # (renderbuffer, size), shared by the textures
         self.last: tuple | None = None      # (the GdkTexture shown last, its logical size)
-        self.last_fb: tuple | None = None   # (the framebuffer it was drawn in, its size)
         self.wanted = True                  # whether queue_render asked for a frame
         self.through = False                # frames go straight into the window (_paint)
         # They never can: a plain window has the tag in it, or GTK refused.
         self.no_through = monitor is None
         # What the last picture was of (WallApp.picture), None if it failed.
         self.drew: tuple | None = None
+
+    @property
+    def holder(self) -> NativePixels | None:
+        """The parent. If it were stored, the two would keep each other after their screen went.
+
+        The parent's GTK side holds this widget, and Python's garbage collector can't see that.
+        """
+        parent = self.get_parent()
+        return parent if isinstance(parent, NativePixels) else None
 
     # the names a GtkGLArea has ----------------------------------------------
     def set_allowed_apis(self, apis) -> None:
@@ -191,10 +202,10 @@ class WallArea(Gtk.Widget):
         """Return whether the next frame can go into the window's buffer.
 
         Not the first few: GTK's own paint maps the window, and its scale comes after that. Not
-        while the window fades out under its cover either.
+        while the window fades in or out under a cover either.
         """
-        return not (self.no_through or self.frames < 4 or self.app.leaving is not None or self.gl is None
-                    or self.ctx is None or self.get_frame_clock() is None)
+        return not (self.no_through or self.frames < 4 or self.app.leaving is not None or self.covered
+                    or self.gl is None or self.ctx is None or self.get_frame_clock() is None)
 
     def _paint(self, _clock) -> None:
         """Draw the frame asked for into the window's buffer, after GTK's own paint."""
@@ -284,7 +295,9 @@ class WallArea(Gtk.Widget):
             if self.depth is not None:
                 GL.glDeleteRenderbuffers(1, [self.depth[0]])
             Gdk.GLContext.clear_current()
-        self.bufs, self.depth, self.last, self.last_fb, self.ctx = [], None, None, None, None
+            # The window's surface holds on to the context until GTK destroys it, right after this.
+            GLib.idle_add(lambda _ctx: GLib.SOURCE_REMOVE, self.ctx)
+        self.bufs, self.depth, self.last, self.ctx = [], None, None, None
         Gtk.Widget.do_unrealize(self)
 
     # its textures --------------------------------------------------------------
@@ -374,12 +387,7 @@ class WallArea(Gtk.Widget):
             b = self._buffer(size)
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, b["fbo"])
             GL.glViewport(0, 0, size[0], size[1])
-            if self.gl is not None:
-                # A playlist's transition starts from this picture. GTK holds that texture until the
-                # new one is up, so _buffer can't have given it out again.
-                self.gl.last = self.last_fb
             self.on_render(self, self.ctx)
-            self.last_fb = (b["fbo"], size)
             b["sync"] = GL.glFenceSync(GL.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
             GL.glFlush()
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, 0)
@@ -418,6 +426,10 @@ class WallArea(Gtk.Widget):
         gles = ctx.get_use_es() if ctx else False
         major, minor = ctx.get_version() if ctx else (0, 0)
         self._say(f"{'OpenGL ES' if gles else 'OpenGL'} {major}.{minor}")
+        renderer = (GL.glGetString(GL.GL_RENDERER) or b"").decode(errors="replace")
+        if hw.note_driver(renderer):
+            self._say(f"no graphics driver, so the processor draws ({renderer})")
+            self.app.spare = self.app.spare or Spare()
         header = ("#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
                   if gles else "#version 330 core\n")
         try:
@@ -479,6 +491,20 @@ class WallArea(Gtk.Widget):
             self.holder.buf_scale = measured
             self.holder.queue_allocate()
 
+    def keep(self) -> None:
+        """Draw the picture once more into a texture, for a playlist's transition to start from.
+
+        A picture that went straight into the window can't be read back.
+        """
+        if self.gl is None or self.ctx is None or self.drew is None:
+            return
+        self.make_current()
+        a = self.app
+        try:
+            self.gl.keep(a, *self.vp_seen, self.px, self.dim, a.fade * a.fade * (3.0 - 2.0 * a.fade))
+        except Exception as e:  # noqa: BLE001  (the next item then comes with a cut)
+            self._say(f"no transition: {e}")
+
     def on_render(self, _area, _ctx) -> bool:
         a = self.app
         vp = GL.glGetIntegerv(GL.GL_VIEWPORT)
@@ -487,7 +513,7 @@ class WallArea(Gtk.Widget):
         # GTK's.
         native = self.get_native()
         native_w = native.get_width() if native else 0
-        px = w / native_w if native_w > 0 else float(self.get_scale_factor())
+        px = self.px = w / native_w if native_w > 0 else float(self.get_scale_factor())
         if (w, h) != getattr(self, "vp_seen", None):         # log the pixels drawn for each frame
             self.vp_seen = (w, h)
             print(f"wall: drawing {w:.0f}×{h:.0f} px ({px:g} a logical px; surface scale "

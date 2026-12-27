@@ -13,6 +13,7 @@ If room runs out, a tab steps down, the quiet ones first and the active one last
     count      01 ⁷             the number, and how many windows
 
 Then the empty tabs go. If the bar is still too wide, readouts give way in the order of STEPS. The
+last are the two names on it, the desktop's and the mode's (widgets/bar/name.sh). The
 room is read from Waybar's accessibility tree, and only if the tabs want more than is always free.
 """
 from __future__ import annotations
@@ -23,17 +24,22 @@ import json
 import os
 import re
 import select
+import shutil
 import signal
+import subprocess
+import sys
 import threading
 import time
 from collections import namedtuple
 from pathlib import Path
 
 from common import env as _env
-from common import hw, xpopup
+from common import hw, procs, xpopup
+from common.labels import unseen
 from common import hypr as ipc
-from common.panels import OWN_MARK
-from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_OWN
+from common.panels import DND_MARK, OWN_MARK, SCREENS_MARK
+from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_MODE, BAR_OWN, BAR_SCREENS
+from common.runfiles import is_bar
 
 RUN = _env.runtime_dir()
 DIR = RUN / "ws"          # <output>/<slot>, the file that a module follows
@@ -60,14 +66,17 @@ ICONS = {
     "network":   ("\U000f06f3", 11, 1344, 8.8),
     "volume":    ("\U000f057e", 13, 576, 10.2),
     "picture":   ("\U000f02e9", 12, 960, 9.4),        # the wallpaper manager
+    "screens":   ("\U000f0379", 11, 1344, 8.8),
 }
-WALL_MANAGER = "digitalis.wallpaper"      # the one digitalis.* window that is no terminal
+WALL_MANAGER, SCREENS_WINDOW = "digitalis.wallpaper", "digitalis.screens"
+OWN_WINDOWS = (WALL_MANAGER, SCREENS_WINDOW)    # the digitalis.* windows that are no terminals
 TERM = re.compile(r".*ghostty.*|kitty|digitalis\..*")
 RULES = [(re.compile(p), k) for p, k in (
     (r"firefox.*", "firefox"), (r"brave-browser|chromium.*|google-chrome.*", "web"),
     (r".*[Nn]autilus", "files"), (r"code|Code|code-url-handler", "code"), (r"steam|steam_app_.*", "steam"),
     (r"discord|vesktop", "discord"), (r"[Ss]potify", "spotify"), (r"blueman-manager", "bluetooth"),
-    (r"nm-connection-editor", "network"), (r".*pavucontrol.*", "volume"), (re.escape(WALL_MANAGER), "picture"))]
+    (r"nm-connection-editor", "network"), (r".*pavucontrol.*", "volume"), (re.escape(WALL_MANAGER), "picture"),
+    (re.escape(SCREENS_WINDOW), "screens"))]
 SPINNER = "◐◓◑◒"
 
 FULL_MAX = 5              # windows that a tab shows one by one
@@ -76,11 +85,15 @@ PERSISTENT = 5            # workspaces 1 … 5 keep their tab when empty
 NUMBERED = 10             # custom/ws1 … ws10
 SPECIAL = {"dropdown": "SH", "scratch": "SC"}
 SLOTS = [*SPECIAL, *map(str, range(1, NUMBERED + 1)), "more"]
+# A tab that shows a name starts with this. BarSpace tells it by that from a reading of the user's own.
+NAME_MARK = "\u200c"
+NAME_MOST = 8             # characters of a workspace's name
 # px between a tab's icons, from ink to ink: the icons have no side bearings.
 GAP = 5
 # A tab's padding (7 + 7) and margin (1 + 1), as in waybar-style.css.
 PAD = 16
 DIGITS = 13.2             # two digits and their tracking
+LETTER = 8.2              # a capital with its tracking, on average
 BADGE = 5.2               # one small digit of a count
 
 
@@ -101,7 +114,7 @@ class Step(namedtuple("Step", "key text px signal of", defaults=("", 0, None, ""
 
 
 # What gives way when the bar is too wide, in this order. Those after "title" do so only on a very
-# narrow or a very full bar. The clock, battery, volume, mode tab and power always stay. A figure of
+# narrow or a very full bar. The clock, battery, volume and power always stay. A figure of
 # the system module is also in SYSTEM (lib/digitalis/bar_modules.py).
 READINGS = (
     Step("kbd", "KBD flow", 69, BAR_KBD),
@@ -117,6 +130,8 @@ READINGS = (
     Step("system", "CPU 88% MEM 88%", 143),
     Step("transport"),
     Step("net", "NET on", 57),
+    Step("screens", f"{SCREENS_MARK}  2", 38, BAR_SCREENS),
+    Step("names", "", 130, BAR_MODE),            # DIGITALIS and SODIUM, which get short
 )
 STEPS = tuple(s.key for s in READINGS)
 WORDS = {s.word: s.key for s in READINGS if s.text and not s.of}
@@ -126,18 +141,24 @@ SIGNALS = {s.key: s.signal for s in READINGS if s.signal}
 SYSTEM_WORDS = {s.word: s.key for s in READINGS if s.of == "system"} | {"GPU": "dgpu"}
 # The right side without any of those, as a guess: BT, VOL, BAT, three icons, clock, mode, power.
 REST = 580
+# What is left of the mode tab without its name, and what the logo saves as one letter.
+MODE_SHORT, LOGO_SAVES = 33, 77
+# How many characters a reading of the user's own shows (widgets/bar/own.sh), and the … after them.
+OWN_MOST = 40
 # px to spare before a readout comes back, or it would come and go at the limit.
 SLACK = 24
 IDLE_TITLE = 104          # NOT PLAYING
-# The most that the rest of the bar can take: the right side (each readout at its widest, a
-# recording, PERF, three tray icons), the logo, and the media buttons. What the screen has left
+# The most that the rest of the bar can take: the right side, the logo, and the media buttons. On the
+# right, each readout is at its widest, with a recording, MIC, PERF, three tray icons, a layout and Do not disturb. What the screen has left
 # after these is always free for the tabs, without asking.
 # A clock in the user's own format adds its width to both (Watcher's `extra`).
-RIGHT_MOST, LEFT_FIXED, TRANSPORT = REST + sum(px for key, px in GUESS.items() if key != "own") + 219, 116, 75
+RIGHT_MOST, LEFT_FIXED, TRANSPORT = REST + sum(px for key, px in GUESS.items() if key not in ("own", "names")) + 370, 116, 75
 # Seconds between two looks at the room while it is short: at first, and at most. A tray icon, a
 # recording or a longer readout takes room without an event of Hyprland.
 RECHECK = (4.0, 10.0)
-RETRY = 1.0               # the same while the bar can't be asked, as it starts
+RETRY = 1.0               # while the bar can't be asked, or still fills
+# Seconds after which a bar counts as full although a reading that it should have isn't there.
+FILL = 10.0
 # Seconds between two looks at the screens' sizes while no room is short. A mode or scale that is
 # set with `hyprctl keyword` brings no event.
 SCREENS = 10.0
@@ -151,6 +172,17 @@ MEDIA_KEEP = 126
 TITLE_MARK = "\u2060"
 
 
+def layout_code(layouts: str, on: int) -> str:
+    """Return the short name of a keyboard layout, "" if it's the only one.
+
+    layouts: the value of Hyprland's kb_layout. Two of one country get a number.
+    """
+    names = [n.strip() for n in layouts.split(",")]
+    if len(names) < 2 or not 0 <= on < len(names):
+        return ""
+    return names[on].upper() + (f" {names[:on + 1].count(names[on])}" if names.count(names[on]) > 1 else "")
+
+
 def kern(px: float) -> str:
     return f"<span letter_spacing='{round(px * 1024)}'>\u200b</span>"
 
@@ -160,7 +192,7 @@ def icon_key(cls: str, title: str) -> str:
 
     "c" with one character is a terminal whose title starts with that symbol, which is shown.
     """
-    if TERM.fullmatch(cls or "") and cls != WALL_MANAGER:
+    if TERM.fullmatch(cls or "") and cls not in OWN_WINDOWS:
         t = title or ""
         if len(t) > 1 and t[1] == " " and not " " <= t[0] <= "~":
             if t[0] in SPINNER:
@@ -212,7 +244,7 @@ def icon(key: str) -> tuple[str, float]:
     if key.startswith("c"):
         # Any font may supply it. At the digits' size, the taller line of a fallback font moved the
         # tab's text up by a pixel. VS15 asks for the text form.
-        return f"<span font_size='9216' letter_spacing='0'>{html.escape(key[1])}\ufe0e</span>", 9.5
+        return f"<span font_desc='12px' letter_spacing='0'>{html.escape(key[1])}\ufe0e</span>", 9.5
     # Any other window is a small dot. This is Font Awesome's circle, because Barlow's middle dot,
     # raised to the centre of the digits, made the line taller.
     return f"<span font='{ICON_FONT} 3px' rise='3500' letter_spacing='0'>\uf111</span>", 3.0
@@ -230,7 +262,7 @@ def tab(label: str, keys: list[str], level: int, display: str) -> tuple[str, flo
 
     Level 0 is full, 1 merged, 2 the count.
     """
-    out, w = [html.escape(label)], PAD + (DIGITS if label.isdigit() else DIGITS + 2.4)
+    out, w = [html.escape(label)], PAD + (DIGITS if label.isdigit() else LETTER * (len(label) - 1) if label.startswith(NAME_MARK) else DIGITS + 2.4)
     if not keys:
         return out[0], w
     # One dot is no wider than its count, so it stays.
@@ -261,6 +293,12 @@ def tab(label: str, keys: list[str], level: int, display: str) -> tuple[str, flo
         out.append(f"{kern(GAP)}<span font_desc='{display}, SemiBold 10.5px' rise='1230' alpha='82%' letter_spacing='0'>{s}</span>")
         w += GAP + 5.6 * len(s)
     return "".join(out), w
+
+
+def name_label(name: str) -> str:
+    """Return the label for a workspace with a name, in capitals like SC, and cut short."""
+    name = " ".join(name.split()).upper()
+    return NAME_MARK + (name if len(name) <= NAME_MOST else name[:NAME_MOST - 1].rstrip() + "…")
 
 
 def start_level(keys: list[str]) -> int:
@@ -318,29 +356,34 @@ MEDIA_GLYPHS = "\U000f04ae\U000f03e4\U000f040a\U000f04ad"         # prev, pause,
 
 
 class BarSpace:
-    """How much of the bar is free, from the labels in Waybar's accessibility tree.
+    """Where the bar's labels are and how much of it is free, from Waybar's accessibility tree.
 
-    It asks over plain GDBus, and only Waybar. Each call has a timeout of TIMEOUT ms. The answer is
-    None if the bar can't be asked, for example while it starts.
+    It asks over GDBus and never over libatspi, which isn't thread-safe: GTK's main loop serves its
+    connection too, and both deadlock when the bar restarts. Only Waybar is asked, with a timeout of
+    TIMEOUT ms for each call, so another app that hangs can't hold it up. The answer is None if the
+    bar can't be asked, for example while it starts. One thread at a time.
     """
 
     ROOT = "/org/a11y/atspi/accessible/root"
     ACC, COMP = "org.a11y.atspi.Accessible", "org.a11y.atspi.Component"
-    LABEL, WINDOW, TIMEOUT = 29, 1, 300
+    LABEL, WINDOW, TIMEOUT = 29, 1, 400                      # ATSPI_ROLE_LABEL, ATSPI_COORD_TYPE_WINDOW
     TREE_S = 60.0
     # The label of a tab: its number ("01" … "10", "11" or "+2" for those past ten, SH, SC), then
-    # nothing or the zero-width space that its icons start with.
-    TAB = re.compile(r"(\d{2,}|\+\d+|" + "|".join(SPECIAL.values()) + r")(\u200b|$)")
+    # nothing or the zero-width space that its icons start with. Or a name after NAME_MARK.
+    TAB = re.compile(NAME_MARK + r"|(\d{2,}|\+\d+|" + "|".join(SPECIAL.values()) + r")(\u200b|$)")
 
     def __init__(self) -> None:
         self.bus = None
         self.bar: tuple[int, str] | None = None        # Waybar's PID, and its name on the accessibility bus
         self.roles: dict[str, int] = {}
         self.gi = None
-        self.ctx = None                                 # a main context for extents_and_names() alone
+        self.ctx = None                                 # a main context for `bus` alone
         self.title_at: list[list] = []                  # [window, its boxes, the title's label or None]
         self.tree: list[tuple] = []                     # (window, its boxes, labels left, labels right)
         self.tree_at = 0.0
+        self.windows: list[str] = []                    # the bar's windows when the tree was walked
+        self.held: tuple[dict, list] | None = None      # the last look: where the boxes were, and the answer
+        self.held_at = 0.0
 
     def call(self, dest: str, path: str, iface: str, method: str, args, rtype: str):
         Gio, GLib = self.gi
@@ -348,11 +391,28 @@ class BarSpace:
             session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
             addr = session.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None,
                                      GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, self.TIMEOUT, None).unpack()[0]
-            self.bus = Gio.DBusConnection.new_for_address_sync(
-                addr, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
-                None, None)
+            # In a context that forget() runs. `digitalis bar` has no main loop, and each closed one stayed: 9 KB.
+            self.ctx.push_thread_default()
+            try:
+                self.bus = Gio.DBusConnection.new_for_address_sync(
+                    addr, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+                    None, None)
+            finally:
+                self.ctx.pop_thread_default()
         return self.bus.call_sync(dest, path, iface, method, args, GLib.VariantType(rtype),
                                   Gio.DBusCallFlags.NO_AUTO_START, self.TIMEOUT, None).unpack()
+
+    def forget(self) -> None:
+        """Start afresh with the next question, over a new connection.
+
+        Close this one: the error that led here refers to it, and Python can keep both for hours.
+        """
+        bus, self.bus, self.bar, self.tree, self.title_at = self.bus, None, None, [], []
+        if bus is not None:
+            with contextlib.suppress(self.gi[1].Error):      # closed already
+                bus.close_sync(None)
+            while self.ctx.iteration(False):                # it lasts until its context has said so
+                pass
 
     def kids(self, path: str) -> list[str]:
         """Return the children of a part of the bar, each once. Waybar can name one twice."""
@@ -365,8 +425,6 @@ class BarSpace:
         and this process once for each. The first failed call is raised.
         """
         Gio, GLib = self.gi
-        if self.ctx is None:
-            self.ctx = GLib.MainContext.new()
         at: dict[str, tuple] = {}
         names: dict[str, str] = {}
         answered, failed = [], []
@@ -397,22 +455,9 @@ class BarSpace:
 
     def find(self) -> None:
         Gio, GLib = self.gi
-        if self.bar:                                    # the known Waybar still runs, so don't scan
-            try:
-                if Path(f"/proc/{self.bar[0]}/comm").read_bytes().strip() == b"waybar":
-                    return
-            except OSError:
-                pass
-        want = set()
-        for p in os.listdir("/proc"):
-            if p.isdigit():
-                try:
-                    if Path(f"/proc/{p}/comm").read_bytes().strip() == b"waybar":
-                        want.add(int(p))
-                except OSError:
-                    pass
-        if self.bar and self.bar[0] in want:
+        if self.bar and is_bar(self.bar[0]):            # it still runs, so don't scan
             return
+        want = {p for p in procs.everyone() if is_bar(p)}
         self.bar, self.roles = None, {}
         if not want:
             return
@@ -430,7 +475,7 @@ class BarSpace:
         """Find the bar, and return whether there is one to ask."""
         if self.gi is None:
             from gi.repository import Gio, GLib
-            self.gi = (Gio, GLib)
+            self.gi, self.ctx = (Gio, GLib), GLib.MainContext.new()
         had = self.bar
         self.find()
         if self.bar != had:
@@ -451,20 +496,30 @@ class BarSpace:
                 stack.extend((k, depth + 1) for k in self.kids(path))
         return found
 
-    def bars(self) -> list[tuple[int, int, list[tuple[int, int, str]], list[tuple[int, int, str]]]] | None:
+    def bars(self, room: bool = False) -> list[tuple[int, int, list[tuple[int, int, str]], list[tuple[int, int, str]]]] | None:
         """Return what each bar window holds, or None if the bar can't be asked.
 
         For each window: its width, the width of its centre and right side, and the visible labels
         on the left and on the right as (x, width, text). Centre and right are measured whole. They
-        are two of the three boxes in the window's one box. The places of the labels in the tree are
-        kept for TREE_S, so this is one round of questions and no walk.
+        are two of the three boxes in the window's one box.
+
+        With `room`, the words may be old: while no box has another width, the last answer holds for
+        TREE_S. The walk that finds the labels asks over 100 times, one by one, so it is only for
+        another bar window and for a change after TREE_S.
         """
         try:
             if not self.connect():
                 return None
-            if not self.tree or time.monotonic() - self.tree_at > self.TREE_S:
-                self.tree, self.tree_at = [], time.monotonic()
-                for fpath in self.kids(self.ROOT):
+            now = time.monotonic()
+            outer = None
+            if self.tree and self.kids(self.ROOT) == self.windows:
+                outer, _ = self.extents_and_names([p for f, boxes, *_ in self.tree for p in (f, *boxes)], [])
+                same = self.held is not None and self.held[0] == outer
+                if room and same and now - self.held_at < self.TREE_S:
+                    return self.held[1]
+            if outer is None or not same and now - self.tree_at > self.TREE_S:
+                self.tree, self.tree_at, self.windows = [], now, self.kids(self.ROOT)
+                for fpath in self.windows:
                     top = self.kids(fpath)
                     boxes = self.kids(top[0]) if len(top) == 1 else []
                     if len(boxes) >= 2:                 # otherwise it isn't built like a bar
@@ -477,10 +532,12 @@ class BarSpace:
 
             def texts(paths: list[str]) -> list[tuple[int, int, str]]:
                 return sorted((at[p][0], at[p][2], names[p] or "") for p in paths if seen(p))
-            return [(at[f][2], sum(at[b][2] for b in boxes[1:] if seen(b)), texts(left), texts(right))
-                    for f, boxes, left, right in self.tree]
+            got = [(at[f][2], sum(at[b][2] for b in boxes[1:] if seen(b)), texts(left), texts(right))
+                   for f, boxes, left, right in self.tree]
+            self.held, self.held_at = ({p: at[p] for f, boxes, *_ in self.tree for p in (f, *boxes)}, got), now
+            return got
         except Exception:  # noqa: BLE001 - no accessibility bus, or the bar restarts
-            self.bar, self.bus, self.tree = None, None, []
+            self.forget()
             return None
 
     def title_room(self, screen: float = 0) -> int | None:
@@ -551,7 +608,7 @@ class BarSpace:
             near = min((off for off, _ in rooms), default=0)
             return min((room for off, room in rooms if off <= near + 1), default=None)
         except Exception:  # noqa: BLE001 - no accessibility bus, or the bar restarts
-            self.bar, self.bus, self.title_at = None, None, []
+            self.forget()
             return None
 
 
@@ -595,6 +652,121 @@ def follow_backlight(dev: Path, said) -> None:
             p.poll(30000)
 
 
+def lines_of(program: str, *args: str) -> subprocess.Popen:
+    """Start a program that ends with this one, to read what it prints. OSError if it isn't installed."""
+    if not shutil.which(program):
+        raise FileNotFoundError(program)
+    tied = ["setpriv", "--pdeathsig", "TERM"] if shutil.which("setpriv") else []
+    return subprocess.Popen([*tied, program, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+
+
+def follow_dnd(said) -> None:
+    """Call said(whether Do not disturb is on) now and at each change. Returns if D-Bus can't be followed.
+
+    mako says when its modes change, whoever changed them, and forgets them when it ends. Asking must
+    not start it: the session does that, with its settings.
+    """
+    name, path, iface = "org.freedesktop.Notifications", "/fr/emersion/Mako", "fr.emersion.Mako"
+    rules = (f"type='signal',path='{path}',member='PropertiesChanged'",
+             f"type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{name}'")
+
+    def ask() -> None:
+        r = subprocess.run(["busctl", "--user", "--auto-start=no", "get-property", name, path, iface, "Modes"],
+                           capture_output=True, text=True, timeout=5)
+        said('"dnd"' in r.stdout.split())
+    with lines_of("dbus-monitor", "--session", *rules) as p:
+        # The first signals are the monitor's own name: it listens from then on.
+        for line in p.stdout:
+            if line.startswith("signal"):
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    ask()
+
+
+def microphones(objects: list, in_use: dict[int, bool]) -> str:
+    """Return "live", "muted", or "" while no program listens to a microphone.
+
+    objects is what pw-dump says has changed. in_use keeps the microphones that somebody listens to,
+    by ID, and whether each is muted. PipeWire runs a source only for a listener. One that records
+    what the speakers play (cava) has a sink for its source, so it doesn't count.
+    """
+    for o in objects:
+        info = o.get("info") or {}                      # null: it is gone
+        if str((info.get("props") or {}).get("media.class", "")).startswith("Audio/Source") and info.get("state") == "running":
+            in_use[o["id"]] = any(p.get("mute") for p in (info.get("params") or {}).get("Props") or ())
+        else:
+            in_use.pop(o.get("id"), None)
+    return "" if not in_use else "muted" if all(in_use.values()) else "live"
+
+
+class DefaultMic:
+    """Which microphone is the default, and whether it is muted.
+
+    Each one has a mute of its own. So a headset that connects would be live in a call where the
+    person has muted the microphone before it, and they'd go on believing that nobody hears them.
+    """
+
+    def __init__(self) -> None:
+        self.there: dict[int, tuple[str, bool]] = {}     # ID -> its name, and whether it is muted
+        self.wanted = ""                                 # the default's name, which can come before the microphone
+        self.now, self.muted = "", False                 # the last default that was there
+
+    def changed(self, objects: list) -> tuple[int | None, bool]:
+        """Take in what pw-dump says has changed.
+
+        Return the ID of the microphone to mute, as it took over from a muted one, and whether to
+        say that the new one is muted.
+        """
+        for o in objects:
+            info = o.get("info") or {}                   # null: it is gone
+            props = info.get("props") or o.get("props") or {}
+            if props.get("metadata.name") == "default":
+                for m in o.get("metadata") or ():
+                    if m.get("key") == "default.audio.source":
+                        self.wanted = (m.get("value") or {}).get("name", "")
+            elif str(props.get("media.class", "")).startswith("Audio/Source"):
+                self.there[o["id"]] = props.get("node.name", ""), any(p.get("mute") for p in (info.get("params") or {}).get("Props") or ())
+            else:
+                self.there.pop(o.get("id"), None)
+        new = next((i for i, (name, _) in self.there.items() if name == self.wanted), None)
+        if new is None:                                  # none is there, or it is on its way: the mute is remembered
+            return None, False
+        first, same, was, is_ = not self.now, self.wanted == self.now, self.muted, self.there[new][1]
+        self.now, self.muted = self.wanted, is_
+        if first or same or not (was or is_):
+            return None, False
+        self.muted = True
+        return None if is_ else new, True
+
+
+def follow_mic(said, tell=lambda _line: None) -> None:
+    """Call said(what microphones() returns) now and at each change. Returns if PipeWire is gone.
+
+    A microphone that becomes the default is muted if the last one was. tell() sends the line for
+    the card that says so.
+    """
+    in_use: dict[int, bool] = {}
+    default = DefaultMic()
+    run = Path(os.environ.get("PIPEWIRE_RUNTIME_DIR") or os.environ.get("XDG_RUNTIME_DIR", ""))
+    if not (run / (os.environ.get("PIPEWIRE_REMOTE") or "pipewire-0")).exists():
+        return                                          # pw-dump would only start, and end
+    with lines_of("pw-dump", "--monitor", "--no-colors") as p:
+        lines: list[str] = []
+        for line in p.stdout:                           # an array for each change, closed on a line of its own
+            lines.append(line)
+            if line == "]\n":
+                with contextlib.suppress(ValueError):
+                    objects = json.loads("".join(lines))
+                    mute, muted = default.changed(objects)
+                    if mute is not None:
+                        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                            subprocess.run(["wpctl", "set-mute", str(mute), "1"], timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    if muted:
+                        tell("mic 1")
+                    said(microphones(objects, in_use))
+                lines = []
+    said("")
+
+
 def steps_needed(need, width: float, now: int = 0) -> int:
     """Return how many of STEPS have to go so that the bar fits `width`.
 
@@ -611,7 +783,7 @@ class Side:
     """What a bar holds besides the tabs, the title and its buttons, measured or guessed (REST)."""
 
     def __init__(self, first: float = LEFT_FIXED, own: float = 0, right: float | None = None,
-                 shown: dict[str, float] | None = None, away: tuple = STEPS) -> None:
+                 shown: dict[str, float] | None = None, away: tuple = STEPS[:-1]) -> None:
         # The logo, what on the left never gives way, the right side with the user's readings from the left.
         self.first, self.own, self.right = first, own, right
         self.shown = shown or {}                                  # the parts of STEPS visible there, and their width
@@ -626,7 +798,7 @@ class Side:
         first = left[tab_at[0]][0] - 1 if tab_at else sum(l[:2][1] for l in left[:1]) or LEFT_FIXED
         first -= sum(w for x, w, text in left if x < first and text.startswith(OWN_MARK))
         end = left[tab_at[-1]][0] if tab_at else first
-        own = sum(w for x, w, text in left if x > end and not text.startswith((*TITLES, OWN_MARK)) and text.strip() not in MEDIA_GLYPHS)
+        own = sum(w for x, w, text in left if x > end and not text.startswith((*TITLES, OWN_MARK)) and text.strip()[:1] not in MEDIA_GLYPHS)
         shown: dict[str, float] = {}
         if mine or any(text.startswith(OWN_MARK) for *_, text in texts):
             shown["own"] = sum(mine) + sum(w for _x, w, text in texts if text.startswith(OWN_MARK))
@@ -643,13 +815,15 @@ class Side:
             elif part == "net" and "\u2193" in text:
                 shown["rates"] = w - GUESS["net"]
                 w = GUESS["net"]
+            elif not part and w > MODE_SHORT + 8 and re.match(r"[^\w\s] \S", text):      # the mode's mark and its name
+                part, w = "names", w - MODE_SHORT + LOGO_SAVES
             if part:
                 shown[part] = w
         return cls(first, own, right + sum(mine), shown, away)
 
 
 class Watcher:
-    """Follows Hyprland, and keeps the files of each bar right: tabs, `fit` and `brt`.
+    """Follows Hyprland, and keeps the files of each bar right: tabs, `fit`, `brt`, `dnd`, `mic` and `layout`.
 
     Each file is DIR/<output>/<slot> with one line of JSON. `fit` says which readouts give way, and
     the bar's width. Each readout reads it before it writes its own line.
@@ -680,11 +854,17 @@ class Watcher:
         self.sides: dict[str, Side] = {}                # output: what its bar said last
         self.asked_at = -1e9                            # when the bar was asked
         self.answered = False                           # and whether it answered
+        self.bar = 0                                    # the PID of the Waybar that answered
+        self.filling: dict[str, float] = {}             # output: when its bar answered first
+        self.full: set[str] = set()                     # the outputs whose bar has all its readings
         self.px: dict[str, float] = {}                  # part of STEPS: its width when last visible
+        self.own_said = ""                              # what local.json said when that was measured
         self.steps: dict[str, int] = {}                 # output: how many of STEPS have given way
         # The outputs whose tabs want more than they can always have.
         self.tight: set[str] = set()
-        self.brt = ""                                   # the text of the brightness readout
+        # What a thread of its own reads, with a class: the brightness, Do not disturb and the microphone.
+        self.retyped = False                 # Hyprland said that the keyboard layout has changed
+        self.others = {"brt": ("", ""), "dnd": ("", ""), "mic": ("", ""), "layout": ("", "")}
         self.gone = self.missing()                      # parts that this machine doesn't have
         self.there: set[str] = set()                    # those of them that the bar has shown all the same
         self.signals: set[int] = set()                  # Waybar modules to run again (SIGNALS)
@@ -747,37 +927,56 @@ class Watcher:
                 cls = [*cls, "empty"]
             return {"slot": slot, "label": label, "keys": keys, "rank": rank, "class": ["ws", *cls]}
 
+        def stand(slot: str) -> tuple[list[str], int]:
+            if slot == active:
+                return ["visible" if over else "active"], 0
+            return (["visible"], 1) if slot in shown else ([], 2)
+
         tabs = []
         for name, label in SPECIAL.items():
             if name in special_on:
                 tabs.append(one(name, label, ["special", "active" if name == over else "visible"], 0))
-        extra = []
+            elif name == "scratch" and by_ws.get(name):      # put away with windows in it: the way back
+                tabs.append(one(name, label, [], 2))
+        extra: list[tuple[str, str, list[str], int]] = []       # (slot in by_ws, label, classes, rank)
         ids = sorted({i for i in wss if i > 0} | {int(s) for s in shown if s.lstrip("-").isdigit() and int(s) > 0}
                      | set(range(1, PERSISTENT + 1)))
         for i in ids:
             s = str(i)
-            cls, rank = ((["visible"] if over else ["active"]), 0) if s == active else (["visible"], 1) if s in shown else ([], 2)
+            cls, rank = stand(s)
             if i <= NUMBERED:
                 if i <= PERSISTENT or s in by_ws or s in shown:
                     tabs.append(one(s, f"{i:02d}", cls, rank))
             elif s in by_ws or s in shown:
-                extra.append((i, cls, rank))
+                extra.append((s, s, cls, rank))
+        # Those that the user has named in local.conf. Hyprland gives them numbers below 0.
+        for i, name in sorted((i, str(w.get("name", ""))) for i, w in wss.items() if i < 0):
+            s = name[8:] if name.startswith("special:") else str(i)
+            if name.startswith("special:"):
+                if s not in SPECIAL and not s.startswith("digitalis-") and (s in special_on or s in by_ws):
+                    extra.append((s, name_label(s), ["special", "active" if s == over else "visible"] if s in special_on else [], 0 if s in special_on else 2))
+            elif s in by_ws or s in shown:
+                cls, rank = stand(s)
+                extra.append((s, name_label(name), cls, rank))
         if extra:
-            # Workspaces past the ten that keys reach share one tab: the active one's, if any.
-            cur = min(extra, key=lambda e: e[2])
-            t = one(str(cur[0]), str(cur[0]) if cur[2] < 2 or len(extra) == 1 else f"+{len(extra)}", cur[1], cur[2])
-            if len(extra) > 1 and cur[2] == 2:
-                t["keys"] = [k for i, _, _ in extra for k in one(str(i), "", [], 2)["keys"]]
+            # Workspaces past the ten that keys reach, and those with a name, share one tab: the active one's, if any.
+            cur = min(extra, key=lambda e: ("active" not in e[2], e[3]))
+            t = one(cur[0], cur[1] if cur[3] < 2 or len(extra) == 1 else f"+{len(extra)}", cur[2], cur[3])
+            if len(extra) > 1 and cur[3] == 2:
+                t["keys"] = [k for s, *_ in extra for k in one(s, "", [], 2)["keys"]]
             t["slot"] = "more"
             tabs.append(t)
         return tabs, outs
 
     def measure(self) -> None:
         """Ask the bars what they hold besides the tabs. Without an answer, the last one stays."""
-        got = self.space.bars()
+        got = self.space.bars(room=True)
         self.asked_at, self.answered = time.monotonic(), bool(got)
         if not got:
             return
+        pid = self.space.bar[0] if self.space.bar else 0
+        if pid != self.bar:
+            self.bar, self.filling, self.full = pid, {}, set()
         outs = sorted(self.outs.items(), key=lambda o: o[1])
         frames = sorted(got)
         for i, (name, width) in enumerate(outs):
@@ -789,11 +988,16 @@ class Watcher:
             side = self.sides[name] = Side.of(right, left, texts, STEPS[:self.steps.get(name, 0)])
             self.px.update(side.shown)
             self.there |= side.shown.keys() & self.gone
+            # CPU comes last, 1 to 2 s after the window: it is the difference of two looks.
+            since = self.filling.setdefault(name, self.asked_at)
+            if "system" in {*side.shown, *side.away} or self.asked_at - since > FILL:
+                self.full.add(name)
 
-    def plan(self, out: str, width: float, tabs_px: float) -> tuple[int, float]:
+    def plan(self, out: str, width: float, tabs_px: float, bare_px: float | None = None) -> tuple[int, float]:
         """Return how many of STEPS give way on this bar, and the px that the tabs may then have.
 
-        tabs_px is the width of the tabs at their smallest.
+        tabs_px is the width of the tabs at their smallest, and bare_px that without the empty ones,
+        which go before the names do.
         """
         side, now = self.sides.get(out) or Side(), self.steps.get(out, 0)
         # What the bar has shown counts, whatever missing() says. Counted as 0 px, it would go without
@@ -801,8 +1005,6 @@ class Watcher:
         gone = self.gone - self.there
         guesses = GUESS | {"own": self.own_px()}
         px = {p: 0.0 if p in gone else self.px.get(p, guess) for p, guess in guesses.items()}
-        if not guesses["own"]:
-            px["own"] = 0.0
         px["net"] = GUESS["net"]
         # The right side with everything on it: what it took, and what had given way by then. On a
         # bar that wasn't asked yet, REST and all of STEPS.
@@ -821,16 +1023,21 @@ class Watcher:
             if "transport" not in STEPS[:k] and wants == "title":
                 left += TRANSPORT
             return left + full - sum(px.get(p, 0) for p in STEPS[:k])
-        k = steps_needed(lambda k: need(k) + tabs_px, width, now)
+        k = steps_needed(lambda k: need(k) + (tabs_px if bare_px is None or k < len(STEPS) - 1 else bare_px), width, now)
         return k, width - need(k)
 
     def own_px(self) -> float:
         """Return the px to count for the user's own readings before the bar has shown them. 0 without any."""
         try:
-            line = (RUN / "local.json").stat().st_size
-        except OSError:
-            line = 0
-        return self.own + (GUESS["own"] if line else 0)
+            said = json.loads((RUN / "local.json").read_text())
+            words = re.sub(r"<[^>]*>", "", f"{said.get('alt', '')} {said['text']}") if said["text"] else ""
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            words = ""
+        if words != self.own_said:
+            # Its width is another now. While it has given way, the bar can't tell which.
+            self.own_said = words
+            self.px.pop("own", None)
+        return self.own + (24 + 8 * min(len(words), OWN_MOST + 1) if words else 0)
 
     @staticmethod
     def want(tabs: list[dict], level: int = 0) -> float:
@@ -840,8 +1047,9 @@ class Watcher:
         tabs, outs = self.read()
         with self.lock:
             for name in [n for n in self.last if n not in outs]:     # unplugged: write all of it when it is back
-                for kept in (self.last, self.sides, self.steps):
+                for kept in (self.last, self.sides, self.steps, self.filling):
                     kept.pop(name, None)
+                self.full.discard(name)
             self.tabs, self.outs = tabs, outs
             return self.settle(ask)
 
@@ -853,7 +1061,8 @@ class Watcher:
         asking would delay each redraw.
         """
         want, least = self.want(self.tabs), self.want(self.tabs, 2)
-        own = self.own_px() and max(self.own_px(), self.px.get("own", 0))
+        bare = self.want([t for t in self.tabs if t["keys"] or t["rank"] < 2], 2)
+        own = max(self.own_px(), self.px.get("own", 0))
         safe = {out: w - RIGHT_MOST - self.extra - own - LEFT_FIXED - TRANSPORT for out, w in self.outs.items()}
         self.tight = {out for out in self.outs if want > safe[out]}
         if self.tight and (ask or time.monotonic() - self.asked_at > RECHECK[1] or self.tight - self.sides.keys() and self.answered):
@@ -861,13 +1070,24 @@ class Watcher:
             self.measure()
         wrote = False
         for out, width in self.outs.items():
-            k, budget = self.plan(out, width, least) if out in self.tight else (0, want)
-            was, self.steps[out] = self.steps.get(out, 0), k
+            k, budget = self.plan(out, width, least, bare) if out in self.tight else (0, want)
+            was = self.steps.get(out, 0)
+            if out in self.tight and self.fills(out):
+                k = max(k, was)  # its readings are still to come
+            self.steps[out] = k
             changed = {STEPS[i] for i in range(min(k, was), max(k, was))}
             self.signals |= {sig for part, sig in SIGNALS.items() if part in changed}
             wrote = self.put(out, width, k, budget) or wrote
         self.nudge()
         return wrote
+
+    def soon(self) -> bool:
+        """Return whether the next look can't wait: a bar is short of room, and it hasn't said all yet."""
+        return bool(self.tight) and (not self.answered or any(map(self.fills, self.tight)))
+
+    def fills(self, out: str) -> bool:
+        """Return whether the bar has answered, but without all its readings: it has just started."""
+        return out in self.filling and out not in self.full
 
     def put(self, out: str, width: float, k: int, budget: float) -> bool:
         tabs = [dict(t) for t in self.tabs]
@@ -876,9 +1096,9 @@ class Watcher:
         for t in tabs:
             cls = t["class"] + (["folded"] if t["level"] >= 2 and t["keys"] else [])
             if t["text"]:
-                lines[t["slot"]] = json.dumps({"text": t["text"], "class": cls}, ensure_ascii=False)
+                lines[t["slot"]] = json.dumps({"text": t["text"] + self.said(t), "class": cls}, ensure_ascii=False)
         lines["fit"] = json.dumps({"width": round(width, 1), "out": list(STEPS[:k])})
-        lines["brt"] = json.dumps({"text": "" if "brt" in STEPS[:k] else self.brt}, ensure_ascii=False)
+        lines |= {slot: self.other(out, slot) for slot in self.others}
         last = self.last.setdefault(out, {})
         changed = {slot: line for slot, line in lines.items() if last.get(slot) != line}
         if changed:
@@ -905,19 +1125,48 @@ class Watcher:
             pass
         self.signals = set()
 
+    @staticmethod
+    def said(t: dict) -> str:
+        """Return what a screen reader hears after a tab's number."""
+        words = {"active": "in use", "visible": "on show", "urgent": "wants attention", "empty": "empty"}
+        n = len(t["keys"])
+        said = [words[c] for c in t["class"] if c in words] + ([f"{n} window{'s' * (n > 1)}"] if n else [])
+        return unseen("\u200b" + "".join(f", {w}" for w in said)) if said else ""
+
+    def other(self, out: str, slot: str) -> str:
+        text, cls = self.others[slot]
+        return json.dumps({"text": "" if slot in STEPS[:self.steps.get(out, 0)] else text, "class": cls}, ensure_ascii=False)
+
+    def tell(self, slot: str, text: str, cls: str = "") -> None:
+        """Write one of `others` on every bar that shows it."""
+        with self.lock:
+            self.others[slot] = text, cls
+            for out in self.outs:
+                line, last = self.other(out, slot), self.last.setdefault(out, {})
+                if last.get(slot) != line:
+                    self.write(out, {slot: line})
+                    last[slot] = line
+
     def brightness(self, percent: int) -> None:
         """Write the brightness readout, in the same markup as the others on the bar."""
-        text = f"<span font_desc='{self.display}, SemiBold 9.5' letter_spacing='800' alpha='78%'>BRT</span> {percent}%"
-        with self.lock:
-            if text == self.brt:
-                return
-            self.brt = text
-            for out in self.outs:
-                line = json.dumps({"text": "" if "brt" in STEPS[:self.steps.get(out, 0)] else text}, ensure_ascii=False)
-                last = self.last.setdefault(out, {})
-                if last.get("brt") != line:
-                    self.write(out, {"brt": line})
-                    last["brt"] = line
+        self.tell("brt", f"<span font_desc='{self.display}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>BRT</span> {percent}%")
+
+    def dnd(self, on: bool) -> None:
+        self.tell("dnd", DND_MARK + unseen(" Do not disturb is on") if on else "")
+
+    def mic(self, how: str) -> None:
+        alpha = "" if how == "muted" else " alpha='78%'"
+        self.tell("mic", f"<span font_desc='{self.display}, SemiBold 12.667px' letter_spacing='800'{alpha}>MIC</span> {how}" if how else "", how)
+
+    def keyboard(self) -> None:
+        """Write which keyboard layout is on, if there is more than one."""
+        there = ipc.get("devices", 2)
+        if boards := there.get("keyboards") if isinstance(there, dict) else None:
+            board = next((b for b in boards if b.get("main")), boards[0])
+            code = layout_code(board.get("layout", ""), board.get("active_layout_index", 0))
+            # The space without a width is in the values' font, and puts the code on their line.
+            self.tell("layout", f"<span font_desc='{self.display}, SemiBold 12.667px' letter_spacing='800' alpha='78%'>{html.escape(code)}</span>\u200b"
+                      + unseen(f" keyboard layout: {board.get('active_keymap', '')}") if code else "")
 
     # what changes it ---------------------------------------------------------
     def relevant(self, line: str) -> bool:
@@ -929,6 +1178,7 @@ class Watcher:
             if name == "closewindow":
                 self.thaw.discard("0x" + data)
             return False
+        self.retyped = self.retyped or name in ("activelayout", "configreloaded")
         if name in EVENTS:
             # A screen's new size or scale applies some frames later, without an event.
             self.resized = self.resized or name.startswith("monitor") or name == "configreloaded"
@@ -969,7 +1219,8 @@ class Watcher:
                 after.callback(os.close, told)
             self.last = {}
             self.update()
-            every = RETRY if self.tight and not self.answered else RECHECK[0]
+            self.keyboard()
+            every = RETRY if self.soon() else RECHECK[0]
             due, first, again = None, 0.0, time.monotonic() + every
             drawn = 0.0
             while True:
@@ -983,6 +1234,9 @@ class Watcher:
                 # Take every line: relevant() also keeps track of the urgent windows.
                 for raw in ev.lines(wait, (told,) if told >= 0 else ()):
                     hit = self.relevant(raw.decode(errors="replace")) or hit
+                if self.retyped:                    # once, though each keyboard says it
+                    self.retyped = False
+                    self.keyboard()
                 if told >= 0:
                     with contextlib.suppress(BlockingIOError):
                         os.read(told, 65536)
@@ -1002,7 +1256,7 @@ class Watcher:
                     due = None
                     self.update()
                     drawn = time.monotonic()
-                    every = RETRY if self.resized or self.tight and not self.answered else RECHECK[0] if self.tight else SCREENS
+                    every = RETRY if self.resized or self.soon() else RECHECK[0] if self.tight else SCREENS
                 elif now >= again and not (self.tight or self.resized):
                     every = SCREENS
                     if self.widths(*ipc.answers("monitors", timeout=2)) != self.outs:
@@ -1014,15 +1268,31 @@ class Watcher:
                     # Ask less often while the answer stays the same. A bar whose readouts have
                     # given way has nothing to spare for a tray icon, so keep asking that one.
                     every = RECHECK[0] if wrote or any(self.steps.values()) else min(RECHECK[1], every * 2)
-                    if not self.answered:
-                        every = RETRY                   # no answer yet
+                    if self.soon():
+                        every = RETRY
                 else:
                     continue
                 again = time.monotonic() + every
 
 
-def watch(display: str = "sans", missing=None, extra: float = 0, own: float = 0) -> threading.Thread:
-    """Start the threads that keep the tabs and the brightness readout. Return that of the tabs."""
+def keep_on(program: str, follow, say, pause: float = 5) -> None:
+    """Call follow(say) again and again, whatever ends it. Return if its program isn't installed."""
+    told = ""
+    while shutil.which(program):
+        try:
+            follow(say)
+        except Exception as e:  # noqa: BLE001 - the mark must come back
+            if repr(e) != told:
+                told = repr(e)
+                print(f"tabs: {program}: {told}", file=sys.stderr, flush=True)
+        time.sleep(pause)
+
+
+def watch(display: str = "sans", missing=None, extra: float = 0, own: float = 0, tell=lambda _line: None) -> threading.Thread:
+    """Start the threads that keep the tabs, the brightness, MIC and the mark of Do not disturb. Return that of the tabs.
+
+    tell: Sends a line to the card of the volume keys.
+    """
     w = Watcher(display, missing=missing, extra=extra, own=own)
     t = threading.Thread(target=w.run, daemon=True, name="tabs")
     t.start()
@@ -1037,4 +1307,7 @@ def watch(display: str = "sans", missing=None, extra: float = 0, own: float = 0)
             except (OSError, ValueError):               # a driver that reloads is back in a moment
                 time.sleep(5)
     threading.Thread(target=light, daemon=True, name="backlight").start()
+
+    threading.Thread(target=keep_on, args=("dbus-monitor", follow_dnd, w.dnd), daemon=True, name="dnd").start()
+    threading.Thread(target=keep_on, args=("pw-dump", lambda said: follow_mic(said, tell), w.mic), daemon=True, name="mic").start()
     return t

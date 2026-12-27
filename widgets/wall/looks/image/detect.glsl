@@ -19,9 +19,12 @@
 // screen has the clip in greys, its edges (Sobel on the lightness) and the boxes. Music: a kick's
 // ring lights the edges that it crosses, also if they are off.
 
-//! pass motion 96x60 readback new
+//! pass motion 96x60 readback new swap
 void main() {
     outColor = motionCell(floor(gl_FragCoord.xy), vec2(96.0, 60.0), uP_sensitivity);
+    // .b is for the raster on the screen: there at once, gone over some frames. On a moving texture a
+    // cell changes in one frame and not in the next, and its points would flash.
+    outColor.b = max(outColor.g, mix(texelFetch(uPrev, ivec2(gl_FragCoord.xy), 0).b, outColor.g, 0.2));
 }
 
 //! pass sobel work float
@@ -42,7 +45,7 @@ void main() {
     float l = src(uv).a;
     vec3 col = slate(deepen(l) * 0.62);
     // What moves is under a raster of points in the accent: the motion mask that the boxes come from.
-    float moving = smoothstep(0.02, 0.12, texture(uPass_motion, uv).g) * uShow;
+    float moving = smoothstep(0.02, 0.12, texture(uPass_motion, uv).b) * uShow;
     float grid = 5.0 * uPx;
     vec2 q = (fract(gl_FragCoord.xy / grid) - 0.5) * grid;
     float dots = 1.0 - smoothstep(0.5 * uPx, 1.3 * uPx, length(q));

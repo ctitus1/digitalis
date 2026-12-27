@@ -5,12 +5,11 @@ import os
 import re
 import sys
 import threading
-from pathlib import Path
 
 from gi.repository import Gio, GLib
 
 from base import RUN
-from common import hw, hypr
+from common import hw, hypr, runfiles
 
 
 class Desktop:
@@ -97,7 +96,7 @@ class Desktop:
         """Take over a new environment, on GTK's thread. A change of rate applies at once."""
         before, was_hidden = self.fps(), self.hidden()
         self._take_env(env)
-        self.lock_file = self._lock_running()           # a lock that crashed leaves its PID file
+        self.lock_file = runfiles.locked()           # a lock that crashed leaves its PID file
         self._lock_changed()
         if self.fps() != before or self.hidden() != was_hidden:
             self._audio_state()
@@ -135,7 +134,7 @@ class Desktop:
         RUN/lock.pid is there while the lock is up (`digitalis lock`) and is watched by inotify.
         logind's LockedHint covers any other locker that sets it.
         """
-        self.lock_file = self._lock_running()
+        self.lock_file = runfiles.locked()
         try:
             self.lock_mon = Gio.File.new_for_path(str(RUN / "lock.pid")).monitor_file(Gio.FileMonitorFlags.NONE, None)
             self.lock_mon.connect("changed", self._on_lock_file)
@@ -144,21 +143,8 @@ class Desktop:
         Gio.bus_get(Gio.BusType.SYSTEM, None, self._on_system_bus)
         self._lock_changed()
 
-    @staticmethod
-    def _lock_running() -> bool:
-        """Return whether widgets/lock is up: its PID file names a running `digitalis lock`.
-
-        A crash can leave the file behind, and its number can belong to another process since.
-        """
-        try:
-            pid = int((RUN / "lock.pid").read_text())
-            argv = [a.decode(errors="ignore") for a in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if a]
-        except (OSError, ValueError):
-            return False
-        return any(Path(a).name == "digitalis" and argv[i + 1:i + 2] == ["lock"] for i, a in enumerate(argv))
-
     def _on_lock_file(self, *_) -> None:
-        self.lock_file = self._lock_running()
+        self.lock_file = runfiles.locked()
         self._lock_changed()
 
     def _lock_changed(self) -> None:

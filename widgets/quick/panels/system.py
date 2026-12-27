@@ -9,11 +9,12 @@ from pathlib import Path
 from gi.repository import GLib
 
 from common import dgpu, hw, igpu, labels
-from common.hw import default_iface
+from common.hw import busy_pct, default_iface, read
 from common.keep import keep
 from common.labels import human_rate, SEP
 
-from .core import DG, NMCLI, bg, launch, out, read, Reader
+from . import drives
+from .core import DG, NMCLI, bg, launch, out, Reader
 from .ui import kv, lbl, meter, section, Spark
 from .values import NONE, colour, put
 from .base import Panel
@@ -21,18 +22,6 @@ from .base import Panel
 DGPU = hw.pci_node(hw.discrete_gpu())    # None without one: the panel leaves it out
 IGPU = igpu.Meter()                      # not found without an Intel one: left out
 LINE = 41                                # characters of a value that fit beside its key
-
-
-def busy_pct(a, b) -> float:
-    """Return how busy a CPU was between two psutil.cpu_times() readings, in %.
-
-    Counts as psutil.cpu_percent does: user time includes guest time, and iowait is idle. But that
-    keeps its last reading for each thread, so the first call on another thread says 0 %.
-    """
-    d = {f: max(0.0, getattr(b, f) - getattr(a, f)) for f in b._fields}
-    total = sum(d.values()) - d.get("guest", 0.0) - d.get("guest_nice", 0.0)
-    idle = d.get("idle", 0.0) + d.get("iowait", 0.0)
-    return round(100 * (total - idle) / total, 1) if total > 0 else 0.0
 
 
 class System(Panel):
@@ -50,33 +39,33 @@ class System(Panel):
     def build(self) -> None:
         self.cpu_v = lbl("", "quick-tag reading", 1.0)        # its colour is the state, as on the bar
         self.cpu_spark = Spark()
-        self.cpu_line, self.cpu_info = kv("load")
-        self.clock_line, self.clock_info = kv("clock")
+        self.cpu_line, self.cpu_info = kv("Load")
+        self.clock_line, self.clock_info = kv("Clock")
         self.mem_v = lbl("", "quick-tag reading", 1.0)
         self.mem_lv = meter()
-        self.mem_line, self.mem_info = kv("swap")
-        self.temp_line, self.temp_info = kv("temperature")
-        self.nvme_line, self.nvme_info = kv("disk temperature")
+        self.mem_line, self.mem_info = kv("Swap")
+        self.temp_line, self.temp_info = kv("Temperature")
+        self.nvme_line, self.nvme_info = kv("Disk temperature")
         self.ig_v = lbl("", "quick-tag reading", 1.0)         # the load, in the bar's colours
         self.ig_spark = Spark()
-        self.ig_line, self.ig_info = kv("clock")
-        self.ig_top_line, self.ig_top = kv("busiest")
+        self.ig_line, self.ig_info = kv("Clock")
+        self.ig_top_line, self.ig_top = kv("Busiest")
         self.gpu_v = lbl("", "quick-tag", 1.0)
         self.gpu_spark = Spark()                     # the load, or zero while it sleeps
-        self.gpu_line, self.gpu_info = kv("now")       # visible while it is awake
-        self.gpu_cl_line, self.gpu_cl = kv("used by")
+        self.gpu_line, self.gpu_info = kv("Now")       # visible while it is awake
+        self.gpu_cl_line, self.gpu_cl = kv("Used by")
         # The network's name as it is written. _show_net() cuts it, not Pango: with letter-spacing,
         # an ellipsized label is wider than its natural width, and "home" would become "HO…".
         self.net_v = lbl("", "quick-tag reading", 1.0)
         self.net_spark = Spark()
-        self.net_line, self.net_info = kv("rate")
-        self.peak_line, self.peak_info = kv("peak")
-        self.ip_line, self.ip_info = kv("address")
-        self.disk_line, self.disk_info = kv("disk /")
+        self.net_line, self.net_info = kv("Rate")
+        self.peak_line, self.peak_info = kv("Peak")
+        self.ip_line, self.ip_info = kv("Address")
+        self.disk_line, self.disk_info = kv("Disk /")
         igpu = (section("GPU · INTEGRATED", self.ig_v), self.ig_spark, self.ig_line, self.ig_top_line) if IGPU.found else ()
         gpu = (section("GPU · DISCRETE", self.gpu_v), self.gpu_spark, self.gpu_line, self.gpu_cl_line) if DGPU else ()
         for w in (section("CPU", self.cpu_v), self.cpu_spark, self.cpu_line, self.clock_line, self.temp_line,
-                  section("MEMORY · DISK", self.mem_v), self.mem_lv, self.mem_line, self.disk_line, self.nvme_line,
+                  section("MEMORY · DISK", self.mem_v), self.mem_lv, self.mem_line, self.disk_line, self.nvme_line, drives.Shelf(self.app.close),
                   *igpu, *gpu,
                   section("NETWORK", self.net_v), self.net_spark, self.net_line, self.peak_line, self.ip_line):
             self.body.append(w)
@@ -208,12 +197,14 @@ class System(Panel):
     def read_slow() -> dict:
         """Return the address and the network's name. nmcli can take up to 2 s."""
         ip, iface = "", default_iface()
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-                s.connect(("10.255.255.255", 1))
-                ip = s.getsockname()[0]
-        except OSError:
-            pass
+        for family, far in ((socket.AF_INET, "10.255.255.255"), (socket.AF_INET6, "2001:db8::1")):
+            try:                                      # nothing is sent: it only asks for the way there
+                with socket.socket(family, socket.SOCK_DGRAM) as s:
+                    s.connect((far, 1))
+                    ip = s.getsockname()[0]
+                break
+            except OSError:
+                pass
         con = out("nmcli", "-t", "-g", "GENERAL.CONNECTION", "dev", "show", iface, timeout=2,
                   env=NMCLI).strip() if iface else ""
         return {"ip": ip, "ssid": con}
@@ -265,6 +256,7 @@ class System(Panel):
         self.gpu_spark.set_content_height(6 if st == "suspended" and not any(self.gpu_spark.vals) else 34)
         self.net_spark.push(d.get("rx", 0.0))
         peak = max(self.net_spark.vals)
+        self.net_spark.set_content_height(34 if d["iface"] or peak > 0 else 6)       # offline: only the base line
         self.peak_line.set_visible(bool(d["iface"]) and peak > 0)
         self.peak_info.set_text(f"↓ {human_rate(peak)}{SEP}last minute")
 
@@ -317,10 +309,10 @@ class System(Panel):
         self.net_info.set_text(labels.rates(rx, tx))
         # The network graph's scale is its own highest point. show() writes that value below it, or
         # 1 K/s and 100 M/s would look the same.
-        self.sub(f"CPU {d['cpu']:.0f}%{SEP}MEM {m.percent:.0f}%")
+        self.sub(f"up {labels.span(time.clock_gettime(time.CLOCK_BOOTTIME))}")
 
     def _show_net(self) -> None:
         name, ip = self.slow["ssid"] or self.iface or "offline", self.slow["ip"]
-        put(self.net_v, name if len(name) <= 24 else name[:23].rstrip() + "…")
+        put(self.net_v, name if len(name) <= 24 else name[:23].rstrip() + "…", "" if self.iface else "none")
         self.ip_line.set_visible(bool(self.iface))
         put(self.ip_info, f"{ip}{SEP}{self.iface}" if ip and self.iface else ip or NONE)

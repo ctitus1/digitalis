@@ -10,10 +10,13 @@ A row's "do" is a list of steps, which the menus carry out in order once the car
     ["digitalis", ARG, ...]         this program
     ["spawn", PROGRAM, ARG, ...]    any other program
     ["wait", SECONDS]
-    ["menu", NAME, ARG, ...]        another menu on the same card, or the cheat sheet (keys)
+    ["menu", NAME, ARG, ...]        another menu on the same card. Also one that isn't in MENUS: the
+                                    cheat sheet (keys), emoji, and apps, run or windows, with a search
 """
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import os
 import re
@@ -22,21 +25,24 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
-from .base import RUN, SELF, STATE_DIR, Fail, hw, near, usage
-from .proc import TERMINAL, have, notify, running_pid, sh, tell, terminal
-from .hypr import hypr_json, ipc
+from .base import CONF, HOME, REPO, RUN, SELF, STATE_DIR, Fail, hw, near, usage
+from .proc import TERMINAL, have, is_quiet, notify, running_pid, sh, tell, terminal
+from .hypr import hypr_json
 from .state import (
     BUILTIN_MODES, DRIFT_MODE, FX_NAMES, FX_ORDER, idle_settings, kbd_layers, load_state, load_themes,
 )
 from .palette import load_palette, mode_name
 from .kbd import kbd_present
-from .residents import VERBS, menu_tell, service
+from .pins import tagged
+from .residents import VERBS, heard, menu_tell, service, told_already
 from .windows import opencode_exe
+from . import autostart
 from .wall_core import wall_lib, wall_running_kinds
 
 from common import binds, labels      # base has put widgets/ on sys.path
-from common.ollama import url as ollama_url
+from common.ollama import get as ollama_get
 
 LOCAL_MENU = STATE_DIR / "menu.local.json"  # the user's own rows for the Digitalis and the Power menu
 
@@ -93,6 +99,11 @@ def menu_pick(tag: str, rows: list, name: str = "", **opts) -> int | None:
     return i if isinstance(i, int) and 0 <= i < len(rows) else None
 
 
+def menu_say(word: str) -> bool:
+    """Tell the menus to open something. Return False if they don't run, or hung and were ended."""
+    return (told_already() or menu_tell(word)) and heard("menu")
+
+
 def cmd_menus(args: list[str]) -> None:
     """Handle `digitalis menus`: start, restart or stop the resident menus (widgets/menu)."""
     want = args[0] if args else "start"
@@ -109,13 +120,13 @@ def cmd_launcher(args: list[str]) -> None:
     want = args[0] if args else "apps"
     if len(args) > 1 or want not in ("apps", "run", "windows"):
         usage("launcher")
-    if not menu_tell(want):
+    if not menu_say(want):
         menu_ask({"op": "open", "what": want})
 
 
 def cmd_emoji(_: list[str]) -> None:
     """Handle `digitalis emoji`: open the emoji picker."""
-    if not menu_tell("emoji"):
+    if not menu_say("emoji"):
         menu_ask({"op": "open", "what": "emoji"})
 
 
@@ -125,7 +136,7 @@ def cmd_keys(_: list[str]) -> None:
     If the menus aren't running, widgets/keys/keys.py shows the same card, and they are started for
     the next time.
     """
-    if tell("keys", signal.SIGTERM) or menu_tell("keys"):
+    if tell("keys", signal.SIGTERM) or menu_say("keys"):
         return
     service("keys")
     cmd_menus(["start"])
@@ -136,15 +147,23 @@ def cmd_win(_: list[str]) -> None:
     menu_open("win")
 
 
+# Seconds for Hyprland's answer. On a busy computer, a key that takes none for "no window" opens nothing.
+PATIENT = 10
+
+
 def menu_win(addr: str = "") -> dict | None:
     """Return the options of the focused window, or of `addr`, or None if there is no window."""
-    w = (next((c for c in hypr_json("clients") or [] if c.get("address") == addr), {}) if addr else hypr_json("activewindow")) or {}
+    got = hypr_json("clients" if addr else "activewindow", timeout=PATIENT)
+    if got is None:
+        notify("Hyprland isn't answering", "Open the window's options again in a moment.", subject="Windows", tag="digitalis-win")
+        return None
+    w = next((c for c in got if c.get("address") == addr), {}) if addr else got
     addr = w.get("address")
     if not addr:
         notify("No window to act on", "Click one, then open its options again.", subject="Windows", tag="digitalis-win")
         return None
     target = f"address:{addr}"
-    floating, pinned, fs = w.get("floating"), w.get("pinned"), w.get("fullscreen", 0)
+    floating, pinned, fs = w.get("floating"), w.get("pinned") or tagged(w), w.get("fullscreen", 0)
     grouped = bool(w.get("grouped"))
     ws = (w.get("workspace") or {}).get("name", "?")
     focus = ["dispatch", "focuswindow", target]      # for dispatchers that only act on the focused window
@@ -174,9 +193,14 @@ def menu_win(addr: str = "") -> dict | None:
         row("Move to workspace…", [["menu", "win-move", addr]], section="Move", more=True, words="window"),
         row("Move to an empty workspace", [["dispatch", "movetoworkspace", f"empty,{target}"]], section="Move", words="window"),
     ]
-    if ws != "special:scratch":                      # there, Move to workspace… takes it out
-        rows += [row("Move to the scratchpad", [["dispatch", "movetoworkspacesilent", f"special:scratch,{target}"]],
-                     section="Move", words="window hide", about="Out of sight until you open the scratchpad.")]
+    if ws in BEHIND and (back := behind(w.get("monitor"))):
+        rows += [row(BEHIND[ws][0], [["dispatch", "movetoworkspace", f"{back},{target}"]], "Super", "Alt", BEHIND[ws][1],
+                     section="Move", words="window restore unminimise unminimize")]
+    if ws != "special:scratch":
+        rows += [row("Move to the scratchpad", [["dispatch", "movetoworkspacesilent", f"special:scratch,{target}"]], "Super", "Alt", "S",
+                     section="Move", words="window hide minimise minimize", about="Out of sight until you open the scratchpad.")]
+    rows += [row(name, [focus, ["dispatch", "movewindow", f"mon:{screen}"]], section="Move", words="window other second screen monitor display")
+             for screen, name in other_screens(w.get("monitor"))]
     rows += [
         row("Screenshot", [focus, ["wait", 0.15], ["digitalis", "shot", "window"]],
             "Super", "PrtSc", section="More", words="take a screenshot of the window capture"),
@@ -185,7 +209,25 @@ def menu_win(addr: str = "") -> dict | None:
     ]
     # The place, by the name it has on the launcher's WINDOWS tab.
     where = {"scratch": "Scratchpad", "dropdown": "Drop-down"}.get(ws[8:], ws[8:]) if ws.startswith("special:") else f"Workspace {ws}"
-    return {"tag": "WINDOW", "rows": rows, **_win_note(w), "status": where}
+    return {"tag": "WINDOW", "rows": rows, "rows_max": 17.5, **_win_note(w), "status": where}
+
+
+# What takes a window out of the places that lie over the workspaces, and the key that does so.
+BEHIND = {"special:scratch": ("Bring back from the scratchpad", "S"), "special:dropdown": ("Take out of the drop-down", "`")}
+
+
+def behind(screen: int | None) -> str:
+    """Return the workspace on a screen, as a dispatcher names it, or "" if the screen isn't there."""
+    ws = next((m["activeWorkspace"] for m in hypr_json("monitors") or [] if m["id"] == screen), None)
+    return "" if ws is None else str(ws["id"]) if ws["id"] > 0 else f"name:{ws['name']}"
+
+
+def other_screens(here: int | None) -> list[tuple[str, str]]:
+    """Return (its name in Hyprland, what the row says) for each screen but the one with this ID."""
+    there = [m for m in hypr_json("monitors") or [] if m.get("id") != here]
+    if len(there) == 1:
+        return [(there[0]["name"], "Move to the other screen")]
+    return [(m["name"], f"Move to {m.get('model') or m['name']}") for m in there]
 
 
 def _win_note(w: dict) -> dict:
@@ -198,7 +240,7 @@ def _win_note(w: dict) -> dict:
 
 def menu_win_move(addr: str) -> dict:
     target = f"address:{addr}"
-    w = next((c for c in (hypr_json("clients") or []) if c.get("address") == addr), {})
+    w = next((c for c in (hypr_json("clients", timeout=PATIENT) or []) if c.get("address") == addr), {})
     spaces = hypr_json("workspaces")
     occupied = {x.get("id"): x.get("windows", 0) for x in spaces or []}
     here = (w.get("workspace") or {}).get("id")
@@ -215,10 +257,8 @@ def cmd_llm(_: list[str]) -> None:
     The chat opens in OpenCode, as the bar's LLM does, or with `ollama run` if that isn't installed.
     """
     def get(path: str):
-        import urllib.request
         try:
-            with urllib.request.urlopen(f"{ollama_url()}/api/{path}", timeout=1.5) as r:
-                return json.load(r)
+            return ollama_get(path, timeout=1.5)
         except Exception:
             return None
     tags, ps = get("tags"), get("ps")
@@ -250,7 +290,7 @@ def cmd_llm(_: list[str]) -> None:
 
 # ───────────────────────────────────────────────────────────── menus
 def menu_open(name: str) -> None:
-    if not menu_tell(name):
+    if not menu_say(name):
         menu_ask({"op": "open", "what": name})
 
 
@@ -281,9 +321,9 @@ def menu_control() -> dict:
         rows.append({"label": label, "section": "Look", "more": True, "do": [["menu", name]], "text": f"{label} look {words}", **more})
         rows.extend({**r, "section": "Look", "under": label} for r in further)
 
-    leads("Mode", "menu-mode", mode_rows(st), "colour color theme", hint=mode_name(load_palette()["mode"][mode]), hint_mode=True,
-          about=labels.MODE_ABOUT.get(mode, ""))
-    leads("Wallpaper", "menu-wall", wall_rows(st), "background", hint=labels.item_name(item, wall_index()[1], look=False) if item else "Off",
+    leads("Mode", "menu-mode", mode_rows(st), "colour color theme appearance dark light", hint=mode_name(load_palette()["mode"][mode]), hint_mode=True,
+          about=labels.MODE_ABOUT.get(mode, ""), also=["theme", "themes"])
+    leads("Wallpaper", "menu-wall", wall_rows(st), "background picture image photo live animated moving", hint=labels.item_name(item, wall_index()[1], look=False) if item else "Off",
           about=labels.SCENE_ABOUT.get(item.get("scene", ""), ""))
     leads("Screen effect", "menu-fx", fx_rows(st), "fx shader", hint=f"{FX_NAMES[fx]}, waiting" if waits else FX_NAMES[fx],
           about=FX_WAITS if waits else labels.FX_ABOUT[fx])
@@ -293,26 +333,125 @@ def menu_control() -> dict:
         leads("Keyboard lighting", "menu-kbd", kbd_rows(st), "backlight rgb",
               hint="Not running" if lit is None and st["kbd_on"] else said[:1].upper() + said[1:] or "Off",
               about=labels.KBD_ABOUT[layers[0]] if len(layers) == 1 else "")
+    leads("Comfort", "menu-comfort", comfort_rows(st), "eyes accessibility pointer cursor size", hint="Night light" if night_on(st) else "",
+          about="Night light, the size of text and pointer, less motion.")
     rows += [
-        dg_row("Window gaps", ["gaps", "toggle"], words="turn on off windows", section="Windows", hint=on(st["gaps"]),
-               about="The space between tiled windows."),
-        dg_row("Drag zones", ["zones", "toggle"], words="turn on off windows snap tile", section="Windows", hint=on(running_pid("zones")),
-               about="Drag a window onto another and they share the tile."),
-        dg_row("Performance mode", ["perf", "toggle"], words="turn on off system games fps", section="System", hint=on(st["perf"]),
-               about="No blur, shadows or motion, and a still wallpaper."),
-        dg_row("System console", ["hud"], "Super", "D", words="open dashboard hud", section="System",
+        {"label": "Apps", "section": "Open", "caps": ["Super", "Space"], "do": [["menu", "apps"]],
+         "text": "apps launcher open start programs applications files search run command", "about": "Also files, settings and sums, as you type."},
+        dg_row("Overview", ["overview"], "Super", "Tab", section="Open", words="open windows workspaces switch task view expose",
+               about="Every window and workspace at once."),
+        dg_row("Screenshot or recording", ["shot"], "PrtSc", section="Open", words="take open screen capture record video print snip picture photo"),
+        dg_row("System console", ["hud"], "Super", "D", words="open dashboard hud cpu memory ram gpu temperature monitor", section="Open",
                about="CPU, memory, graphics and sound on one card."),
-        {"label": "Cheat sheet", "section": "System", "caps": ["Super", "/"], "do": [["menu", "keys"]],
-         "text": "cheat sheet system shortcuts keys help", "about": "Every shortcut, and Enter runs it."},
-        # These two show only while typing.
-        {"label": "Replay the start-up check", "section": "System", "under": "System", "caps": ["Super", "Ctrl", "B"],
+        {"label": "Cheat sheet", "section": "Open", "caps": ["Super", "/"], "do": [["menu", "keys"]],
+         "text": "cheat sheet open shortcuts keys keyboard keybindings hotkeys help", "about": "Every shortcut, and Enter runs it."},
+        {"label": "Power", "section": "Open", "more": True, "caps": ["Super", "Esc"], "do": [["menu", "power", "menu"]],
+         "text": "power open menu shut down shutdown restart reboot log out sign out sleep suspend turn off", "about": "Lock, sleep, log out, restart, shut down."},
+        dg_row("Window gaps", ["gaps", "toggle"], words="turn on off windows", section="Switches", hint=on(st["gaps"]),
+               about="The space between tiled windows."),
+        dg_row("Drag zones", ["zones", "toggle"], words="turn on off windows snap tile", section="Switches", hint=on(st["zones"]),
+               about="Drag a window onto another and they share the tile."),
+        dg_row("Performance mode", ["perf", "toggle"], words="turn on off system games gaming fps motion animations transparency blur reduce accessibility",
+               section="Switches", hint=on(st["perf"]), about="No blur, shadows or motion, and a still wallpaper."),
+        *further_settings(),
+        # The rest shows only while typing.
+        {"label": "Replay the start-up check", "under": "Digitalis", "caps": ["Super", "Ctrl", "B"],
          "text": "replay the start-up check sequence bootseq",
          "do": [["spawn", TERMINAL if have(TERMINAL) else "kitty", "--class=digitalis.boot", "-e", SELF, "bootseq"]]},
-        dg_row("Repaint everything", ["theme", "reload"], words="reapply current mode", section="System", under="System",
+        {"label": "Programs at login", "under": "Digitalis", "more": True, "do": [["menu", "menu-login"]],
+         "text": "programs at login apps startup autostart start automatically boot", "about": "What starts by itself when you log in."},
+        dg_row("Repaint everything", ["theme", "reload"], words="reapply current mode", under="Digitalis",
                about="For an app that missed the last colour change."),
         *own_part("menu"),
     ]
-    return {"tag": "DIGITALIS", "placeholder": "Mode, wallpaper, screen effect…", "rows": rows}
+    return {"tag": "DIGITALIS", "placeholder": "Mode, wallpaper, sound, network…", "rows": rows, "rows_max": 17.5}
+
+
+# What the bar's panels, other menus and commands are for, in the words of somebody who looks for it.
+ELSEWHERE = (
+    ("Sound", ["digitalis", "quick", "audio"], "volume louder quieter mute speakers headphones microphone mixer output input audio device", "Super", "A"),
+    ("Network", ["digitalis", "quick", "network"], "wifi wi-fi wireless internet ethernet connection password on off"),
+    ("Bluetooth", ["digitalis", "quick", "bluetooth"], "pair connect headset headphones mouse device wireless on off"),
+    ("Brightness", ["digitalis", "quick", "display"], "screen display brighter darker dark dim light backlight"),
+    ("Screens", ["digitalis", "display", "open"],
+     "display monitor second external tv projector mirror duplicate extend resolution refresh rate rotate arrange "
+     "connect cable hdmi scale scaling zoom magnify magnifier text size font bigger larger smaller large accessibility"),
+    ("Battery and power profile", ["digitalis", "quick", "power"], "charge saver balanced performance energy"),
+    ("Calendar and time zone", ["digitalis", "quick", "calendar"], "date clock month week"),
+    ("Lock and sleep times", ["digitalis", "quick", "power"], "idle timeout screen screensaver off suspend blank black goes awake keep on stop sleeping"),
+    ("USB sticks and drives", ["digitalis", "quick", "system"], "disk card phone memory stick thumb drive open mount eject remove safely"),
+    ("What is playing", ["digitalis", "quick", "media"], "music media player song video pause"),
+    ("Clipboard history", ["menu", "clip"], "paste copied copy", "Super", "V"),
+    ("Emoji", ["menu", "emoji"], "emoticon smiley symbol character picker", "Super", "."),
+    ("Ollama models", ["digitalis", "llm"], "llm ai local chat model"),
+)
+
+
+def further_settings() -> list[dict]:
+    """Return the rows for what is on the bar or in another menu. They show only while typing."""
+    term = [TERMINAL if have(TERMINAL) else "kitty", "-e", "sh", "-c"]
+    stay = '; echo; exec "${SHELL:-sh}"'
+    rows = [{"label": label, "do": [do], "caps": caps, "text": f"{label} {words} settings"} for label, do, words, *caps in ELSEWHERE
+            if label != "Ollama models" or have("ollama")]
+    rows += [
+        dg_row("Do not disturb", ["dnd", "toggle"], words="dnd notifications silence quiet hide focus presentation turn on off",
+               hint="On" if is_quiet(0.5) else "Off", about="Notifications wait unseen until you turn it off."),
+        {"label": "Check for problems", "do": [["spawn", *term, f"{SELF} doctor{stay}"]],
+         "text": "check for problems something crash crashed screen black doctor repair fix broken wrong error troubleshoot help"},
+        {"label": "Update Digitalis", "do": [["spawn", *term, f"{SELF} update{stay}"]], "text": "update upgrade newest version install digitalis"},
+        {"label": "Guides", "do": [["digitalis", "docs"]], "text": "guides help documentation docs manual handbook how", "about": "How everything works, in your browser."},
+    ]
+    if have("gnome-control-center"):
+        rows.append({"label": "Printers", "do": [["spawn", "env", "XDG_CURRENT_DESKTOP=GNOME", "gnome-control-center", "printers"]],
+                     "text": "printers printer add scanner print queue settings"})
+    return [{**r, "under": "Settings" if r["do"][0][1] in ("quick", "display") else "Digitalis"} for r in rows]
+
+
+# More words for a page of the guides than its title has.
+GUIDE_WORDS = {
+    "shortcuts-and-input": "mouse pointer speed sensitivity acceleration scroll scrolling direction natural language keymap layout",
+    "extend": "own row menu panel bar",
+    "troubleshooting": "problem broken black screen",
+    "from-another-desktop": "gnome kde plasma windows macos i3 sway switch migrate",
+    "undo": "uninstall remove delete digitalis",
+}
+
+
+@functools.lru_cache(maxsize=1)
+def guides() -> list[tuple[str, str]]:
+    """Return (page, title) of each guide."""
+    found = []
+    for f in [*sorted((REPO / "docs" / "guides").glob("*.md")), *(REPO / "docs" / "start" / f"{page}.md" for page in ("from-another-desktop", "undo"))]:
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            found.append((f.stem, f.read_text().partition("\n")[0].lstrip("# ")))
+    return found
+
+
+def find_rows() -> dict:
+    """Return what the launcher finds beside the apps: the Digitalis menu, the Power menu and the guides."""
+    said = [(r, "Power") for r in menu_power()["rows"] if r["label"] != TIMES] + [(r, "Digitalis") for r in menu_control()["rows"] if r["label"] not in ("Apps", "Power")]
+    said += [({"label": title, "do": [["digitalis", "docs", title]], "text": f"{title} {GUIDE_WORDS.get(page, '')} guide"}, "Guides")
+             for page, title in guides()]
+    # Among everything else, "Off" doesn't say what goes off.
+    return {"rows": [{**r, "section": "", "under": (of := r.get("under") or menu), "label": f"{of} off" if r["label"] == "Off" else r["label"]} for r, menu in said]}
+
+
+def menu_login() -> dict:
+    """Return the programs that start at login, each as a switch, and the way to add one."""
+    def row(e: autostart.Login) -> dict:
+        if e.why and not e.off:
+            return {"label": e.name, "hint": "Doesn't start", "do": [], "text": e.name, "about": f"{e.why[:1].upper()}{e.why[1:]}."}
+        return dg_row(e.name, ["autostart", "toggle", e.id], hint="Off" if e.off else "On", about=f"Enter switches it {'on' if e.off else 'off'}, in GNOME too.")
+    # What the system would start and Digitalis doesn't is no choice: `digitalis autostart` lists it.
+    rows = [row(e) for e in autostart.login_programs() if e.listed and (e.path.parent == autostart.LOGIN_OWN or not e.why)]
+    return further_menu("PROGRAMS AT LOGIN", [*rows, {"label": "Add a program…", "more": True, "do": [["menu", "menu-login-add"]], "text": "add a program app"}])
+
+
+def menu_login_add() -> dict:
+    there = {e.id for e in autostart.login_programs()}
+    apps = sorted(((name, i) for i, (name, _f) in autostart.installed_apps().items() if i not in there), key=lambda a: a[0].casefold())
+    return {**further_menu("ADD A PROGRAM", [dg_row(name, ["autostart", "on", i]) for name, i in apps]), "back": ["menu", "menu-login"],
+            "placeholder": "Which program should start at login?"}
 
 
 FX_WAITS = "It comes on when performance mode ends."
@@ -325,7 +464,7 @@ def further_menu(tag: str, rows: list[dict], at: int = 0) -> dict:
 
     It opens on the row that is on now, so that Enter changes nothing.
     """
-    return {"tag": tag, "rows": rows, "back": ["menu", "menu"], "select": next((i for i, r in enumerate(rows) if r.get("current")), at)}
+    return {"tag": tag, "rows": rows, "rows_max": 16.5, "back": ["menu", "menu"], "select": next((i for i, r in enumerate(rows) if r.get("current")), at)}
 
 
 def menu_mode() -> dict:
@@ -381,8 +520,8 @@ def wall_rows(st: dict) -> list[dict]:
                     current=on and cur == {"kind": "reel", "name": rid}, hint=f"{len(r['items']):,} item{'s' if len(r['items']) != 1 else ''}")
              for rid, r in (index.get("reels", {}) if "reel" in kinds else {}).items() if r["items"]]
     return [*rows,
-            dg_row("Wallpaper off" if on else "Wallpaper on", ["wall", "toggle"], "Super", "W", words="turn the"),
-            dg_row("All wallpapers…", ["wall", "manage"], "Super", "Alt", "W", about="Your videos, 3D models and playlists.",
+            dg_row("Wallpaper off" if on else "Wallpaper on", ["wall", "toggle"], "Super", "W", words="turn the background stop still pause moving", section="More"),
+            dg_row("All wallpapers…", ["wall", "manage"], "Super", "Alt", "W", about="Your videos, 3D models and playlists.", section="More",
                    words="open the wallpaper manager library videos models playlists effects layers add import feeds meshes reels clips looks")]
 
 
@@ -394,6 +533,45 @@ def fx_rows(st: dict) -> list[dict]:
     waits = lambda f: st["perf"] and f == st["fx"] != "off"
     return [dg_row(FX_NAMES[f], ["fx", f], words=f"fx {f}", current=f == st["fx"], hint="Waiting" if waits(f) else "",
                    about=FX_WAITS if waits(f) else labels.FX_ABOUT[f]) for f in FX_ORDER]
+
+
+def menu_comfort() -> dict:
+    return further_menu("COMFORT", comfort_rows(load_state()))
+
+
+def comfort_rows(st: dict) -> list[dict]:
+    from . import comfort, display, night          # late: only the Digitalis menu and the launcher need them
+    gnome = comfort.interface_now(("text-scaling-factor", "cursor-size", "enable-animations"))
+    begin, end = map(night.clock, night.hours(st))
+    text, pointer = comfort.text_size(gnome), comfort.cursor_size(gnome)
+    rows = [dg_row(f"Night light {label}", ["night", word], section="Night light", current=st["night"] == word, about=about,
+                   words="warm warmer blue light filter redshift eyes evening")
+            for word, label, about in (("off", "off", ""), ("on", "on", "Warmer colours. DISPLAY has the warmth."),
+                                       ("auto", f"from {begin} to {end}", "It fades in and out over a minute."))]
+    outs = display.hypr_outputs()
+    if len(outs) > 1 and st["night"] != "off":
+        cold, keys = st.get("night_except") or [], display.screen_keys(outs)
+        for o in outs:
+            off = keys[o["name"]] in cold
+            rows.append(dg_row(f"Night light on {o['name']}", ["night", "screen", o["name"], "on" if off else "off"], section="Night light",
+                               hint="Off" if off else "On", about=" ".join(w for w in (o.get("make"), o.get("model")) if w)))
+    rows += [dg_row(f"Text at {n}%", ["text", str(n)], section="Size", current=n == text, words=f"font size {way} zoom accessibility scaling")
+             for n, way in from_here((100, 110, 125, 150), text)]
+    rows += [dg_row(f"Pointer at {n} px", ["pointer", str(n)], section="Size", current=n == pointer, words=f"mouse cursor size {way} accessibility")
+             for n, way in from_here(tuple(n for n in (24, 32, 48, 64, 96) if n <= comfort.cursor_most(outs)), pointer)]
+    return [*rows, dg_row("Less motion", ["motion", "toggle"], section="Motion", hint="Off" if comfort.motion(gnome) else "On",
+                          words="reduce motion animations animation still accessibility dizzy", about="Nothing slides or fades, and the wallpaper stands still.")]
+
+
+def from_here(sizes: tuple, now: float) -> list[tuple[int, str]]:
+    """Return each size with the words for the way there. "smaller" is only the next one down, as it would find the first."""
+    more, less = [n for n in sizes if n > now] or sizes[-1:], ([n for n in sizes if n < now] or sizes)[-1 if now > sizes[0] else 0]
+    return [(n, " ".join(["bigger larger large"] * (n in more) + ["smaller small"] * (n == less))) for n in sizes]
+
+
+def night_on(st: dict) -> bool:
+    from . import night
+    return bool(night.level(st, time.time())[0])
 
 
 def menu_kbd() -> dict:
@@ -435,9 +613,17 @@ def own_rows() -> tuple[list[dict], list[tuple[int, str, str]]]:
     try:
         text = LOCAL_MENU.read_text()
     except FileNotFoundError:
+        if LOCAL_MENU.is_symlink():
+            return [], [(0, f"It's a link to {os.readlink(LOCAL_MENU)}, which isn't there.", "")]
         return [], []
+    except PermissionError:
+        return [], [(0, "You may not read it. chmod u+r repairs that.", "")]
+    except UnicodeDecodeError:
+        return [], [(0, "It isn't text in UTF-8.", "")]
     except (OSError, ValueError) as e:
-        return [], [(0, f"It can't be read: {e}.", "")]
+        return [], [(0, f"It can't be read: {getattr(e, 'strerror', '') or e}.", "")]
+    # Comments become spaces, so that the lines stay where they are.
+    text = re.sub(r'("(?:[^"\\\n]|\\.)*")|//[^\n]*', lambda m: m[1] or " " * len(m[0]), text)
     line = lambda at: text.count("\n", 0, at) + 1
     skip = lambda at: re.compile(r"\s*").match(text, at).end()
     rows, wrong, decoder = [], [], json.JSONDecoder()
@@ -478,7 +664,7 @@ def own_row(raw: object) -> tuple[dict | None, str]:
     for s in steps:
         if len(s) < 2 or s[0] not in ("spawn", "digitalis"):
             return None, f"{label}: a step begins with \"spawn\" and a program, or with \"digitalis\" and a command."
-    from .commands import USES
+    from .commands import SWITCH, USES
     if bad := next((s[1] for s in steps if s[0] == "digitalis" and s[1] not in {u.command for u in USES}), ""):
         return None, f"{label}: there's no command called digitalis {bad}."
     steps = [[os.path.expanduser(a) if a.startswith("~/") else a for a in s] for s in steps]      # there's no shell to do it
@@ -492,6 +678,8 @@ def own_row(raw: object) -> tuple[dict | None, str]:
         row |= {"ask": asks, "more": True, "do": [["menu", f"{OWN_MENUS[menu]}-ask", label]], "then": steps}
     if odd := next((k for k in raw if k not in kinds), ""):
         return row, f"{label}: {odd} isn't a field." + near(odd, list(OWN_FIELDS)) if odd not in OWN_FIELDS else f"{label}: {odd} can't be {raw[odd]!r}."
+    if bare := next((s[1] for s in steps if s[0] == "digitalis" and s[2:] == [] and s[1] in SWITCH), ""):
+        return row, f"{label}: digitalis {bare} only says what is on. Write {json.dumps(['digitalis', *SWITCH[bare].split()])}."
     if rough := next((r for s in steps if s[0] == "spawn" and (r := ROUGH.get(s[2] if s[1] == "systemctl" and s[2:] else s[1]))), ""):
         return row, f"{label}: that {'can sleep unlocked' if rough == 'sleep' else 'leaves no app time to save'}. Use digitalis {rough}."
     return row, ""
@@ -510,12 +698,12 @@ def own_part(menu: str) -> list[dict]:
 
 
 def own_ask(menu: str, label: str) -> dict | None:
-    """Return the question before a row of the user's own, with the apps that are open if it ends the session."""
+    """Return the question before a row of the user's own."""
     r = next((r for r in own_rows()[0] if r["in"] == menu and r["label"] == label and "then" in r), None)
     if r is None:                                    # the file was changed while the menu was open
         return None
     said = r["ask"] if isinstance(r["ask"], str) else ""
-    lead = end_question(label, open_apps(), said) if r["ends"] else said or f"{label}?"
+    lead = labels.end_question(label, said) if r["ends"] else said or f"{label}?"
     return {"tag": "POWER" if menu == "power" else "DIGITALIS", "lead": lead, "back": ["menu", menu],
             "rows": [{"glyph": "󰜺", "label": "Cancel", "do": []}, {"glyph": r.get("glyph", ""), "label": label, "do": r["then"]}]}
 
@@ -528,14 +716,14 @@ def cmd_power(_: list[str]) -> None:
 POWER = (
     # Not `loginctl lock-session` and `systemctl suspend`: they need hypridle to hear logind and
     # lock. Without it, Lock did nothing and the computer slept unlocked.
-    ("󰌾", "Lock", ["digitalis", "lock"], ["Super", "L"], "", "Your apps keep running."),
+    ("󰌾", "Lock", [str(CONF / "hypr/scripts/lock.sh")], ["Super", "L"], "", "Your apps keep running."),
     ("󰤄", "Sleep", ["digitalis", "sleep"], [], "suspend", "Locks first."),
     # What ends the session goes through session_end in session.py, which says why.
-    ("󰍃", "Log out", ["digitalis", "session", "end", "logout"], [], "logout log off sign out", "Back to the login screen."),
+    ("󰍃", "Log out", ["digitalis", "session", "end", "logout"], [], "logout log off sign out switch user account", "Back to the login screen."),
     ("󰜉", "Restart", ["digitalis", "session", "end", "reboot"], [], "reboot", ""),
     ("󰍛", "Restart to UEFI setup", ["digitalis", "session", "end", "firmware"], [], "bios firmware",
      "The firmware settings, better known as the BIOS."),
-    ("󰐥", "Shut down", ["digitalis", "session", "end", "poweroff"], [], "shutdown power turn off", ""),
+    ("󰐥", "Shut down", ["digitalis", "session", "end", "poweroff"], [], "shutdown power turn off poweroff halt computer pc", ""),
 )
 
 
@@ -544,19 +732,24 @@ def power_step(cmd: list[str]) -> list:
     return list(cmd) if cmd[0] == "digitalis" else ["spawn", *cmd]
 
 
-def menu_power() -> dict:
+TIMES = "Lock and sleep times…"          # the launcher has it from ELSEWHERE, with more words
+
+
+def menu_power(came_from: str = "") -> dict:
     rows = []
     for i, (glyph, label, cmd, caps, words, about) in enumerate(POWER):
-        asks = cmd[1] == "session"
+        asks = "session" in cmd
         rows.append({"glyph": glyph, "label": label, "caps": caps, "more": asks, "text": f"{label} {words}", "about": about,
                      "do": [["menu", "power-ask", i]] if asks else [power_step(cmd)]})
     rows += own_part("power")
-    rows.append(dg_row("Lock and sleep times…", ["quick", "power"], glyph="󰒲", words="open settings idle timers", about=idle_words()))
-    return {"tag": "POWER", "rows": rows}
+    rows.append(dg_row(TIMES, ["quick", "power"], glyph="󰒲", words="open settings idle timers", about=idle_words()))
+    return {"tag": "POWER", "rows": rows, **({"back": ["menu", came_from]} if came_from else {})}
 
 
 def idle_words() -> str:
     """Return when the screen locks and the computer sleeps by itself, as a sentence."""
+    if load_state()["stay_awake"]:
+        return "Staying awake until you switch it off."
     idle = idle_settings()
     after = {k: "" if idle[k] == "never" else f"after {idle[k][:-1]} {'min' if idle[k][-1] == 'm' else 'h'}" for k in ("lock", "sleep")}
     said = ", ".join(f"{k} {t}" if t else f"never {k}" for k, t in after.items()) if any(after.values()) else "never lock or sleep"
@@ -564,98 +757,133 @@ def idle_words() -> str:
     return f"On battery: {said}." if idle["ac"] == "awake" and hw().batteries() else f"{said[:1].upper()}{said[1:]}."
 
 
-def open_apps() -> list[str] | None:
-    """Return the apps that have a window, the last used first.
-
-    None if Hyprland takes longer than 0.3 s, because a menu waits for this. Of Digitalis's own
-    windows only the drop-down terminal counts, since something of the user's may run in it.
-    """
-    from common.apps import app_name                 # only when needed: it imports gi
-    got = ipc.get("clients", timeout=0.3)
-    if not isinstance(got, list):
-        return None
-    names = []
-    for c in sorted(got, key=lambda c: c.get("focusHistoryID", 99)):
-        cls = c.get("class") or c.get("initialClass") or ""
-        if cls == "digitalis.dropdown":
-            names.append("the drop-down terminal")
-        elif c.get("mapped", True) and not cls.startswith(("digitalis.", "digitalis-")):
-            name = app_name(cls)
-            names.append(name[:1].upper() + name[1:] or c.get("title") or "an unnamed window")
-    return list(dict.fromkeys(names))
-
-
-def end_question(verb: str, apps: list[str] | None, own: str = "") -> str:
-    """Return the Power menu's question, with what happens to open work on a second line.
-
-    `own` is a question of the user's, which then stands on the first.
-    """
-    care = "Save first: not every app reminds you."
-    if apps is None:
-        return f"{own or verb + '?'}\nOpen apps will be asked to close. {care}"
-    if not apps:
-        return own or f"{verb} now?"
-    named = f"{len(apps)} apps" if len(apps) > 3 else " and ".join(filter(None, (", ".join(apps[:-1]), apps[-1])))
-    if own:
-        return f"{own}\n{named[:1].upper()}{named[1:]} will be asked to close. {care}"
-    return f"{verb} with {named} open?\n{'They' if len(apps) > 1 else 'It'}'ll be asked to close. {care}"
-
-
 def menu_power_ask(which: int | str) -> dict | None:
     """Return the question before a row of POWER, by its place, or before one of the user's, by its label."""
     if isinstance(which, str):
         return own_ask("power", which)
+    from common.apps import others_here              # only when needed: it imports gi
     glyph, label, cmd, *_ = POWER[which]
-    return {"tag": "POWER", "lead": end_question(label, open_apps()), "back": ["menu", "power"],
+    return {"tag": "POWER", "lead": labels.end_question(label, others=others_here() if cmd[-1] != "logout" else None), "back": ["menu", "power"],
             "rows": [{"glyph": "󰜺", "label": "Cancel", "do": []}, {"glyph": glyph, "label": label, "do": [power_step(cmd)]}]}
 
 
-def cmd_clip(_: list[str]) -> None:
-    """Handle `digitalis clip`: open the clipboard history."""
-    menu_open("clip")
+def cmd_clip(args: list[str]) -> None:
+    """Handle `digitalis clip`: open the clipboard history, or start, restart or stop what fills it."""
+    if len(args) > 1 or args and args[0] not in VERBS:
+        usage("clip")
+    if args:
+        service("clip", args[0])
+    else:
+        menu_open("clip")
 
 
-# Puts an entry back on the clipboard. $1 is the line by which cliphist listed it. Text is offered
+# `cliphist list` cuts an entry after so many characters, and doesn't show that it did.
+CLIP_CUT = 100
+# Pixels of the largest picture that its row shows. Decoding takes 3 bytes for each, or 4, and a file of 5 MB, which
+# the history still takes, can have 1,600 million of them. Two 8K screens beside each other are 66 million.
+CLIP_PIXELS = 70_000_000
+# The entries to keep, in a second history of cliphist's own: the first one drops its oldest, and
+# "Forget all of it" empties that. cliphist has its file in XDG_CACHE_HOME.
+CLIP_KEPT = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "digitalis/clipboard"
+CLIP_READ = """printf '%s\\n' "$1" | cliphist decode"""
+CLIP_FORGET = """printf '%s\\n' "$1" | cliphist delete"""
+# Puts an entry back on the clipboard. $1 is its number and a tab. Text is offered
 # as text/plain, because wl-copy would offer a script or a key only as its own type, which no text
 # field takes. An entry deleted meanwhile decodes to nothing with status 0, and copying nothing
-# would empty the clipboard.
+# would empty the clipboard. It ends with 0 for text, 3 for a picture and 4 if there is nothing to paste
+# and it has said so. After any other status the menu says that nothing was copied.
 CLIP_COPY = r"""entry() { printf '%s\n' "$1" | cliphist decode; }
 if [ "$(entry "$1" | head -c 1 | wc -c)" -eq 0 ]; then
     if entry "$1" >/dev/null 2>&1; then set -- "That entry is gone" "It's no longer in the history."
     else set -- "The clipboard history couldn't be read"; fi
-    exec notify-send -a Clipboard -h string:desktop-entry:digitalis -h string:x-canonical-private-synchronous:digitalis-clip "$@"
+    notify-send -a Clipboard -h string:desktop-entry:digitalis -h string:x-canonical-private-synchronous:digitalis-clip -- "$@"
+    exit 4
 fi
 if entry "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then entry "$1" | wl-copy --type text/plain
-else entry "$1" | wl-copy; fi"""
+else entry "$1" | wl-copy && exit 3; fi"""
+
+
+def clip_history(kept: bool, *args: str, data: bytes | None = None) -> bytes:
+    """Run cliphist on the history, or on the kept entries, and return what it prints. OSError if it fails."""
+    env = {**os.environ, "XDG_CACHE_HOME": str(CLIP_KEPT)} if kept else None
+    try:
+        r = subprocess.run(["cliphist", *args], input=data or b"", capture_output=True, timeout=5, env=env)
+    except subprocess.TimeoutExpired as e:
+        raise OSError("cliphist hangs") from e
+    # It fails too if nothing was ever copied: "please store something first".
+    if r.returncode and b"store something" not in r.stderr:
+        raise OSError(r.stderr.decode(errors="replace").strip())
+    return r.stdout
+
+
+def clip_list(kept: bool) -> list[str]:
+    """Return the entries, newest first, as cliphist lists them: a number, a tab and the beginning."""
+    if kept and not CLIP_KEPT.is_dir():
+        return []
+    # An entry copied from an old Latin-1 file isn't UTF-8: cliphist finds it by its number. And no
+    # splitlines(), which also cuts at control characters.
+    return [ln for ln in clip_history(kept, "list").decode(errors="replace").split("\n") if ln.strip()][:200]
+
+
+def menu_clip_keep(number: str, keep: bool) -> dict | None:
+    """Keep an entry of the history, or put a kept one back at its top. Return the menu as it is then.
+
+    It leaves the one place only once it is in the other.
+    """
+    try:
+        if data := clip_history(not keep, "decode", data=f"{number}\t".encode()):
+            CLIP_KEPT.mkdir(parents=True, exist_ok=True, mode=0o700)
+            clip_history(keep, "-max-items", "100000" if keep else "500", "store", data=data)
+            clip_history(not keep, "delete", data=f"{number}\t".encode())
+    except OSError as e:
+        print(f"digitalis: keeping a copied entry: {e}", file=sys.stderr, flush=True)
+    return menu_clip()
 
 
 def menu_clip() -> dict | None:
-    say = lambda title, body="": notify(title, body, subject="Clipboard", tag="digitalis-clip")
+    def say(title: str, body: str = "") -> None:             # not notify()'s number: that would pass for a menu
+        notify(title, body, subject="Clipboard", tag="digitalis-clip")
     if not have("cliphist"):
         return say("Clipboard history needs cliphist", "sudo apt install cliphist, then log out and back in.")
     try:
-        # An entry copied from an old Latin-1 file isn't UTF-8. cliphist finds it by its number.
-        r = subprocess.run(["cliphist", "list"], text=True, errors="replace", capture_output=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
+        kept, lines = clip_list(True), clip_list(False)
+        # A kept text that was used again is in the history too. It needs no second row, and is forgotten in both.
+        same = {text: n for n, _, text in (ln.partition("\t") for ln in kept) if not text.startswith("[[ binary")}
+        read = lambda kept, n: clip_history(kept, "decode", data=f"{n}\t".encode())
+        twice = {same[text]: n for n, _, text in (ln.partition("\t") for ln in lines) if text in same and read(True, same[text]) == read(False, n)}
+        lines = [ln for ln in lines if ln.partition("\t")[0] not in twice.values()]
+    except OSError:
         return say("The clipboard history couldn't be read")
-    # cliphist also fails if nothing was ever copied: "please store something first".
-    if r.returncode and "store something" not in r.stderr:
-        return say("The clipboard history couldn't be read")
-    # Not splitlines(), which also cuts at control characters.
-    lines = [ln for ln in r.stdout.split("\n") if ln.strip()][:200]
-    if not lines:
+    if not kept and not lines:
         return say("Nothing copied yet", "Text and pictures you copy will be here.")
     rows = []
-    for ln in lines:
-        text = ln.partition("\t")[2]
-        do = [["spawn", "sh", "-c", CLIP_COPY, "sh", ln]]
+    for ln in [*kept, *lines]:
+        mine = len(rows) < len(kept)
+        number, _, text = ln.partition("\t")
+        # The number is enough for cliphist, and any account can read a command line.
+        ln = f"{number}\t"
+        run = [*(["env", f"XDG_CACHE_HOME={CLIP_KEPT}"] if mine else []), "sh", "-c"]
+        does = {"do": [["paste", *run, CLIP_COPY, "sh", ln]], "forget": [["spawn", *run, CLIP_FORGET, "sh", ln]],
+                "keep": ["clip-keep", number, not mine], "kept": mine, "section": "" if not kept else "Kept" if mine else "Copied"}
+        if mine and number in twice:
+            does["forget"].append(["spawn", "sh", "-c", CLIP_FORGET, "sh", f"{twice[number]}\t"])
         # cliphist's words for a picture: "[[ binary data 2 MiB png 2560x1600 ]]"
         if m := re.fullmatch(r"\[\[ binary data (.+?) (\w+) (\d+)x(\d+) \]\]", text.strip()):
-            rows.append({"glyph": "󰋩", "label": "Image", "hint": f"{m[2]} · {m[3]} × {m[4]} · {m[1]}",
-                         "text": f"image picture {m[2]}", "do": do})
+            size = [int(m[3]), int(m[4])]                      # from the picture's header
+            rows.append({"glyph": "󰋩", "label": "Image", "picture": [*run, CLIP_READ, "sh", ln] if size[0] * size[1] <= CLIP_PIXELS else [], "size": size, "hint": f"{m[2]} · {m[3]} × {m[4]} · {m[1]}",
+                         "text": f"image picture {m[2]}", **does})
         else:
-            rows.append({"glyph": "󰅍", "label": " ".join(text.split())[:300], "do": do})
-    return {"tag": "CLIPBOARD HISTORY", "rows": rows, "noun": ["entry", "entries"], "verb": "copy", "width": 720}
+            cut = "…" if len(text) >= CLIP_CUT else ""
+            rows.append({"glyph": "󰅍", "label": " ".join(text.split())[:300] + cut, **does})
+    if lines:
+        rows.append({"glyph": "󰩺", "label": "Forget all of it…", "more": True, "counted": False, "text": "forget all clear delete empty history", "do": [["menu", "clip-ask"]]})
+    return {"tag": "CLIPBOARD HISTORY", "rows": rows, "noun": ["entry", "entries"], "empty": ["Nothing left here", "Text and pictures you copy will be here."], "verb": "paste", "also": ["SHIFT+ENTER", "COPY"], "width": 720}
+
+
+def menu_clip_ask() -> dict:
+    stays = "What is on the clipboard now stays there" + (", and so do the entries you keep." if CLIP_KEPT.is_dir() and clip_list(True) else ".")
+    return {"tag": "CLIPBOARD HISTORY", "lead": f"Forget everything you copied?\n{stays}", "back": ["menu", "clip"],
+            "rows": [{"glyph": "󰜺", "label": "Cancel", "do": []}, {"glyph": "󰩺", "label": "Forget all of it", "do": [["spawn", "cliphist", "wipe"]]}]}
 
 
 def as_bound(build):
@@ -673,6 +901,7 @@ def as_bound(build):
 
 # Each menu's builder. A key or a command opens the first four. NAME-... opens from NAME, and the
 # key of NAME closes it.
-MENUS = {"win": as_bound(menu_win), "menu": as_bound(menu_control), "power": as_bound(menu_power), "clip": menu_clip,
-         "win-move": as_bound(menu_win_move), "power-ask": menu_power_ask, "menu-ask": lambda label: own_ask("menu", label),
-         "menu-mode": menu_mode, "menu-wall": as_bound(menu_wall), "menu-fx": menu_fx, "menu-kbd": menu_kbd}
+MENUS = {"win": as_bound(menu_win), "menu": as_bound(menu_control), "power": as_bound(menu_power), "clip": menu_clip, "clip-ask": menu_clip_ask, "clip-keep": menu_clip_keep,
+         "find-rows": as_bound(find_rows), "win-move": as_bound(menu_win_move), "power-ask": menu_power_ask, "menu-ask": lambda label: own_ask("menu", label),
+         "menu-mode": menu_mode, "menu-wall": as_bound(menu_wall), "menu-fx": menu_fx, "menu-comfort": menu_comfort, "menu-kbd": menu_kbd,
+         "menu-login": menu_login, "menu-login-add": menu_login_add}

@@ -79,12 +79,14 @@ vec2 outline(vec2 uv, vec4 g, float reach) {
     z = mix(vec4(1e4), z, step(vec4(1e-6), z)) / max(g.w, 1e-3) - 1.0;
     float line = smoothstep(0.02, 0.05, max(max(z.x, z.y), max(z.z, z.w))), glow = 0.0;
     if (reach > 0.0) {
-        for (int i = 0; i < 12; i++) {
-            float a = float(i) * 2.39996, d = reach * (float(i) + 1.0) / 12.0;
+        // A wide glow takes twice the taps: with twelve its steps are seen as facets.
+        int n = reach > 14.0 ? 24 : 12;
+        for (int i = 0; i < n; i++) {
+            float a = float(i) * 2.39996, d = reach * (float(i) + 1.0) / float(n);
             float w = texture(uGbuf, uv + vec2(cos(a), sin(a)) * d * px).w;
-            glow += step(w, 0.0) + step(g.w * 1.06, w);
+            glow += w <= 0.0 ? 1.0 : smoothstep(1.03, 1.09, w / g.w);
         }
-        glow = min(glow / 7.0, 1.0);
+        glow = min(glow / (0.583 * float(n)), 1.0);
     }
     return vec2(line, glow * glow);
 }

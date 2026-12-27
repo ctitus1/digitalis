@@ -67,9 +67,10 @@ gtk-tabs-location      = bottom
 cursor-style           = block
 cursor-style-blink     = false
 mouse-hide-while-typing = true
-confirm-close-surface  = false
+# asks only while something other than the shell runs: Super+Q would end a job of hours, or an ssh
+confirm-close-surface  = true
 # A selection goes to the primary selection, which a middle click pastes, as in Terminator. Only
-# Ctrl+Shift+C puts it on the clipboard. The clipboard's history (Super+V) is on disk, and a
+# Ctrl+C and Ctrl+Shift+C put it on the clipboard. The clipboard's history (Super+V) is on disk, and a
 # password that is selected to read it must not get there.
 copy-on-select         = true
 # each mode switch reloads every terminal, so hide "reloaded the configuration"
@@ -89,6 +90,9 @@ custom-shader-animation = true
 config-file            = ?{{current}}/ghostty-smear
 
 keybind = ctrl+shift+r=reload_config
+# Copies marked text, and unmarks it, so that a second press interrupts. With nothing marked, the program gets the key.
+keybind = performable:ctrl+c=copy_to_clipboard
+selection-clear-on-copy = true
 # Terminator's keys. Ghostty has its own Ctrl+Shift+C, V, T and F. It has O and E for splits the
 # other way round: here O splits top and bottom, E side by side. Ctrl+Shift+W closes the split, not
 # the whole tab, and Ctrl+Shift+X zooms it. Alt+arrows go to the split that way. If there is none,

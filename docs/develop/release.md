@@ -38,8 +38,8 @@ git cherry-pick -x COMMIT…
 ## Publish
 
 ```sh
-git tag -a v0.2.0 -m "Digitalis 0.2.0"
-git push public release:main v0.2.0
+git tag -a vX.Y.Z -m "Digitalis X.Y.Z"
+git push public release:main vX.Y.Z
 ```
 
 Then make the release on GitHub from the tag, with the part of the changelog as its text. Only the maintainer pushes. An agent prepares everything and stops here.

@@ -21,7 +21,7 @@
 
 vec3 lampDir() {                        // toward the lamp, from the plate (z out of the screen)
     // The lamp's own clock runs faster with the bass and never jumps back.
-    float a = musicClock(0.0, uP_react) * (0.05 + 0.5 * uP_lamp) + 2.2;
+    float a = 0.05 * musicClock(0.0, uP_react) + 0.5 * uRB_lamp[0] + 2.2;
     return normalize(vec3(cos(a), sin(a), 0.5));
 }
 float heightAt(vec2 uv, float lod) {

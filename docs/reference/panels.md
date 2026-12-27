@@ -13,13 +13,13 @@ Slide along the bar and the panel follows. You can cut the corner on your way do
 
 A panel closes when you move away from it, with a few exceptions, all to protect something you're in the middle of. It waits while you type, while you
 hold a mouse button, and while a Bluetooth code is pending, because closing it would refuse the device. One that you opened with a key waits too, with
-an accent edge, until the pointer has been in it.
+an accent edge, until the pointer has been in it. A list that gets shorter under a pointer at rest closes nothing: only your own move does.
 
 To close one that has the keyboard, click outside it or click its reading again. The keyboard then goes back to the workspace in view, or to the
 drop-down terminal or scratchpad if one is open. Opening a menu, the cheat sheet, the system console or the overview closes it as well. No panel drops
 while you drag a window, or while a password prompt or the capture toolbar covers the bar.
 
-A panel that is taller than the screen scrolls between its header and its footer.
+A panel that is taller than the screen scrolls between its header and its footer. The wheel moves a slider only in a panel that has nothing to scroll.
 
 ## Read the bar
 
@@ -32,12 +32,16 @@ a battery running low. The battery takes the accent while it charges.
 A mark beside **BAT** tells you at a glance what the charger is doing. A bolt means charging. A plug means plugged in, but full or held at a charge
 limit. No mark means you're on battery. The **POWER** panel, the system console and the lock screen use the same two marks.
 
-Two things show only when they matter: a red dot with a timer while the screen is being recorded, and **PERF** in
-[performance mode](../guides/games.md#give-the-game-everything). The tray has room for 3 icons beside the clock. A count such as `+2` holds the rest,
-and shows them when you rest on it.
+Five things show only when they matter: a red dot with a timer while the screen is being recorded, **MIC** while a program listens to a microphone
+(*live*, or *muted* and dim), **PERF** in
+[performance mode](../guides/games.md#give-the-game-everything), a crossed-out bell beside the time during *Do not disturb*, and
+the keyboard layout, such as `DE`, if you have [more than one](../guides/shortcuts-and-input.md#change-the-keyboard-layout).
+
+Beside the clock is the tray, with the icons of apps that run in the background. An app that marks its icon as idle is left out. There is room for 4
+icons, or for 3 and a count. A count such as `+2` holds the rest, and shows them when you rest on it.
 
 On a narrow screen the readings you'd miss least leave first, starting with **KBD**, **BRT** and **LLM**. The clock, battery, volume, mode and power
-button always stay. Each screen's bar fits itself to its own width.
+button always stay. On a very narrow screen, **DIGITALIS** and the mode's name get short. Each screen's bar fits itself to its own width.
 
 ## Clicks and scrolling
 
@@ -58,7 +62,10 @@ A click opens the panel behind a reading, except where this table says otherwise
 | **CPU** to **GPU** | Click | btop, the same way |
 | **VOL** | Right-click | Mute, or sound again |
 | | Scroll | Volume, 5 points a step |
+| **MIC** | Right-click | The microphone muted, or live again |
 | **BRT** | Scroll | Brightness |
+| Keyboard layout | Click | The next layout |
+| An app's icon | Click, right-click | The app or its menu. If the app's menu has no **Quit**, Digitalis adds one |
 | Clock | Right-click | The full date and the week number, or the short date again |
 | Mode | Click, right-click | The next mode, the previous mode |
 | | Middle-click | The Digitalis menu |
@@ -82,7 +89,7 @@ scratchpad. A warning colour means that a window wants you.
 | `01`–`05` | Always, if there's room | Goes there |
 | `06`–`10` | While it holds a window or is in view | Goes there |
 | One shared tab after 10 | When you use higher numbers | Opens the overview |
-| **SH**, **SC** | While the drop-down terminal or the scratchpad is open | Puts it away |
+| **SH**, **SC** | While the drop-down terminal or the scratchpad is open. **SC** also while a window is in there | Puts it away, or brings it back |
 
 Scroll over the tabs to step through them, one a wheel notch or touchpad swipe. It goes round at the ends, and includes workspaces above 10. A click
 on the workspace you're on puts away a drop-down or scratchpad that lies over it.
@@ -105,11 +112,12 @@ Each one opens from its reading. If that has left the bar, its command opens it 
 | **SYSTEM** | **CPU**, **MEM**, **TEMP**, **GPU** | Processor, memory, disk, GPUs and network, with the last minute drawn. | `digitalis quick system` |
 | **BLUETOOTH** | **BT** | Your devices, and the ones nearby to pair. | `digitalis quick bluetooth` |
 | **NETWORK** | **NET** | The connection, and the Wi-Fi networks in reach. | `digitalis quick network` |
-| **SOUND** | **VOL** | Volume, microphone, devices, and a slider for each app. | `digitalis quick audio` |
+| **SOUND** | **VOL**, **MIC** | Volume, microphone, devices, and a slider for each app. | `digitalis quick audio` |
 | **DISPLAY** | **BRT**, **PERF**, the mode | Brightness, mode, wallpaper, screen effect, window gaps and performance mode. | `digitalis quick display` |
+| **SCREENS** | the screen icon | Every screen, how they are arranged, and what each one shows. | `digitalis quick screens` |
 | **KEYBOARD LIGHTING** | **KBD** | The layers on the keys, their brightness and speed. | `digitalis quick lighting` |
-| **POWER** | **BAT**, the power button | The battery, the power profile, idle times, and leaving the session. | `digitalis quick power` |
-| **TIME** | the clock | A calendar, the time zone and Do not disturb. | `digitalis quick calendar` |
+| **POWER** | **BAT**, the power button | The battery, the power profile, lock and sleep times, and leaving the session. | `digitalis quick power` |
+| **TIME** | the clock, the crossed-out bell | A calendar, the time zone and Do not disturb. | `digitalis quick calendar` |
 <!-- /facts -->
 
 The row at the foot of a panel leads to the full app, if you have one installed.
@@ -125,6 +133,9 @@ The row at the foot of a panel leads to the full app, if you have one installed.
 there's no route to anywhere, over IPv4 or IPv6. A Wi-Fi password goes to NetworkManager through standard input, never on a command line.
 [Join a network](../guides/settings.md#join-a-network)
 
+If the network has a sign-in page, as in a hotel, a row above the list opens it. Your saved VPNs are below the list: a click connects one and two
+disconnect it. The *Connection editor* sets them up and keeps their passwords. The panel can't ask for one.
+
 ### Bluetooth
 
 **BT** opens **BLUETOOTH**. The bar shows how many devices are connected, or `on` or `off`. `BT none` means the computer has no Bluetooth adapter. In
@@ -138,7 +149,7 @@ power is going in or out. Two batteries count as one. A battery that is held at 
 Below that are the **POWER PROFILE**, which is the system's own and has nothing to do with performance mode, and **WHEN IDLE**, which says when the
 screen [locks and the computer sleeps](../guides/lock-and-sleep.md#choose-when-it-locks-and-sleeps).
 
-**LOCK** and **SLEEP** act at once. **LOG OUT**, **RESTART** and **SHUT DOWN** first ask **SURE?** and wait 3 seconds for a second click. A
+**LOCK** and **SLEEP** act at once. **LOG OUT**, **RESTART** and **SHUT DOWN** first ask **SURE?** and wait 5 seconds for a second click. A
 double-click is a yes. On the keyboard, let go of `Enter` and wait a moment (400 ms) before you press it again. Closing the panel or clicking another
 button is a no. Save your work before that: [what happens to open apps](lock.md#log-out-restart-or-shut-down).
 
@@ -157,7 +168,7 @@ If you click through the modes on the bar, the panel holds back until you stop. 
 
 ### Time
 
-The clock opens **TIME**: a calendar, with buttons for month and year on `Tab`, the time zone, and seconds. [*Do not disturb*](../guides/settings.md#quiet-the-notifications) is here too, and *World clocks, alarms and timers* opens GNOME Clocks.
+The clock opens **TIME**: a calendar, with buttons for month and year on `Tab`, the time zone, and seconds. [*Do not disturb*](../guides/settings.md#quiet-the-notifications) is here too, and says afterwards how many came meanwhile, with **SHOW** to bring them back. Below it, *World clocks, alarms and timers* opens GNOME Clocks.
 
 <a id="lighting"></a>
 
@@ -186,6 +197,9 @@ GPU was awake.
 For the discrete GPU, `off` means asleep, which is good news for the battery. A figure is its load. `on` is awake without a load to read, usually
 because nothing is using it. A dash means its state couldn't be read.
 
+**DRIVES** is there while a stick, an outside disk or a phone is plugged in: a click opens it, and **EJECT** makes it safe to
+[take out](../guides/settings.md#open-and-eject-a-usb-stick).
+
 In the panel, *busiest* names the programs that work the integrated GPU hardest. While the discrete GPU is awake, *now* says what it's doing, and
 *used by* lists the programs of yours that hold an NVIDIA card open, and every user's that compute on it, such as Ollama.
 If the card stays awake, [start there](hardware.md#how-the-gpu-sleeps).
@@ -199,7 +213,7 @@ If the card stays awake, [start there](hardware.md#how-the-gpu-sleeps).
 
 What is playing opens **MEDIA**, with a row for **MUSIC** and one for **VIDEO**: the [players you used last](../guides/music.md#pick-the-player), each
 with its own buttons, so a paused song can be started under a video. A click on a title goes to the player's window and, if the browser can say which,
-to its tab.
+to its tab. Drag the line under a track to go to another place in it, if the player can.
 
 A long title on the bar scrolls to and fro while it plays, and rests when a fullscreen window hides the bar.
 
@@ -208,13 +222,16 @@ A long title on the bar scrolls to and fro while it plays, and rests when a full
 They appear under the bar on the right, headed by what they're about: **BATTERY**, **CAPTURE**, **POWER**. Left-click does what the notification
 offers, right-click dismisses it. `Super+N` clears them all and `Super+Shift+N` brings back the last one.
 
+Some offer more than one thing, such as **Accept** and **Reject**. Middle-click lists them all. `Super+Ctrl+N` lists every notification on the
+screen, to do the same from the keyboard, and up to 50 earlier ones. Pick an earlier one to copy its text.
+
 **One left-click can cost you work.** If [apps are still open when you log out, restart or shut down](lock.md#log-out-restart-or-shut-down),
 left-clicking the notification closes them by force. Right-click it, or leave it for a minute, and everything stays open.
 
 ## The volume card
 
-The keys for volume, brightness, microphone and Caps Lock show a card with a meter of 20 segments, 5% each. It dims when muted, and the figure changes
-colour above 100%. Volume up stops at 100%, but leaves a higher level alone if an app has set one. `Super+P` uses the same card for the
+The keys for volume, brightness, microphone, Caps Lock and the keyboard layout, and `digitalis dnd`, show a card with a meter of 20 segments, 5% each. It dims when muted, and the figure changes
+colour above 100%. Volume up stops at 100%, but leaves a higher level alone if an app has set one. It also ends a mute. `Super+P` uses the same card for the
 [second screen](../guides/second-screen.md).
 
 <details>

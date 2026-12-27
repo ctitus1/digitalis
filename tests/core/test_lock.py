@@ -80,7 +80,7 @@ def world(do: str = "unlock", plain: str = "unlock", **names):
     os.environ["FAKE_DO"], os.environ["FAKE_PLAIN"] = do, plain
     hyprlock(1)
     names = {"LOCKER": [sys.executable, str(FAKE)], "LOCK_UP_S": 0.6, "LOCK_TRY_S": 0.6, "LOCK_AGAIN_S": 0.05, "LOCK_OUT_S": 0.05, "LOCK_BEAT_S": 0.4,
-             "session_locked": LOCKED.exists, "pids_named": own_named, "lock_art_args": lambda: [], **names}
+             "outside": lambda: False, "session_locked": LOCKED.exists, "pids_named": own_named, "lock_art_args": lambda: [], **names}
     real = {k: getattr(dg, k) for k in names}
     for k, v in names.items():
         setattr(dg, k, v)
@@ -98,7 +98,13 @@ def world(do: str = "unlock", plain: str = "unlock", **names):
 
 
 def lock() -> list[str]:
-    dg.cmd_lock([])
+    """Lock, and return what ran. A lock that failed says so to the user and to whoever ran the command."""
+    failed = False
+    try:
+        dg.cmd_lock([])
+    except dg.Fail:
+        failed = True
+    assert failed == bool(dg.notes), (failed, dg.notes)
     return RAN.read_text().split("\n")[:-1] if RAN.exists() else []
 
 
@@ -342,7 +348,7 @@ def test_who_draws_until_it_is_up() -> None:
             if locked:
                 LOCKED.touch()
             lock()
-        assert said[0] == (f"keyword misc:lockdead_screen_delay {ms}", False), said
+        assert said[not locked] == (f"keyword misc:lockdead_screen_delay {ms}", False), said       # the guard for the keys is before it
         assert ("keyword misc:lockdead_screen_delay 1000", True) in said, said
 
 
@@ -376,6 +382,30 @@ def test_asked_to_lock_as_it_is_opened() -> None:
         with open(dg.RUN / "lock.lock", "a") as first:
             fcntl.flock(first, fcntl.LOCK_EX)
             assert lock() == []
+
+
+def test_the_desktop_never_asks_itself() -> None:
+    """outside() can be wrong in the session. Then each lock would ask Hyprland for another one, without end."""
+    os.environ["WAYLAND_DISPLAY"] = "wayland-test"
+    try:
+        with world(outside=lambda: True, in_hyprland=lambda: True, hypr_alive=lambda: True, in_the_desktop=lambda _w: 1 / 0):
+            assert lock() == ["lock.py "]
+    finally:
+        del os.environ["WAYLAND_DISPLAY"]
+
+
+def test_a_stopped_one_is_no_lock_for_good() -> None:
+    """A `digitalis lock` that is stopped in the open session has its lock, and shows no lock screen."""
+    script = root / "digitalis"
+    script.write_text("import fcntl, sys, time; f = open(%r, 'a'); fcntl.flock(f, fcntl.LOCK_EX); print(1, flush=True); time.sleep(60)" % str(dg.RUN / "lock.lock"))
+    with world(LOCK_STALE_S=0.1), subprocess.Popen([sys.executable, str(script), "lock"], stdout=subprocess.PIPE) as p:
+        p.stdout.readline()
+        (dg.RUN / "lock.pid").write_text(str(p.pid))
+        os.kill(p.pid, signal.SIGSTOP)
+        try:
+            assert lock() == ["lock.py "] and p.wait(5) == -9
+        finally:
+            p.kill()
 
 
 def test_pictures_never_hold_it_up() -> None:
@@ -546,7 +576,7 @@ def test_sleep_wants_the_compositors_word() -> None:
 def test_the_power_menu_does_it_itself() -> None:
     """Lock and Sleep don't rest on hypridle being there to hear logind."""
     rows = {r["label"]: r["do"] for r in dg.menu_power()["rows"]}
-    assert rows["Lock"] == [["digitalis", "lock"]] and rows["Sleep"] == [["digitalis", "sleep"]], rows
+    assert [(kind, os.path.basename(cmd)) for kind, cmd in rows["Lock"]] == [("spawn", "lock.sh")] and rows["Sleep"] == [["digitalis", "sleep"]], rows
 
 
 run(dict(globals()))

@@ -55,6 +55,7 @@ class Bluetooth(Panel):
         self.wanted: bool | None = None            # and what it was set to
         self.scan_until = 0.0
         self.scanning = False
+        self.looked = False                        # a scan has run since the panel opened
         self.key = None
         self.d: dict | None = None
         self.near_seen: list[str] = []             # NEARBY's order while open. See stable
@@ -90,6 +91,7 @@ class Bluetooth(Panel):
         name_it(self.power, "Bluetooth")          # a screen reader needs the switch's real name
         for w in (self.head, self.problem, self.ask, self.list, self.near_head, self.near):
             self.body.append(w)
+        self.near_head.set_visible(False)         # until a reading has some
         self.foot("Bluetooth manager", lambda: self.open_app("blueman-manager"), needs="blueman-manager")
 
     def set_power(self, on: bool) -> None:
@@ -113,6 +115,7 @@ class Bluetooth(Panel):
     def start_scan(self) -> None:
         self.scan_until = time.monotonic() + 15
         self.scan.add_css_class("spin")
+        self.looked = True
         launch("bluetoothctl", "--timeout", "15", "scan", "on")
         if not self.scanning:                  # a second click extends the scan, not the refreshes
             self.scanning = True
@@ -122,6 +125,8 @@ class Bluetooth(Panel):
         if self.app.current != self.name or not self.app.shown or time.monotonic() > self.scan_until:
             self.scanning = False
             self.scan.remove_css_class("spin")
+            if self.d:
+                self.show(self.d)              # what NEARBY says without a device
             return False
         self.refresh()
         return True
@@ -214,14 +219,14 @@ class Bluetooth(Panel):
         self.reader()
 
     def stable(self, near: list[dict]) -> list[dict]:
-        """Return NEARBY in the order in which the open panel first had it, ten at most.
+        """Return NEARBY in the order in which the open panel first had it.
 
         Sorted by signal, two devices could change places during a click, and the wrong one would
         be paired. A new one goes to the end.
         """
         by = {x["mac"]: x for x in near}
         self.near_seen = [m for m in self.near_seen if m in by] + [x["mac"] for x in near if x["mac"] not in self.near_seen]
-        return [by[m] for m in self.near_seen[:10]]
+        return [by[m] for m in self.near_seen]
 
     @staticmethod
     def glyph(icon: str) -> str:
@@ -243,8 +248,11 @@ class Bluetooth(Panel):
         self.scan.set_sensitive(d["powered"])
         n = sum(1 for x in d["devs"] if x["connected"])
         self.sub(f"{n} connected" if n else ("on" if d["powered"] else "off" if adapter else "no adapter"))
+        if d["powered"] and not d["devs"] and not d["near"] and not self.looked and self.app.shown and self.app.current == self.name:
+            self.start_scan()                      # nothing here yet, so it can only be a new device
         key = (tuple(tuple(x.values()) for x in d["devs"]), tuple(tuple(x.values()) for x in d["near"]),
-               tuple(sorted(self.pending.items())), tuple(sorted(self.errors.items())), d["powered"], adapter)
+               tuple(sorted(self.pending.items())), tuple(sorted(self.errors.items())), d["powered"], adapter,
+               self.scanning, self.looked)
         if key == self.key:
             return
         self.key = key
@@ -281,8 +289,11 @@ class Bluetooth(Panel):
         self.paired_rows.sync(list(devs), lambda mac: self.row(lambda: self.toggle(mac), mac), fill_dev,
                               empty="Nothing paired yet" if d["powered"] else "Bluetooth is off" if adapter
                               else "No Bluetooth adapter")
-        self.near_rows.sync(list(near), lambda mac: self.row(lambda: self.pair(mac)), fill_near)
-        self.near_head.set_visible(bool(d["near"]))
+        self.near_rows.sync(list(near), lambda mac: self.row(lambda: self.pair(mac)), fill_near,
+                            empty="Looking for devices…" if self.scanning else "Nothing found. Is the device in pairing mode?")
+        around = d["powered"] and (bool(near) or self.looked)
+        self.near_head.set_visible(around)
+        self.near.set_visible(around)
 
     def row(self, action, paired: str = "") -> tuple[Gtk.Widget, tuple]:
         """Build a device's row and the note under it. A paired one asks before it disconnects."""
@@ -312,8 +323,8 @@ class Bluetooth(Panel):
         low = said.lower()
         if "page-timeout" in low or "page timeout" in low or "host-down" in low or "host is down" in low:
             return "It didn't answer. Check that it's on and nearby."
-        if "authenticationcanceled" in low or "rejected by you" in low:
-            return "Cancelled"
+        if "authenticationcanceled" in low:
+            return "The device cancelled the pairing."
         if "authenticationtimeout" in low:
             return "The pairing ran out of time."
         if "authentication" in low:
@@ -390,9 +401,9 @@ class Bluetooth(Panel):
                         call("/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent", GLib.Variant("(o)", (AGENT_PATH,)))
                     except GLib.Error:
                         pass
-                call(dev, "org.freedesktop.DBus.Properties", "Set",
-                     GLib.Variant("(ssv)", ("org.bluez.Device1", "Trusted", GLib.Variant("b", True))))
                 try:
+                    call(dev, "org.freedesktop.DBus.Properties", "Set",
+                         GLib.Variant("(ssv)", ("org.bluez.Device1", "Trusted", GLib.Variant("b", True))))
                     call(dev, "org.bluez.Device1", "Connect", ms=20000)
                 except GLib.Error as e:
                     return False, PAIRED + e.message
@@ -412,8 +423,8 @@ class Bluetooth(Panel):
         def done_pairing(res):
             refused, self.pairing, self.refused, self.stop_pairing = self.refused, None, False, None
             self.show_ask(None)
-            # bluez reports a code that the user turned down as the device's refusal.
-            return (False, "AuthenticationCanceled") if refused and not (isinstance(res, tuple) and res[0]) else res
+            # bluez reports a code that the user turned down as the device's refusal. That is no error.
+            return (True, "") if refused else res
         self.refused = False
         self.act(mac, "pairing…", go, after=done_pairing)
 
@@ -532,4 +543,5 @@ class Bluetooth(Panel):
         if self.asked is not None:                  # closed with a question open, as by Esc: a "no"
             self.answer(False)
         self.errors.clear()
+        self.looked = False
         self.near_seen = []                         # the next open sorts again

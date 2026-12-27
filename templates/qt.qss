@@ -67,7 +67,7 @@ QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { backgro
 QAbstractSpinBox::up-arrow { image: url("{{home}}/.config/qt6ct/qss/digitalis-up.xpm"); width: 9px; height: 9px; }
 QAbstractSpinBox::down-arrow, QComboBox::down-arrow { image: url("{{home}}/.config/qt6ct/qss/digitalis-down.xpm"); width: 9px; height: 9px; }
 QComboBox::drop-down { subcontrol-origin: border; subcontrol-position: center right; width: 24px; border: none; }
-QComboBox QAbstractItemView { background-color: {{overlay}}; border: 1px solid {{border_strong}}; padding: 4px 0; }
+QComboBox QAbstractItemView { background-color: {{overlay}}; border: 1px solid {{border_strong}}; padding: 4px 0; selection-background-color: {{primary_soft}}; }
 
 /* checks */
 QCheckBox, QRadioButton { spacing: 8px; }

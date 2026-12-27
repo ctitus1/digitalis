@@ -9,19 +9,19 @@ underneath gets no press.
 
 A menu over a gap keeps its clicks: see Edges.pointer().
 
-This is a Wayland client in plain Python with its own connection and thread, because GTK never maps
+This has a Wayland connection (common/wayland.py) and a thread of its own, because GTK never maps
 a window that draws nothing. docs/decisions/0015-edge-cursors.md has the reasons and measurements.
-As a script, `edges.py X0,Y0,X1,Y1,SHAPE …` shows those strips until it is killed.
 """
 from __future__ import annotations
 
-import array
+import contextlib
 import os
 import select
-import socket
 import struct
 import threading
 import time
+
+from common.wayland import Client, read_string, string
 
 NS = "digitalis-edges"
 SHAPES = {"default": 1, "e-resize": 18, "n-resize": 19, "ne-resize": 20, "nw-resize": 21, "s-resize": 22, "se-resize": 23,
@@ -33,11 +33,6 @@ DEBUG = bool(os.environ.get("DIGITALIS_EDGES_DEBUG"))
 
 class Unsupported(Exception):
     """The compositor lacks a protocol that this needs. There is nothing to try again."""
-
-
-def _string(s: str) -> bytes:
-    b = s.encode() + b"\0"
-    return struct.pack("<I", len(b)) + b + b"\0" * (-len(b) % 4)
 
 
 class _Out:
@@ -55,9 +50,9 @@ class _Out:
 
 # WORKAROUND(hyprland 0.53, docs/decisions/0015-edge-cursors.md): Hyprland resizes only by a corner,
 # and shows the cursor for that. Zones moves single edges, so this sets the cursor for them.
-class Edges(threading.Thread):
+class Edges(threading.Thread, Client):
     def __init__(self, log=lambda *a: None):
-        super().__init__(daemon=True, name="edges")
+        threading.Thread.__init__(self, daemon=True, name="edges")      # Client.__init__ connects: see connect()
         self.log = log
         self.lock = threading.Lock()
         self.want: tuple[list, list] | None = None   # (strips in layout pixels, screens), to apply next
@@ -67,6 +62,7 @@ class Edges(threading.Thread):
         os.set_blocking(self.wr, False)
         self.outs: dict[int, _Out] = {}              # by the ID of the wl_output
         self.inside: _Out | None = None              # the surface that the pointer is in
+        self.since = 0.0                             # and since when
         self.serial = 0
         self.pos = (0.0, 0.0)
         self.shape: str | None = None
@@ -113,6 +109,13 @@ class Edges(threading.Thread):
         elif not over or self.inside is not None:
             self.miss = 0
 
+    def pressed(self) -> None:
+        """Have the strips back after a press: it closes the menu that had grabbed the pointer. If not, pointer() sees it."""
+        if self.off:
+            self.off = False
+            self.shown_at = time.monotonic()
+            self.wake(b"r")
+
     def wake(self, what: bytes) -> None:
         try:
             os.write(self.wr, what)
@@ -147,41 +150,16 @@ class Edges(threading.Thread):
             except Exception as e:  # noqa: BLE001
                 self.log("edges:", repr(e))
             self.ok, self.inside, self.held = False, None, 0
-            try:
-                self.sock.close()
-            except (OSError, AttributeError):
-                pass
+            with contextlib.suppress(AttributeError):    # there was no socket to be had
+                self.close()
             pause = 5.0 if time.monotonic() - began > 60 else min(60.0, pause * 2)
             time.sleep(pause)
 
     mons: list = []
 
-    def send(self, obj: int, op: int, payload: bytes = b"", fds: tuple = ()) -> None:
-        msg = struct.pack("<II", obj, ((8 + len(payload)) << 16) | op) + payload
-        if fds:
-            self.sock.sendmsg([msg], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array("i", fds))])
-        else:
-            self.sock.sendall(msg)
-
-    def new(self, handler=None) -> int:
-        i = self.free.pop() if self.free else self.next
-        if i == self.next:
-            self.next += 1
-        if handler:
-            self.handlers[i] = handler
-        return i
-
     def connect(self) -> None:
-        path = os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ.get("WAYLAND_DISPLAY", "wayland-0"))
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
-        self.sock.connect(path)
-        self.next, self.free, self.buf = 2, [], b""
-        self.handlers: dict[int, object] = {}
-        self.globals: dict[str, tuple[int, int]] = {}
-        self.outs, self.pending_outs = {}, []
-        self.registry = self.new(self.on_global)
-        self.send(1, 1, struct.pack("<I", self.registry))                 # wl_display.get_registry
-        self.roundtrip()
+        self.outs, self.pending_outs, self.ready = {}, [], False
+        Client.__init__(self, timeout=2.0)
         need = ("wl_compositor", "wl_shm", "wl_seat", "zwlr_layer_shell_v1", "wp_cursor_shape_manager_v1", "wp_viewporter")
         missing = [n for n in need if n not in self.globals]
         if missing:
@@ -205,49 +183,31 @@ class Edges(threading.Thread):
             os.close(fd)
         self.send(pool, 0, struct.pack("<IiiiiI", self.buffer, 0, 1, 1, 4, 0))   # create_buffer, ARGB8888
         self.ready = True
-        for name, ver in self.pending_outs:
-            self.add_output(name, ver)
+        for number in self.pending_outs:
+            self.add_output(number)
         self.pending_outs = []
         self.roundtrip()
 
-    def bind(self, iface: str, version: int, handler=None, name: int | None = None, have: int | None = None) -> int:
-        if name is None:
-            name, have = self.globals[iface]
-        i = self.new(handler)
-        self.send(self.registry, 0, struct.pack("<I", name) + _string(iface) + struct.pack("<II", min(version, have), i))
-        return i
-
-    ready = False
-
-    def on_global(self, op: int, p: bytes) -> None:
-        if op == 0:                                                       # global(name, interface, version)
-            name, n = struct.unpack_from("<II", p)
-            iface = p[8:8 + n - 1].decode(errors="replace")
-            ver = struct.unpack_from("<I", p, 8 + n + (-n % 4))[0]
-            if iface == "wl_output":
-                if self.ready:
-                    self.add_output(name, ver)
-                else:
-                    self.pending_outs.append((name, ver))
+    def came(self, number: int, iface: str, version: int) -> None:
+        if iface == "wl_output" and version >= 4:                         # before version 4 it has no name
+            if self.ready:
+                self.add_output(number)
             else:
-                self.globals.setdefault(iface, (name, ver))
-        elif op == 1:                                                     # global_remove(name)
-            name = struct.unpack_from("<I", p)[0]
-            for o in [o for o in self.outs.values() if o.wl_name == name]:
-                self.drop(o)
-                self.send(o.obj, 0)                                       # wl_output.release
+                self.pending_outs.append(number)
 
-    def add_output(self, name: int, ver: int) -> None:
-        if ver < 4:
-            return                                                        # before version 4 it has no name
-        o = _Out(name, 0)
-        o.obj = self.bind("wl_output", 4, lambda op, p, o=o: self.on_output(o, op, p), name, ver)
+    def went(self, number: int) -> None:
+        for o in [o for o in self.outs.values() if o.wl_name == number]:
+            self.drop(o)
+            self.send(o.obj, 0)                                           # wl_output.release
+
+    def add_output(self, number: int) -> None:
+        o = _Out(number, 0)
+        o.obj = self.bind("wl_output", 4, lambda op, p, o=o: self.on_output(o, op, p), number)
         self.outs[o.obj] = o
 
     def on_output(self, o: _Out, op: int, p: bytes) -> None:
         if op == 4:                                                       # name
-            n = struct.unpack_from("<I", p)[0]
-            o.name = p[4:4 + n - 1].decode(errors="replace")
+            o.name = read_string(p)
         elif op == 2 and o.name and not o.surface:                        # done: make its surface
             o.surface = self.new()
             self.send(self.comp, 0, struct.pack("<I", o.surface))         # create_surface
@@ -258,7 +218,7 @@ class Edges(threading.Thread):
                 self.send(self.hyprs, 0, struct.pack("<II", o.hypr, o.surface))   # get_hyprland_surface
                 self.unseen(o)
             o.layer = self.new(lambda op, p, o=o: self.on_layer(o, op, p))
-            self.send(self.shell, 0, struct.pack("<IIII", o.layer, o.surface, o.obj, LAYER_TOP) + _string(NS))
+            self.send(self.shell, 0, struct.pack("<IIII", o.layer, o.surface, o.obj, LAYER_TOP) + string(NS))
             self.send(o.layer, 0, struct.pack("<II", 0, 0))               # set_size: from the anchors
             self.send(o.layer, 1, struct.pack("<I", 15))                  # set_anchor: all four edges
             self.send(o.layer, 2, struct.pack("<i", -1))                  # set_exclusive_zone: also under the bar
@@ -320,7 +280,7 @@ class Edges(threading.Thread):
         if op == 0:                                                       # enter(serial, surface, x, y)
             serial, surface, x, y = struct.unpack_from("<IIii", p)
             self.inside = next((o for o in self.outs.values() if o.surface == surface), None)
-            self.serial, self.pos, self.shape, self.held = serial, (x / 256, y / 256), None, 0
+            self.serial, self.pos, self.shape, self.held, self.since = serial, (x / 256, y / 256), None, 0, time.monotonic()
             if DEBUG:
                 self.log("edges: enter", self.pos)
             self.ask()
@@ -374,63 +334,12 @@ class Edges(threading.Thread):
         if self.inside and not self.held:
             self.ask()
 
-    def roundtrip(self) -> None:
-        done = []
-        cb = self.new(lambda op, p: done.append(1))
-        self.send(1, 0, struct.pack("<I", cb))                            # wl_display.sync
-        end = time.monotonic() + 2
-        while not done and time.monotonic() < end:
-            self.dispatch(end - time.monotonic())
-        self.handlers.pop(cb, None)
-
-    def dispatch(self, timeout: float | None) -> None:
-        r = select.select([self.sock, self.rd], [], [], timeout)[0]
-        if self.rd in r:
-            os.read(self.rd, 4096)
-            if self.ready:
-                self.apply()
-        if self.sock not in r:
-            return
-        data, anc, _f, _a = self.sock.recvmsg(1 << 16, socket.CMSG_SPACE(16 * 4))
-        if not data:
-            raise OSError("the compositor closed the connection")
-        for level, kind, cdata in anc:
-            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
-                for fd in array.array("i", cdata[:len(cdata) - len(cdata) % 4]):
-                    os.close(fd)
-        self.buf += data
-        while len(self.buf) >= 8:
-            obj, so = struct.unpack_from("<II", self.buf)
-            size, op = so >> 16, so & 0xFFFF
-            if size < 8 or len(self.buf) < size:
-                break
-            p, self.buf = self.buf[8:size], self.buf[size:]
-            if obj == 1:
-                if op == 0:                                               # wl_display.error
-                    raise OSError("Wayland protocol error: " + p[12:].split(b"\0")[0].decode(errors="replace"))
-                if op == 1:                                               # delete_id: the ID is free again
-                    i = struct.unpack_from("<I", p)[0]
-                    if i not in self.handlers:
-                        self.free.append(i)
-                continue
-            h = self.handlers.get(obj)
-            if h:
-                h(op, p)
-
     def loop(self) -> None:
         self.apply()
         while True:
-            self.dispatch(None)
-
-
-if __name__ == "__main__":
-    import sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from place import hj
-    e = Edges(lambda *a: print(*a, flush=True))
-    e.start()
-    e.set([(int(a), int(b), int(c), int(d), s) for a, b, c, d, s in (x.split(",") for x in sys.argv[1:])], hj("monitors"))
-    while True:
-        time.sleep(0.05)
-        c = hj("cursorpos") or {}
-        e.pointer((c.get("x"), c.get("y")) if "x" in c else None)
+            ready = select.select([self.sock, self.rd], [], [])[0]
+            if self.rd in ready:
+                os.read(self.rd, 4096)
+                self.apply()
+            if self.sock in ready:
+                self.dispatch(0)

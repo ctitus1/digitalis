@@ -32,10 +32,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/: common
-from common import hypr  # noqa: E402
-from common import modal
+from common import find, hypr  # noqa: E402
+from common import modal, motion
 from common import keep as keeping  # keeps a frame tick that raised once
-from common import resident
+from common import resident, sheets
+from common.scrim import Scrim
+import pictures
 
 LayerShell = _env.layer_shell()
 
@@ -52,8 +54,11 @@ ROW_CACHE = 400              # rows kept for menus that are made anew (Card.row_
 FADE_TOP, FADE_BOTTOM = 12, 28
 SEARCH_GLYPH = "\uf002"      # Nerd Font magnifier
 MORE_GLYPH = "\uf054"        # chevron: the row opens another menu
+PIN_GLYPH = "\U000f0403"     # a pin: the row is kept
+DROP_GLYPH = "\uf00d"        # a cross: forget the row
 CHECK_GLYPH = "\uf00c"       # check: the current choice
 NO_ICON = "application-x-executable"     # for an app without an icon that can be drawn
+DOUBLE = 0.4                 # s within which a second press belongs to the first
 OUTSIDE = (-1.0, -1.0)       # the pointer isn't over the list
 # Words among a row's caps: ("Super", "Q", OR, "Alt", "F4"), ("Super", "1", TO, "0").
 OR, TO = "or", "…"
@@ -62,6 +67,8 @@ CAP_WHOLE = 16
 TAG_MAX = 24                 # characters in the slanted tab, so that a status fits too
 HINTS = (("ENTER", "SELECT"), ("↑ ↓", "MOVE"), ("ESC", "CLOSE"))
 BACK_HINT = ("BKSP", "BACK")
+FORGET_HINT = ("DEL", "FORGET")
+KEEP_HINT = ("CTRL+S", "KEEP")
 
 
 @dataclass(eq=False)
@@ -85,23 +92,38 @@ class Item:
     # The label of the row that leads here. Such a row shows only while typing, and not together
     # with that row.
     under: str = ""
+    picture: tuple = ()          # a command that prints one, shown for the label
+    size: tuple = (0, 0)         # its width and height
     text: str = ""
+    also: tuple = ()             # other names, as good as the label in the launcher
+    forget: list | None = None   # steps that Delete runs, which also take the row away
+    keep: list | None = None     # what Ctrl+S has App.keep_row() do
+    kept: bool = False
     data: object = None
+    whole: bool = False          # changes the whole desktop at once
+    guess: bool = False          # a near miss on such a row: Enter doesn't pick it
     row: object = field(default=None, repr=False)     # its widget, once built
 
     def __post_init__(self) -> None:
         if not self.text:          # only the parts there are, joined by one space
             caps = (k for k in self.caps if k not in (OR, TO))
-            self.text = " ".join(filter(None, (self.label, self.sub, self.section, self.hint, *caps))).lower()
+            self.text = " ".join(filter(None, (self.label, self.sub, self.section, self.hint, *caps)))
         if self.under:             # so "mode argon" finds ARGON
-            self.text += " " + self.under.lower()
+            self.text += " " + self.under
             self.counted = False
+        self.text = find.fold(self.text)
 
     @property
     def beside(self) -> str:
         """The dim text after the label. A row from another menu names it, unless that is plain."""
         said = self.under == self.section or self.label.startswith(self.under) or self.label.split()[:2] == self.under.split()[:2]
         return SEP.join(filter(None, ("" if said else self.under, self.sub)))
+
+    @property
+    def spoken(self) -> str:
+        """The row as a screen reader says it."""
+        caps = " ".join(k for k in self.caps if k != TO)
+        return ", ".join(filter(None, (self.label, self.beside, "current" if self.current else "", self.hint, caps)))
 
 
 @dataclass(eq=False)
@@ -115,6 +137,7 @@ class Menu:
     lead: str = ""
     placeholder: str = "Search"
     noun: tuple = ()             # ("bind", "binds"), for the count
+    hits: tuple = ()             # the same for what a search finds, if not those
     hints: tuple = HINTS
     width: int = 600
     rows: float = 14.5           # most rows shown; the half row says that more follow
@@ -137,6 +160,36 @@ class Menu:
 def line(text: str) -> str:
     """Return the text on one line. A window's title or a copied name can have line breaks."""
     return " ".join(text.split()) if any(c in text for c in "\n\r\t\v\f\u2028\u2029") else text
+
+
+def retyped(text: str) -> list[str]:
+    """Return what the keys pressed for a text type on the keyboard's other layouts.
+
+    With Hebrew left on, f i l e s is כןךקד. Layouts are the groups of the keymap.
+    """
+    display = Gdk.Display.get_default()
+    out: dict[int, list] = {}
+    for ch in text if display is not None else "":
+        found, keys = display.map_keyval(Gdk.unicode_to_keyval(ord(ch)))
+        if not found or not keys:        # none while the layouts are being changed
+            return []
+        key = keys[0]
+        there = dict.fromkeys(range(4), ch) if ch == " " else {}
+        ok, others, vals = display.map_keycode(key.keycode)
+        if ok:
+            there |= {k.group: chr(u) for k, v in zip(others, vals) if k.level == key.level and k.group != key.group and (u := Gdk.keyval_to_unicode(v))}
+        for group in range(4):
+            out.setdefault(group, []).append(there.get(group))
+    said = ["".join(chars) for chars in out.values() if all(chars)]
+    return [s for s in dict.fromkeys(said) if s != text]
+
+
+def latin(kv: int, code: int) -> int:
+    """Return what a key types on the first of the layouts that has it in ASCII, for Ctrl+N with Hebrew on."""
+    if kv < 0x80 or not Gdk.keyval_to_unicode(kv):
+        return kv
+    ok, keys, vals = Gdk.Display.get_default().map_keycode(code)
+    return next((v for k, v in zip(keys, vals) if k.level == 0 and 0x20 < v < 0x80), kv) if ok else kv
 
 
 def drawable(icon) -> bool:
@@ -162,13 +215,16 @@ def short(cls: str, chars: int = -1, mode=Pango.EllipsizeMode.END, **kw) -> Gtk.
 class Card(Gtk.Box):
     """The card itself.
 
-    Callbacks: picked(item, query, shift), closed(), mode(tab index), back(step of Menu.back).
+    Callbacks: picked(item, query, shift), closed(), mode(tab index), back(step of Menu.back),
+    typed(query) after each change of the search, forget(item) for Delete, keep(item) for Ctrl+S.
     """
 
-    def __init__(self, picked: Callable, closed: Callable, mode: Callable | None = None, back: Callable | None = None) -> None:
+    def __init__(self, picked: Callable, closed: Callable, mode: Callable | None = None, back: Callable | None = None,
+                 typed: Callable | None = None, forget: Callable | None = None, keep: Callable | None = None) -> None:
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.add_css_class("menu-card")
-        self.picked, self.closed, self.mode_cb, self.back_cb = picked, closed, mode, back
+        self.picked, self.closed, self.mode_cb, self.back_cb, self.typed_cb, self.forget_cb = picked, closed, mode, back, typed, forget
+        self.keep_cb = keep
         self.left: dict[str, str] = {}       # menu name -> label of the row last picked in it
         self.returning = ""                  # the menu that Backspace asked for: open it on that row
         self.erasing = False                 # Backspace is held down
@@ -185,10 +241,13 @@ class Card(Gtk.Box):
         self.aim = None                      # (row, glide): bring this row into view after a layout
         self.anchor = None                   # (row, y): rows came in above it, move the view along
         self.watch = None                    # (frame clock, handler) while one of those waits (arm)
+        self.first: Item | None = None       # the row that the last search chose
+        self.spoken = None                   # the row that a screen reader heard of last
         self.quiet = False                   # True while set_text() must not count as typing
         self.sections = True                 # headings shown; not while a search ranks the rows
         self.paging: set = set()             # pages of rows due in an idle: "next", "before"
         self.rows: OrderedDict = OrderedDict()   # what a row shows -> its widget (row_for)
+        self.pictures = pictures.Pictures(_env.child_env())
 
         head = Gtk.Box()
         head.add_css_class("menu-head")
@@ -201,16 +260,20 @@ class Card(Gtk.Box):
 
         self.search = Gtk.Box()
         self.search.add_css_class("menu-search")
-        glyph = Gtk.Label(label=SEARCH_GLYPH)
+        glyph = Gtk.Label(label=SEARCH_GLYPH, accessible_role=Gtk.AccessibleRole.PRESENTATION)
         glyph.add_css_class("menu-search-glyph")
         self.search.append(glyph)
-        self.entry = Gtk.Text(hexpand=True)
+        # GTK gives a Gtk.Text no role of its own, and a screen reader would find no field here.
+        self.entry = Gtk.Text(hexpand=True, accessible_role=Gtk.AccessibleRole.SEARCH_BOX)
         self.entry.add_css_class("menu-entry")
-        self.entry.connect("changed", lambda *_: None if self.quiet or not self.search.get_visible() else self.refilter())
-        # Refuse GTK's own right-click menu. key() refuses it for the Menu key.
-        right = Gtk.GestureClick(button=3, propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        right.connect("pressed", lambda g, *_: g.set_state(Gtk.EventSequenceState.CLAIMED))
-        self.entry.add_controller(right)
+        self.entry.connect("changed", lambda *_: self.quiet or not self.search.get_visible() or self.search_for())
+        self.entry.update_property([Gtk.AccessibleProperty.LABEL], ["Search"])
+        # The right button and a mouse's back button go back. That also refuses GTK's own menu for
+        # the search field, which key() refuses for the Menu key.
+        for button in (3, 8):
+            other = Gtk.GestureClick(button=button, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+            other.connect("pressed", lambda g, *_: (g.set_state(Gtk.EventSequenceState.CLAIMED), self.go_back()))
+            self.add_controller(other)
         self.search.append(self.entry)
         self.count = Gtk.Label()
         self.count.add_css_class("menu-count")
@@ -288,13 +351,17 @@ class Card(Gtk.Box):
         self.append(self.foot)
 
     # showing a menu -------------------------------------------------------------
-    def set_menu(self, menu: Menu, max_height: int) -> None:
+    def set_menu(self, menu: Menu, max_height: int, max_width: int = 10000) -> None:
         """Fill the card with a menu.
 
         The height is set here and kept while typing, so that the card doesn't jump: as tall as its
         first rows, up to menu.rows of them. With tabs always that tall, so the tabs stay in place.
         """
         old, self.menu = self.menu, menu
+        if here := {it.picture for it in menu.items if it.picture}:      # forget those that were deleted
+            self.pictures.keep(here)
+            for key in [k for k in self.rows if k[-1] and k[-1] not in here]:
+                del self.rows[key]
         self.anim, self.ptr = None, None
         # Cut a long title here (menu.sock can send any). See the WORKAROUND in build_row.
         self.tab.set_label(menu.tag if len(menu.tag) <= TAG_MAX else menu.tag[:TAG_MAX - 1].rstrip() + "…")
@@ -312,7 +379,8 @@ class Card(Gtk.Box):
         self.entry.set_position(-1)
         self.quiet = False
         self.fill_foot(menu, old)
-        self.set_size_request(menu.width, -1)
+        wide = min(sheets.px(menu.width), max_width)
+        self.set_size_request(wide, -1)
         self.refilter()
         at = self.start(menu)
         if not menu.query and 0 < at < len(menu.items) and menu.items[at] in self.shown:
@@ -321,9 +389,9 @@ class Card(Gtk.Box):
             self.select(self.shown[j], glide=False)
         self.explain(self.list, self.list.get_selected_row())
         # What is around the list: head, search field or question, foot and their rules.
-        chrome = 31 + 31 + (self.lead.measure(Gtk.Orientation.VERTICAL, menu.width)[1] if menu.lead else 39)
+        chrome = 31 + 31 + (self.lead.measure(Gtk.Orientation.VERTICAL, wide)[1] if menu.lead else 39)
         cap = max(ROW * 3, max_height - chrome if menu.fill else min(max_height - chrome, int(ROW * menu.rows) + 12))
-        nat = self.list.measure(Gtk.Orientation.VERTICAL, menu.width)[1] if self.shown else 96
+        nat = self.list.measure(Gtk.Orientation.VERTICAL, wide)[1] if self.shown else 96
         full = menu.fill or menu.modes or len(self.shown) > self.built
         self.scroll.set_size_request(-1, cap if full else min(cap, nat))
 
@@ -340,6 +408,10 @@ class Card(Gtk.Box):
         """Show in the foot what the selected row means, or what the menu is about."""
         about = row.item.about if row is not None else ""
         self.note.set_label(line(about or (self.menu.note if self.menu else "")))
+        # The search field keeps the focus, so a screen reader has to hear of the row.
+        if row is not None and row is not self.spoken and self.get_mapped():
+            self.announce(line(row.item.spoken), Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        self.spoken = row
 
     def fill_foot(self, menu: Menu, old: Menu | None) -> None:
         hints = menu.hints
@@ -351,15 +423,19 @@ class Card(Gtk.Box):
             while (w := self.hints.get_first_child()) is not None:
                 self.hints.remove(w)
             for key, word in hints:
+                pair = Gtk.Box()
                 for text, cls in ((key, "menu-key"), (word, "menu-keyword")):
                     w = Gtk.Label(label=text, valign=Gtk.Align.CENTER)
                     w.add_css_class(cls)
-                    if (key, word) == BACK_HINT:
-                        w.set_cursor_from_name("pointer")
-                        click = Gtk.GestureClick()
-                        click.connect("released", lambda *_a: self.go_back())
-                        w.add_controller(click)
-                    self.hints.append(w)
+                    pair.append(w)
+                # The two that have no other place for the mouse are buttons.
+                act = {"BKSP": self.go_back, "ESC": lambda: self.closed()}.get(key)
+                if act:
+                    pair = Gtk.Button(child=pair, focusable=False, valign=Gtk.Align.CENTER)
+                    pair.update_property([Gtk.AccessibleProperty.LABEL], [word.capitalize()])
+                    pair.connect("clicked", lambda _b, act=act: act())
+                pair.add_css_class("menu-does")
+                self.hints.append(pair)
         if old is None or old.modes != menu.modes:
             while (w := self.modes.get_first_child()) is not None:
                 self.modes.remove(w)
@@ -405,6 +481,14 @@ class Card(Gtk.Box):
                     w.set_markup(f'<span foreground="{GLib.markup_escape_text(it.accent)}">'
                                  f'{GLib.markup_escape_text(w.get_label())}</span>')
         box.append(name)
+        if it.picture:
+            wide, high = pictures.fit(*it.size, sheets.px(pictures.HIGH), sheets.px(pictures.WIDE))
+            row.picture = Gtk.Picture(content_fit=Gtk.ContentFit.FILL, halign=Gtk.Align.START, valign=Gtk.Align.CENTER, hexpand=True,
+                                      width_request=wide, height_request=high, accessible_role=Gtk.AccessibleRole.PRESENTATION)
+            row.picture.add_css_class("menu-picture")
+            row.add_css_class("tall")
+            box.append(row.picture)
+            name.set_visible(False)
         if it.beside:
             box.append(short("menu-sub", label=line(it.beside), xalign=0.0, hexpand=True))
         if it.current:
@@ -432,8 +516,23 @@ class Card(Gtk.Box):
             more = Gtk.Label(label=MORE_GLYPH)
             more.add_css_class("menu-more")
             box.append(more)
+        if it.keep:
+            box.append(pin := self.act(row, PIN_GLYPH, "Kept. Let it go" if it.kept else "Keep", self.pin))
+            if it.kept:
+                pin.add_css_class("on")
+        if it.forget:
+            box.append(self.act(row, DROP_GLYPH, "Forget", self.forget))
         row.set_child(box)
         return row
+
+    @staticmethod
+    def act(row: Gtk.ListBoxRow, glyph: str, name: str, do: Callable) -> Gtk.Button:
+        """Return a small button at the end of a row, which shows while the row is selected."""
+        b = Gtk.Button(label=glyph, focusable=False, valign=Gtk.Align.CENTER)
+        b.add_css_class("menu-act")
+        b.update_property([Gtk.AccessibleProperty.LABEL], [name])
+        b.connect("clicked", lambda _b: do(row.item))        # the row can show another item by then
+        return b
 
     def header(self, row, before) -> None:
         sec = row.item.section if self.sections else ""
@@ -455,7 +554,7 @@ class Card(Gtk.Box):
         if it.row is not None and it.row.get_parent() is None:
             return self.dress(it.row, it)
         icon = it.icon.to_string() if isinstance(it.icon, Gio.Icon) else it.icon
-        key = (it.label, it.beside, it.glyph, it.emoji, icon, it.caps, it.hint, it.hint_mode, it.current, it.mode, it.accent, it.more)
+        key = (it.label, it.beside, it.glyph, it.emoji, icon, it.caps, it.hint, it.hint_mode, it.current, it.mode, it.accent, it.more, bool(it.forget), bool(it.keep), it.kept, it.picture)
         row = self.rows.get(key)
         if row is None or row.get_parent() is not None:
             row = self.build_row(it)
@@ -472,6 +571,7 @@ class Card(Gtk.Box):
     def dress(row: Gtk.ListBoxRow, it: Item) -> Gtk.ListBoxRow:
         """Give the row to this item, with the parts that aren't drawn."""
         row.item, it.row = it, row
+        row.update_property([Gtk.AccessibleProperty.LABEL], [line(it.spoken)])
         if it.about:
             row.update_property([Gtk.AccessibleProperty.DESCRIPTION], [line(it.about)])
         else:
@@ -522,25 +622,69 @@ class Card(Gtk.Box):
             self.extend()
         self.list.invalidate_headers()
 
+    def search_for(self) -> None:
+        self.refilter()
+        if self.typed_cb:
+            self.typed_cb(self.entry.get_text().strip())
+
+    def again(self, items: list | None = None) -> None:
+        """Search once more, with these items if given. The selection stays, if it was moved."""
+        if items is not None:
+            self.menu.items = items
+        if not self.entry.get_text().strip():
+            return
+        cur, moved = self.selected(), self.selected() is not self.first
+        view = self.scroll.get_vadjustment().get_value()
+        self.refilter()
+        if moved and cur in self.shown:
+            self.reach(self.shown.index(cur))
+            self.select(cur, glide=False)
+            self.scroll.get_vadjustment().set_value(view)
+
+    def matches(self, query: str) -> tuple[list[Item], list[str]]:
+        """Return the rows for what was typed, best first, and the words that they were found by.
+
+        Nothing has all the words? Then look for what a question is about ("how do I ..."), for a
+        word that is mistyped, and for the same keys on the keyboard's other layouts.
+        """
+        m = self.menu
+        # Drop a row if the one that leads to it comes before it. "mode" finds only Mode, "argon" and
+        # "mode argon" find ARGON. "night light" finds its own rows, and Comfort below them.
+        def first(hits: list[Item]) -> list[Item]:
+            leads, left = set(), []
+            for it in hits:
+                if it.under not in leads:
+                    left.append(it)
+                if (not it.under or it.more) and not hasattr(it, "app_id"):
+                    leads.add(it.label)
+            return left
+        for words in (find.words(q) for q in (query, *retyped(query))):
+            if not words:
+                continue
+            # "change colour" is in one description as it stands, but colour is the name of a row.
+            best = (0.0, [], [])
+            for these in filter(None, (words, find.subject(words)) if m.rank else ()):
+                scored = [(s, i, it) for i, it in enumerate(m.items) if (s := m.rank(it, these)) is not None]
+                scored.sort(key=lambda t: (-t[0], t[1]))
+                if scored and (not best[1] or scored[0][0] > best[0] + 10):
+                    best = (scored[0][0], scored, these)
+            if best[1]:
+                # Beside a good answer, a keyword that is only nearly right is noise: "pointer" for "printer".
+                return first([it for s, _, it in best[1] if s >= 8 or best[0] < 50]), best[2]
+            hits, these = find.sieve([it for it in m.items if it.counted] if m.rank else m.items, words, lambda it: it.text)
+            if hits:
+                for it in hits:
+                    it.guess = it.whole and bool(m.rank)
+                return first(sorted(hits, key=lambda it: it.guess)), these
+        return [], find.words(query)
+
     def refilter(self) -> None:
         m = self.menu
         self.ptr = None                      # keep the best match until the pointer moves
         self.wheel = False
         self.anim = self.anchor = None
         query = self.entry.get_text().strip()
-        words = query.lower().split()
-        if not words:
-            shown = [it for it in m.items if not it.under]
-        elif m.rank:
-            scored = [(s, i, it) for i, it in enumerate(m.items) if (s := m.rank(it, words)) is not None]
-            scored.sort(key=lambda t: (-t[0], t[1]))
-            shown = [it for _, _, it in scored]
-        else:
-            hits = [it for it in m.items if all(w in it.text for w in words)]
-            # Drop a row if the one that leads to it is there too: "mode" finds only Mode, "argon"
-            # and "mode argon" find ARGON.
-            leads = {it.label for it in hits if not it.under}
-            shown = [it for it in hits if not it.under or it.under not in leads]
+        shown, words = self.matches(query) if query else ([it for it in m.items if not it.under], [])
         if m.extra and query:
             shown = m.extra(query, shown)
         # Headings need the list's own order, which a ranked search doesn't keep.
@@ -570,34 +714,37 @@ class Card(Gtk.Box):
         n, total = (sum(it.counted for it in its) for its in (shown, m.items))
         found = f"{n:,} of {total:,}" if words else None
         # The total has no rows from other menus, so count only what is shown.
+        noun = m.noun
         if words and any(it.under for it in m.items):
             found, total = None, sum(it.counted or bool(it.under) for it in shown)
-        self.count.set_label(found or (f"{total:,} {m.noun[0] if total == 1 else m.noun[1]}" if m.noun else ""))
+        if words and m.hits:
+            found, total, noun = None, len(shown), m.hits
+        self.count.set_label(found or (f"{total:,} {noun[total != 1]}" if noun else ""))
         msg, hint = m.nomatch if (words and m.items) else m.empty
         self.empty_msg.set_label(msg)
         self.empty_hint.set_label(hint)
         self.empty_hint.set_visible(bool(hint))
-        best = self.best(words)
+        self.first = best = self.best(words)
         if best is not None:
             self.reach(self.shown.index(best))
         self.select(best, glide=False)
 
     def best(self, words: list) -> Item | None:
-        """Return the row that Enter picks after a search: the first, unless the list is grouped.
+        """Return the row that Enter picks after a search: the first, unless the list is grouped. None if all are guesses.
 
         A grouped list keeps its order, so prefer a row that has all the words whole: "rain" is not
         "rainbow". Among those, prefer a name that begins with the first word: "fullscreen" is not
-        "Bar over a fullscreen window". Then comes a name with words that begin with those typed.
+        "Bar over a fullscreen window". Then comes a name with words that begin with those typed, or nearly.
         Punctuation at the end of a word doesn't count ("Move to workspace…").
         """
         if not (words and self.sections and any(it.section for it in self.shown)):
-            return self.shown[0] if self.shown else None
+            return next((it for it in self.shown if not it.guess), None)
 
         def far(it: Item) -> int:
-            text, name = it.text.split(), it.label.lower().split()
-            if set(words) <= {*text, *(w.strip("…:,?()") for w in text)}:
-                return 0 if name and name[0].strip("…:,?()") == words[0] else 1
-            return 2 if all(any(p.startswith(w) for p in name) for w in words) else 3
+            text, name = it.text.split(), find.words(it.label)
+            if set(words) <= {*text, *(w.strip(".:,?()") for w in text)}:
+                return 0 if name and name[0].strip(".:,?()") == words[0] else 1
+            return 2 + max(min((find.far(w, p) for p in name), default=3) for w in words)
         return min(self.shown, key=far, default=None)
 
     def edges(self) -> None:
@@ -616,6 +763,27 @@ class Card(Gtk.Box):
         if self.lo > 0 and top - adj.get_lower() < ROW * 6 and "before" not in self.paging:
             self.paging.add("before")
             GLib.idle_add(self.page, "before")
+        self.look()
+
+    def look(self) -> None:
+        """Ask for the pictures of the rows in view that have none yet."""
+        high = self.scroll.get_height()
+        for it in self.listed:
+            if not it.picture or it.row.picture.get_paintable() or not it.row.picture.get_visible():
+                continue
+            ok, rect = it.row.compute_bounds(self.scroll)
+            if not ok or rect.get_height() <= 0 or rect.get_y() > high or rect.get_y() + rect.get_height() < 0:
+                continue
+            if it.picture not in self.pictures.have:
+                self.pictures.ask(it.picture, pictures.fit(*it.size), self.look)
+            elif made := self.pictures.have[it.picture]:
+                # At the size of its place. The texture's own size, twice that, would widen the row.
+                at = Gtk.Snapshot()
+                made.snapshot(at, *it.row.picture.get_size_request())
+                it.row.picture.set_paintable(at.to_paintable(None))
+            else:                            # it can't be shown: its name will do
+                it.row.picture.set_visible(False)
+                it.row.picture.get_prev_sibling().set_visible(True)
 
     def page(self, which: str) -> bool:
         self.paging.discard(which)
@@ -690,7 +858,7 @@ class Card(Gtk.Box):
                     self.anim = (t0, v0 + d, v1 + d)
                 adj.set_value(adj.get_value() + d)
         if self.aim is not None:
-            row, glide = self.aim
+            row, glide = self.aim[0], self.aim[1] and not motion.still()
             if row.get_parent() is None or row is not self.list.get_selected_row():
                 self.aim = None              # removed, or another one was selected since
             elif (target := self.target(row)) is None:
@@ -822,13 +990,22 @@ class Card(Gtk.Box):
             self.move(steps[kv], wrap=True)
             return True
         if kv in pages:
-            page = max(1, int(self.scroll.get_vadjustment().get_page_size() // ROW) - 1)
+            row = self.list.get_selected_row()
+            page = max(1, int(self.scroll.get_vadjustment().get_page_size() // (row and row.get_height() or ROW)) - 1)
             self.move(pages[kv] * page, wrap=False)
             return True
         if kv in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter):
             it = self.selected()
             if it is not None:
                 self.pick(it, shift)
+            elif self.shown:                 # only guesses: the next Enter picks the first
+                self.select(self.shown[0])
+            return True
+        if kv in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete) and self.entry.get_position() == self.entry.get_text_length() and not self.entry.get_selection_bounds():
+            self.forget(self.selected())
+            return True
+        if ctrl and kv == Gdk.KEY_s:
+            self.pin(self.selected())
             return True
         if not self.search.get_visible():
             return True                      # a question: letters do nothing
@@ -836,6 +1013,43 @@ class Card(Gtk.Box):
         if not self.entry.has_focus():
             self.entry.grab_focus_without_selecting()
         return False
+
+    def forget(self, it: Item | None) -> None:
+        if it is not None and it.forget and self.forget_cb:
+            self.forget_cb(it)
+            self.take_out(it)
+
+    def pin(self, it: Item | None) -> None:
+        if it is not None and it.keep and self.keep_cb:
+            self.keep_cb(it)
+
+    def renew(self, items: list, gone: Item) -> None:
+        """Show these items after `gone` has moved. The search stays, and so does the place in the list:
+        the selection goes to the row that was next.
+        """
+        i = self.shown.index(gone) if gone in self.shown else 0
+        near = [it.keep for it in (*self.shown[i + 1:], *reversed(self.shown[:i])) if it.keep]
+        view = self.scroll.get_vadjustment().get_value()
+        self.menu.items = items
+        self.refilter()
+        there = {tuple(it.keep): j for j, it in enumerate(self.shown) if it.keep}
+        if (j := next((there[tuple(k)] for k in near if tuple(k) in there), None)) is not None:
+            self.reach(j)
+            self.scroll.get_vadjustment().set_value(view)
+            self.select(self.shown[j], glide=False)
+
+    def take_out(self, it: Item) -> None:
+        """Take a row away, and go on from the one that comes into its place."""
+        i, view = self.shown.index(it), self.scroll.get_vadjustment().get_value()
+        self.menu.items.remove(it)
+        if not any(other.forget for other in self.menu.items):
+            self.menu.items.clear()          # "Forget all of it…" has nothing left to forget
+        self.refilter()
+        if self.shown:
+            j = min(i, len(self.shown) - 1)
+            self.reach(j)
+            self.scroll.get_vadjustment().set_value(view)
+            self.select(self.shown[j], glide=False)
 
     def go_back(self) -> None:
         """Go back to the menu that led here, on Backspace in an empty search or a click."""
@@ -853,6 +1067,15 @@ class Card(Gtk.Box):
         self.picked(it, self.entry.get_text().strip(), shift)
 
 
+def pressed_again(gesture: Gtk.Gesture, opened: float) -> bool:
+    """Return whether this press came within DOUBLE of `opened`, by the event's own time.
+
+    A busy program handles a press late, so the time now says nothing.
+    """
+    late = (gesture.get_current_event_time() - int(opened * 1000)) & 0xFFFFFFFF
+    return late < DOUBLE * 1000 or late > 0x7FFFFFFF
+
+
 class Window:
     """The layer that a card hangs on: full screen and dimmed, so that a click outside closes it.
 
@@ -860,12 +1083,17 @@ class Window:
     """
 
     def __init__(self, app: Gtk.Application, namespace: str, picked: Callable, closed: Callable,
-                 mode: Callable | None = None, plain: bool = False, back: Callable | None = None) -> None:
+                 mode: Callable | None = None, plain: bool = False, back: Callable | None = None, typed: Callable | None = None,
+                 forget: Callable | None = None, keep: Callable | None = None) -> None:
+        GLib.set_application_name("Digitalis")
         self.css = Gtk.CssProvider()
         self.css_stamp = None
         self.steady = resident.Steady()      # no fades while new styles load
         self.closed = closed
+        self.on: Gdk.Monitor | None = None   # the screen of the menu
+        self.place: dict | None = None       # cursorpos, for one that opens where it was clicked
         self.trim_id = 0
+        self.since = 0.0                     # when it opened (time.monotonic)
         self.up = False                      # a menu is shown; its surface can outlive it (hide)
         self.warming = False                 # mapped but unseen, for warm()
         self.then: list = []                 # callbacks for when the surface is gone (hide)
@@ -886,16 +1114,17 @@ class Window:
             # Close as Esc does when another layer takes the keyboard, the workspace changes or on
             # Super+Ctrl+Escape.
             modal.keyboard(win, LayerShell.KeyboardMode.EXCLUSIVE, close=lambda: self.closed())
+            self.scrim = Scrim(app, win)
         # A closed menu's surface can stay mapped for a moment. A key or click that reaches it must
         # not pick, switch a tab or run anything twice: hence self.up.
         self.card = Card(lambda *a: self.up and picked(*a), closed, mode and (lambda i: self.up and mode(i)),
-                         back and (lambda step: self.up and back(step)))
+                         back and (lambda step: self.up and back(step)), typed, forget, keep)
         self.card.set_halign(Gtk.Align.CENTER)
         self.card.set_valign(Gtk.Align.START)
         win.set_child(self.card)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", lambda _c, kv, _code, state: self.card.key(kv, state) if self.up else True)
+        keys.connect("key-pressed", lambda _c, kv, code, state: self.card.key(latin(kv, code) if state & Gdk.ModifierType.CONTROL_MASK else kv, state) if self.up else True)
         keys.connect("key-released", lambda _c, kv, _code, _state: self.card.released(kv))
         win.add_controller(keys)
         click = Gtk.GestureClick(button=0)
@@ -918,10 +1147,9 @@ class Window:
         try:
             st = CSS.stat()
             stamp = (st.st_mtime_ns, st.st_ino)
-            if stamp != self.css_stamp:
-                self.css.load_from_path(str(CSS))
+            if stamp != self.css_stamp and sheets.load(self.css, CSS):
                 self.css_stamp = stamp
-        except (OSError, GLib.Error) as e:
+        except OSError as e:
             print(f"menu: {CSS.name}: {e}", file=sys.stderr, flush=True)
 
     def monitor(self) -> Gdk.Monitor | None:
@@ -964,27 +1192,29 @@ class Window:
         if self.layer:
             modal.keyboard(self.win, LayerShell.KeyboardMode.EXCLUSIVE)    # takes the pointer again too
         self.win.set_opacity(1.0)
+        self.win.set_title(menu.tag)         # for a screen reader
         up, self.up = self.up, True
         if not up:
+            self.since = time.monotonic()
+        if not up:
             self.card.returning, self.card.erasing = "", False       # a closed card forgets the way back
-        mh = 1000
         if not up and not lingering:
             mon = self.monitor()
-            if mon is not None:
-                mh = mon.get_geometry().height
-                if self.layer:
-                    LayerShell.set_monitor(self.win, mon)
-            self.mh = mh
-        top = int(self.mh * 0.14) if self.layer else 0
-        self.card.set_margin_top(top)
-        self.card.set_menu(menu, int(self.mh * 0.76))
+            if mon is not None and self.layer:
+                LayerShell.set_monitor(self.win, mon)
+            self.on = mon
+        # The screen's size can have changed since the last menu, also under a surface that lingers.
+        on = self.on.get_geometry() if self.on is not None else None
+        self.mh = on.height if on else 1000
+        self.card.set_menu(menu, int(self.mh * 0.76), on.width - 24 if on else 10000)
+        self.put()
         self.card.set_sensitive(True)
         t1 = time.time()
         if not up:
-            self.win.remove_css_class("shown")
+            if self.layer:
+                self.scrim.show(self.on)
             if not lingering:
                 self.win.present()
-            GLib.idle_add(lambda: self.up and self.win.add_css_class("shown") and False)
         self.card.focus()
         if TRACE:
             # Where the time goes: fill the card, map the surface, paint two frames.
@@ -1001,6 +1231,20 @@ class Window:
                     clock.disconnect(handler[0])
             handler = [clock.connect("after-paint", painted)] if clock is not None else [0]
 
+    def put(self) -> None:
+        """Place the card: in the middle and always as high, or below what was clicked, whole on the screen."""
+        left, top = 0, int(self.mh * 0.14) if self.layer else 0
+        self.card.set_margin_start(0)        # measure() counts the margins
+        self.card.set_margin_top(0)
+        if self.place and self.on is not None:
+            on, gap = self.on.get_geometry(), 8
+            wide, high = self.card.measure(Gtk.Orientation.HORIZONTAL, -1)[1], self.card.measure(Gtk.Orientation.VERTICAL, -1)[1]
+            left = max(gap, min(self.place.get("x", 0) - on.x - wide + 24, on.width - wide - gap))
+            top = max(gap, min(self.place.get("y", 0) - on.y + 14, on.height - high - gap))
+        self.card.set_halign(Gtk.Align.START if self.place else Gtk.Align.CENTER)
+        self.card.set_margin_start(left)
+        self.card.set_margin_top(top)
+
     def hide(self, then: Callable | None = None) -> None:
         """Hide the menu with the next frame, and call then() once its surface is gone.
 
@@ -1015,8 +1259,9 @@ class Window:
             return
         self.up = False
         self.win.set_opacity(resident.UNSEEN)
-        self.win.remove_css_class("shown")
         if self.layer:
+            modal.inert(self.win)            # a click goes to what is seen now
+            self.scrim.hide()
             modal.after_frame(self.win, self.let_go)
         else:
             self.gone()
@@ -1096,8 +1341,9 @@ class Window:
             self.warm_clock.disconnect(self.warm_id)
             self.warm_id = 0
 
-    def on_click(self, _g, _n, x: float, y: float) -> None:
-        if not self.up:
+    def on_click(self, g, _n, x: float, y: float) -> None:
+        # The second press of a double-click on the bar comes here. It isn't meant to close anything.
+        if not self.up or pressed_again(g, self.since):
             return
         w = self.win.pick(x, y, Gtk.PickFlags.DEFAULT)
         while w is not None and w is not self.card:

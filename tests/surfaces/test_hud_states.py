@@ -5,6 +5,7 @@ The whole console runs off screen with made-up readings.
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import time
 
@@ -15,6 +16,7 @@ tmp = _rig.sandbox()
 (tmp / "clock").write_text("300")
 if not _rig.display():
     sys.exit(0)
+subprocess.run([str(_rig.REPO / "bin/digitalis"), "render"], check=True, stdout=subprocess.DEVNULL)      # the sheets: sizes come from them
 sys.path.insert(0, str(_rig.REPO / "widgets" / "hud"))
 sys.argv.append("--window")
 import hud  # noqa: E402
@@ -68,17 +70,26 @@ def card(w) -> Gtk.Widget:
 
 cards = [h.gpu_panel, card(h.llm_big), card(h.m_title)]
 full, words = look([QWEN, GEMMA], SONG, ("active", ["Hyprland"], "52°C · 38 W · 17%"))
-check(f"all of it has rows {words}", {"used by", "integrated GPU", "loaded", "on disk", "Song"} <= {*words} and "Nothing playing" not in words)
+check(f"all of it has rows {words}", {"Used by", "Integrated GPU", "Loaded", "On disk", "Song"} <= {*words} and "Nothing playing" not in words)
 for name, state in {"asleep, idle and silent": ([], "", ("suspended", [], "")), "one model": ([QWEN], SONG, ("active", [], "")),
                     "no answer": (None, "", ("unknown", [], ""))}.items():
     now, words = look(*state)
     check(f"{name}: the same height {now} {full}", now == full)
     check(f"{name}: no dash for what isn't there {words}", not {"—", "none"} & {*words})
 
+WIDE, HIGH = Gtk.Orientation.HORIZONTAL, Gtk.Orientation.VERTICAL
+for w, height, columns, whole in ((2048, 1280, 3, True), (1366, 768, 4, True), (1280, 720, 4, True), (683, 384, 2, False)):
+    h.fit(w, height)
+    need = h.rev.measure(WIDE, -1)[0], h.rev.measure(HIGH, -1)[1]
+    check(f"{w}x{height}: {h.columns} columns, inside the screen {need}", h.columns == columns and need[0] <= w and need[1] <= height)
+    inside = h.grid.measure(HIGH, need[0])[1] <= h.scroll.get_max_content_height()
+    check(f"{w}x{height}: {'nothing' if whole else 'the rest'} to scroll", inside == whole)
+h.fit(2048, 1280)
+
 h.on_gpu()
 check("a sleeping card isn't woken by a click, and says why", not asked and "nvidia-smi would wake it." in shown(h.gpu_panel))
 look([], "", ("suspended", [], ""))
-check("then its rows are back", "integrated GPU" in shown(h.gpu_panel))
+check("then its rows are back", "Integrated GPU" in shown(h.gpu_panel))
 h.win.set_focus(None)
 stops = set()
 for _ in range(60):

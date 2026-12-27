@@ -3,7 +3,7 @@
 //! about "Rings in the shape of the model, spreading out from it."
 //! sources mesh
 //! needs gbuffer
-//! scale 0.75
+//! scale 1.0
 //! motion always
 //! cost medium
 //! group lines
@@ -13,11 +13,12 @@
 //! param speed   float 0.0 2.0 0.6    "Speed"
 //! param react   float 0.0 1.0 0.7    "Music"
 
-// The distance to the model's outline, by jump flooding on a 512 x 320 grid. Every cell inside the
-// model is a seed. Eight passes, in steps of 128, 64 ... 1 cells, let each cell find the nearest
-// one; seven would end the field 127 cells out. The screen pass measures to that seed itself, so
-// the rings are round at any size. Music: what plays leaves the model and lights each ring as it
-// passes, bass on the side toward the floor. A kick is a bright ring that crosses the field.
+// The distance to the model's outline, by jump flooding on a 512 x 320 grid. Every cell that the
+// model covers is a seed, placed on the outline itself where that crosses the cell. Eight passes,
+// in steps of 128, 64 ... 1 cells, let each cell find the nearest one; seven would end the field
+// 127 cells out. The screen pass measures to that seed itself, so the rings are round at any size.
+// Music: what plays leaves the model and lights each ring as it passes, bass on the side toward
+// the floor. A kick is a bright ring that crosses the field.
 
 #ifdef FRAGMENT
 // A step of the flood: the nearest of the seeds that this cell and its eight neighbours `step`
@@ -42,8 +43,21 @@ vec4 flood(sampler2D from, float stepCells) {
 
 //! pass seed 512x320 float
 void main() {
-    vec2 uv = gl_FragCoord.xy / uRes;
-    outColor = texture(uGbuf, uv).w > 0.0 ? vec4(uv, 1.0, 1.0) : vec4(0.0);
+    // 4 x 4 looks into the cell: how much of it the model covers, and on which side. A seed in the
+    // middle of every cell would put the outline on a staircase, and each ring would have its steps.
+    vec2 side = vec2(0.0);
+    float n = 0.0;
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 4; i++) {
+            vec2 o = (vec2(float(i), float(j)) + 0.5) / 4.0 - 0.5;
+            float on = step(1e-6, texture(uGbuf, (gl_FragCoord.xy + o) / uRes).w);
+            side += o * on;
+            n += on;
+        }
+    }
+    float far = length(side);
+    vec2 to = far > 1e-4 ? -side / far * (n / 16.0 - 0.5) : vec2(0.0);
+    outColor = n > 0.0 ? vec4((gl_FragCoord.xy + to) / uRes, 1.0, 1.0) : vec4(0.0);
 }
 //! pass j128 512x320 float
 void main() { outColor = flood(uPass_seed, 128.0); }
@@ -71,7 +85,7 @@ void main() {
     // is undefined where the 2 x 2 quad lies across the model's edge.
     vec4 s = texelFetch(uPass_j1, ivec2(uv * vec2(512.0, 320.0)), 0);
     float d = length((s.xy - uv) * uScreen) / uPx;                      // logical px to the outline
-    float x = d / uP_spacing - uTime * 0.25 * uP_speed * uShow;
+    float x = d / uP_spacing - 0.25 * uR_speed * uShow;
     float w = max(fwidth(d / uP_spacing), 1e-4);
     if (g.w > 0.0) {
         vec4 a = texture(uGaux, uv);
@@ -89,7 +103,7 @@ void main() {
         }
         if (s.z > 0.5) {
             float ring = 1.0 - clamp((0.5 - abs(fract(x) - 0.5)) / w - 0.25 * uPx, 0.0, 1.0);
-            float n = floor(x + uTime * 0.25 * uP_speed * uShow);       // which ring, counted from the model
+            float n = floor(x + 0.25 * uR_speed * uShow);       // which ring, counted from the model
             float far = uP_reach * 0.6 * uScreen.y / uPx;
             float fade = smoothstep(far, far * 0.15, d);
             float m = music(uP_react), way = abs(atan(uv.x - s.x, s.y - uv.y)) / PI;

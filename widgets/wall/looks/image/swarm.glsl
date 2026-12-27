@@ -43,13 +43,14 @@ void main() {
     // parts; the others wait off the screen for their next try. So the swarm is as thick as the
     // clip is bright.
     float dark = 1.0 - srcLod(clamp(p, 0.0, 1.0), 1.0).a;
-    bool reborn = (p == vec2(0.0) && v == vec2(0.0)) || seed > 0.985 - 0.2 * dark * dark
+    bool reborn = (p == vec2(0.0) && v == vec2(0.0)) || seed > perFrame(0.985 - 0.2 * dark * dark)
         || p.x < -0.02 || p.x > 1.02 || p.y < -0.02 || p.y > 1.02;
     if (reborn) {
         p = h22(id + seed * 91.7);
         v = vec2(0.0);
         float want = 0.04 + 0.96 * pow(srcLod(p, 1.0).a, 2.0);
-        if (h21(id * 0.71 + seed * 13.3) > want) p = vec2(-1.0);
+        // (one try a frame: at 30 frames a second it counts for two, or the swarm would be thinner)
+        if (h21(id * 0.71 + seed * 13.3) < perFrame(1.0 - want)) p = vec2(-1.0);
     }
     float aspect = uScreen.x / uScreen.y;
     // Up the picture's slope, read from a soft mip so that a particle feels it from further away.
@@ -68,8 +69,9 @@ void main() {
         float x = (r - kk.x * 1.3) / 0.07;
         acc += normalize(d + 1e-5) * vec2(1.0 / aspect, 1.0) * kk.y * exp(-x * x - kk.x * 3.0) * 0.02;
     }
-    v = v * 0.9 + acc * 0.016;
-    p += v;
+    float f = frames60();                                    // (v is a step of a 60th of a second)
+    v = v * perFrame(0.9) + acc * 0.016 * f;
+    p += v * f;
     outColor = vec4(p, v);
 }
 

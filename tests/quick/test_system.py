@@ -137,5 +137,33 @@ def test_load_is_work_and_not_time_awake() -> None:
     assert meter.read()[0] == 25
 
 
+def test_clients_are_found_and_go() -> None:
+    """A look into every process is rare. A new one's clients are found at the next look, and a closed descriptor isn't the end of a client."""
+    igpu, meter = q.igpu, q.igpu.Meter()
+    meter.pci, asked = "0000:00:02.0", []
+    files = {("1", "5"): "7", ("1", "6"): "7"}
+    real = igpu.dgpu.open_devices, igpu._read, igpu.os.listdir
+    pids = ["1"]
+    igpu.dgpu.open_devices = lambda _p, among=None: (asked.append(among), [(p, f, "") for p, f in files if among is None or p in among])[1]
+    igpu._read = lambda path: next((f"drm-client-id: {c}\ndrm-pdev: 0000:00:02.0\ndrm-engine-render: 9 ns" for (p, f), c in files.items()
+                                    if str(path) == f"/proc/{p}/fdinfo/{f}"), "")
+    igpu.os.listdir = lambda _p: pids
+    try:
+        assert set(meter._clients()) == {"7"} and asked == [None]
+        del files["1", "5"]
+        assert set(meter._clients()) == {"7"} and asked == [None]      # by its other descriptor
+        pids.append("2")
+        files["2", "3"] = "8"
+        meter._looked -= igpu.LOOK_S
+        assert set(meter._clients()) == {"7", "8"} and asked == [None, ["2"]], asked
+        files.clear()
+        assert meter._clients() == {} == meter._files
+        meter._looked = meter._looked_all = -1e9
+        meter._clients()
+        assert asked[-1] is None
+    finally:
+        igpu.dgpu.open_devices, igpu._read, igpu.os.listdir = real
+
+
 if __name__ == "__main__":
     run(globals())

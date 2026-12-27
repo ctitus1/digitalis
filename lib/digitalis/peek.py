@@ -21,6 +21,7 @@ from .proc import gone, running_pid, single_instance, tell
 from .hypr import fullscreen_on, hypr_ipc
 
 from common import hypr as ipc      # base has put widgets/ on sys.path
+from common.runfiles import is_bar
 
 REMAP_LIB = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis" / "waybar-remap.so"
 REMAP_FLAG = RUN / "bar-remap"
@@ -68,7 +69,7 @@ def bar_surfaces(pid: int | None = None) -> list[tuple[int, int, str]]:
                         out.append((int(ls_.get("pid") or 0), int(lvl), str(ls_.get("address"))))
     except (OSError, ValueError, TypeError, AttributeError):
         pass
-    return [x for x in out if x[0] > 1 and (pid is None or x[0] == pid)]
+    return [x for x in out if x[0] > 1 and (is_bar(x[0]) if pid is None else x[0] == pid)]
 
 
 def bar_surface() -> tuple[int, int, str] | None:

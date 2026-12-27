@@ -4,12 +4,12 @@
 # A pattern takes every page it matches, in the order of their names.
 [[group]]
 name = "Start"
-pages = ["start/install.md", "start/first-day.md", "start/features.md", "start/what-it-changes.md", "start/undo.md"]
+pages = ["start/install.md", "start/first-day.md", "start/from-another-desktop.md", "start/features.md", "start/what-it-changes.md", "start/undo.md"]
 
 # Guides: one thing that somebody wants to do, each.
 [[group]]
 name = "Every day"
-pages = ["guides/find-things.md", "guides/windows.md", "guides/settings.md", "guides/capture.md", "guides/music.md", "guides/second-screen.md", "guides/games.md", "guides/battery.md", "guides/lock-and-sleep.md", "guides/claude.md"]
+pages = ["guides/find-things.md", "guides/windows.md", "guides/settings.md", "guides/comfort.md", "guides/capture.md", "guides/music.md", "guides/second-screen.md", "guides/games.md", "guides/battery.md", "guides/lock-and-sleep.md", "guides/claude.md"]
 
 [[group]]
 name = "Make it yours"
@@ -44,10 +44,10 @@ name = "Entry"
 modules = ["cli", "whole"]
 [[area]]
 name = "Session"
-modules = ["session", "bootseq", "watch", "unseen", "idle", "closing", "doctor", "update"]
+modules = ["session", "bootseq", "watch", "unseen", "idle", "closing", "local_conf", "doctor", "update"]
 [[area]]
 name = "Menus"
-modules = ["menus", "windows", "status", "games", "docs"]
+modules = ["autostart", "notes", "menus", "windows", "status", "games", "docs"]
 [[area]]
 name = "Bar"
 modules = ["bar", "bar_text", "bar_media", "bar_modules", "peek"]
@@ -56,16 +56,16 @@ name = "Wallpaper"
 modules = ["wall", "wall_core", "wall_tools"]
 [[area]]
 name = "Modes"
-modules = ["theme", "switch", "live", "iridium", "render", "own", "own_parts", "looks", "effects"]
+modules = ["comfort", "theme", "switch", "live", "iridium", "render", "own", "own_parts", "looks", "effects"]
 [[area]]
 name = "Lock"
 modules = ["lock", "guard"]
 [[area]]
 name = "Devices"
-modules = ["display", "brightness", "kbd", "media", "claude", "ollama"]
+modules = ["night", "display", "pins", "brightness", "kbd", "media", "claude", "ollama"]
 [[area]]
 name = "Residents"
 modules = ["residents"]
 [[area]]
 name = "Core"
-modules = ["base", "checkout", "commands", "services", "proc", "hypr", "state", "gpu", "palette"]
+modules = ["base", "checkout", "commands", "services", "proc", "hypr", "relay", "state", "gpu", "palette"]

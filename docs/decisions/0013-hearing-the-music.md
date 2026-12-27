@@ -27,7 +27,7 @@ A passive capture (`node.passive=true`) lets the sink suspend, and brings two pr
 These are the names in `Audio` (`widgets/wall/music.py`).
 The keyboard daemon has the same rules with its own times. The console's cava is passive too and takes a still frame for silence.
 
-- `PASSIVE` sets the stream property through `PULSE_PROP`, which libpulse reads from cava's environment.
+- `widgets/common/cava.py` sets the stream property through `PULSE_PROP`, which libpulse reads from cava's environment.
 - Frames that don't change for `STILL` count as silence. Music never repeats a frame.
 - After `QUIET` seconds of that, a fresh cava takes over. It sleeps until there is sound. `QUIET` is longer than cava's own `sleep_timer`, so a fresh one over a silent but open stream is asleep before it could be replaced.
 - A cava that exits without having heard anything is started again after `RETRY`: 3 s, doubling to 2 min.

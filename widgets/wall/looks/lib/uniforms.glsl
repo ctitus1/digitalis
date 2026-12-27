@@ -16,6 +16,12 @@ uniform vec4 uPanel;            // where the source shows, in screen uv (x0, y0,
 uniform vec2 uCellGrid;         // a `cells` target's size in cells
 uniform float uGlyphs;          // how many glyphs the atlas holds
 
+// ── the look's own settings: uP_NAME for each `//! param`
+// uR_NAME is how far a number setting has run: seconds times the setting, for whatever moves at a
+// speed that a slider sets. uTime * uP_NAME would jump at every step of the slider. uRB_NAME[20] is
+// the same on each band's clock, as musicClock() has them: uRB_NAME[clockBand(x)].
+// Effects and scenes have both, layers don't.
+
 // ── palette (eased in OKLab by the wall; n: neutrals, a: the mode's accent ramp)
 uniform vec3 uBg, uBg2, uN3, uN4, uN5, uN6, uN7, uN9, uN10, uFg, uA5, uA7, uAcc, uA10, uHead, uA12;
 uniform vec3 uCmap[16];         // the mode's sequential colormap, dark to bright

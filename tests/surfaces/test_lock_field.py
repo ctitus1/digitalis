@@ -108,6 +108,13 @@ check("Enter checks it, and a wrong one gives the field back",
       and spin(2, lambda: app.talk is None) and app.said == lock.WRONG and s.typing_here())
 check("its dots are gone, the reason is in the colour of a failure",
       s.entry.get_property("placeholder-text") == "Password" and s.msg.has_css_class("error") and s.extra() == 0)
+lock.no_password = lambda: False
+_rig.keys((Gdk.KEY_Return, 0), (ord("z"), 0))
+check("Enter in the empty field asks nothing", spin(1, lambda: t.get_text() == "z") and app.talk is None and app.said == lock.WRONG)
+s.entry.set_text("")
+lock.no_password = lambda: True
+_rig.keys((Gdk.KEY_Return, 0))
+check("but does for an account without a password", spin(1, lambda: app.talk is not None) and spin(3, lambda: app.talk is None))
 app.said, app.bad, s.caps_on = "", False, True
 s.show_lines()
 check("caps lock's word takes the line a message would", s.caps.get_visible() and not s.msg.get_visible() and s.extra() == 0)

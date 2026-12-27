@@ -6,7 +6,7 @@ Also what a screen reader says for a button that shows only a glyph.
 import json
 import os
 
-from _rig import App, panels, run, world
+from _rig import App, panels, run, spin, world
 
 world()
 os.environ["GTK_A11Y"] = "test"                        # kept in the process, where Gtk.test_accessible_* looks
@@ -64,6 +64,21 @@ def test_a_programs_own_microphone() -> None:
     assert ran[1:] == [("wpctl", "set-default", "1")]
     p.show(read(node(2, "Audio/Source/Virtual", node_name="clean"), source="clean"))
     assert p.mic.get_visible()
+
+
+def test_a_moved_slider_ends_the_mute() -> None:
+    p, ran, real = audio.Audio(App()), [], audio.out
+    audio.out = lambda *cmd, **_k: (ran.append(cmd), "")[1]
+    sent = lambda: [c[1:] for c in ran if c[0] == "wpctl" and c[1].startswith("set")]  # noqa: E731
+    mic = "@DEFAULT_AUDIO_SOURCE@"
+    try:
+        p.show({"out": (40.0, False), "in": (40.0, True), "sinks": [(1, "A", "", True)], "sources": [(2, "B", "", True)], "apps": []})
+        p.mic.scale.set_value(0)
+        assert spin(lambda: len(sent()) == 1) and sent()[0][-1] == "0.00"
+        p.mic.scale.set_value(30)                          # the volume first, or the old one sounds for a moment
+        assert spin(lambda: len(sent()) == 3) and sent()[1:] == [("set-volume", "-l", "1.0", mic, "0.30"), ("set-mute", mic, "0")], sent()
+    finally:
+        audio.out = real
 
 
 def test_a_glyph_is_not_a_name() -> None:

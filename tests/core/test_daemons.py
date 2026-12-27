@@ -114,7 +114,7 @@ def test_what_is_started_is_known_again() -> None:
     modal watcher, whose script is in common/).
     """
     starts = {"modal": dg.cmd_modal, "quick": dg.cmd_quick, "hud": dg.cmd_hud, "overview": dg.cmd_overview, "osd": dg.cmd_osd,
-              "zones": dg.cmd_zones, "thaw": dg.cmd_thaw, "snap": dg.cmd_shot, "menu": dg.cmd_menus, "wall": dg.cmd_wall,
+              "zones": dg.cmd_zones, "thaw": dg.cmd_thaw, "clip": dg.cmd_clip, "snap": dg.cmd_shot, "menu": dg.cmd_menus, "wall": dg.cmd_wall,
               "keys": lambda _a: dg.cmd_keys([]), "kbd": lambda _a: dg.kbd_start(),
               "auth": lambda _a: dg.spawn(*dg.AUTH_AGENT)}    # as its supervisor does, auth_watch
     real = dg.widget_env, dg.kbd_probe, dg.kbd_present        # they ask the machine's GPUs and keyboard
@@ -163,6 +163,17 @@ def test_a_stop_right_after_a_start() -> None:
             (dg.RUN / name).unlink(missing_ok=True)
 
 
+def test_the_clock_goes_back() -> None:
+    """What started before that isn't "still starting" until the clock is there again: hours, after a wrong hardware clock."""
+    lock = dg.RUN / "hud.lock"
+    with open(lock, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        assert dg.starting("hud")
+        os.utime(lock, (time.time() + 7200,) * 2)
+        assert not dg.starting("hud")
+    lock.unlink()
+
+
 def test_a_key_right_after_a_start() -> None:
     """`quick audio` while the panels are being started, before their socket: they get the word, and nothing is started."""
     heard, starts = [], []
@@ -175,6 +186,9 @@ def test_a_key_right_after_a_start() -> None:
             srv.listen()
             srv.settimeout(5)
             heard.append(srv.accept()[0].recv(64))
+            asked = srv.accept()[0]                  # whether it hangs: see heard() in residents.py
+            asked.recv(64)
+            asked.sendall(b"ok")
     real, dg.start_daemon = dg.start_daemon, lambda *cmd, **_k: starts.append(cmd)
     try:
         with open(dg.RUN / "quick.lock", "w") as f:
@@ -295,6 +309,23 @@ def test_a_bar_that_locks_up_is_ended() -> None:
             p.stdout.close()
 
 
+def test_a_waybar_of_the_users_own() -> None:
+    """One that is given its files isn't Digitalis's, and its place on a screen doesn't count."""
+    ours, theirs = (subprocess.Popen(["waybar", *more], executable=sys.executable, stdin=subprocess.PIPE) for more in ([], ["-i", "-c", "input()"]))
+    real = dg.hypr_json
+    try:
+        assert dg.is_bar(ours.pid) and not dg.is_bar(theirs.pid) and not dg.is_bar(0)
+        for pid, missing in ((ours.pid, False), (theirs.pid, True)):
+            layer = {"namespace": "waybar", "pid": pid, "x": 0, "y": 1050}
+            dg.hypr_json = lambda what, layer=layer: {"layers": {"A": {"levels": {"2": [layer]}}}, "monitors": [{"name": "A", "x": 0, "y": 0, "mirrorOf": "none"}]}[what]
+            assert dg.bar_missing() is missing, pid
+    finally:
+        dg.hypr_json = real
+        for p in (ours, theirs):
+            p.kill()
+            p.wait()
+
+
 def test_a_bar_that_spins_is_ended() -> None:
     """A bar that works without a rest while a screen has no bar is ended.
 
@@ -311,7 +342,8 @@ def test_a_bar_that_spins_is_ended() -> None:
     mirrored = says(up, bare, [screens[0], {"name": "HDMI-A-9", "mirrorOf": "0"}])
     spins, still, rests = (subprocess.Popen([sys.executable, "-c", what], stdout=subprocess.PIPE) for what in (
         *["print(flush=True)\nwhile True: pass"] * 2, code.format(.03)))
-    real = dg.hypr_json
+    real, real_is = dg.hypr_json, dg.is_bar
+    dg.is_bar = lambda _pid: True
     comes_back = lambda what: seen.append(1) or (both if len(seen) % 10 > 7 else none)(what)     # noqa: E731
     try:
         for p in (spins, still, rests):
@@ -324,7 +356,7 @@ def test_a_bar_that_spins_is_ended() -> None:
         t0 = time.monotonic()
         assert not dg.end_stuck(spins.pid, ended) and time.monotonic() - t0 < 1      # gone: nothing to look at
     finally:
-        dg.hypr_json = real
+        dg.hypr_json, dg.is_bar = real, real_is
         for p in (spins, still, rests):
             p.kill()
             p.wait()
@@ -350,6 +382,39 @@ def test_a_bar_full_of_old_files_is_ended() -> None:
             p.kill()
             p.wait()
             p.stdout.close()
+
+
+def test_full_while_the_screens_change() -> None:
+    """A screen that changes again during each look at Waybar: its open files are looked at all the same."""
+    from digitalis import bar
+    looked, change = threading.Event(), []
+
+    def follow(_wanted, both, _name) -> None:
+        change.append(both)
+        both()
+
+    def stuck(_pid, _ended) -> bool:
+        change[0]()                                  # the next change is due by the time this returns
+        return False
+
+    def full(_pid, _ended) -> None:
+        looked.set()
+        raise SystemExit                             # ends the thread, which never returns
+
+    real_follow, bar.ipc.follow = bar.ipc.follow, follow
+    stand_ins = {"end_stuck": stuck, "end_full": full, "bars": lambda: [1]}
+    real = {n: getattr(bar, n) for n in stand_ins}
+    for n, fn in stand_ins.items():
+        setattr(bar, n, fn)
+    try:
+        watcher = threading.Thread(target=bar.watch_screens, args=(threading.Event(),), daemon=True)
+        watcher.start()
+        assert looked.wait(5), "never looked at while the screens change"
+        watcher.join(5)
+    finally:
+        bar.ipc.follow = real_follow
+        for n, fn in real.items():
+            setattr(bar, n, fn)
 
 
 def test_one_starter_of_two() -> None:
@@ -508,23 +573,21 @@ def test_menus_that_cannot_start_say_why() -> None:
 
 def test_models_menu_without_an_answer() -> None:
     """Ollama lists its models but is too busy to say which are loaded. That isn't "none"."""
-    import io
-    import urllib.request
     nouns = []                    # the search counts its models, and not "Unload"
-    shown, real, asked = [], (dg.menu_pick, urllib.request.urlopen), {"tags": {"models": [{"name": "qwen"}]}}
+    shown, real, asked = [], (dg.menu_pick, dg.ollama_get), {"tags": {"models": [{"name": "qwen"}]}}
 
-    def urlopen(url, **_k):
-        if (what := url.rpartition("/")[2]) not in asked:
+    def get(what, **_k):
+        if what not in asked:
             raise TimeoutError
-        return io.BytesIO(json.dumps(asked[what]).encode())
-    dg.menu_pick, urllib.request.urlopen = lambda *_a, **k: shown.append(k["status"]) or nouns.append(k["noun"][0]), urlopen
+        return asked[what]
+    dg.menu_pick, dg.ollama_get = lambda *_a, **k: shown.append(k["status"]) or nouns.append(k["noun"][0]), get
     try:
         for ps in (None, {"models": []}, {"models": [{"name": "qwen"}]}):
             if ps:
                 asked["ps"] = ps
             dg.cmd_llm([])
     finally:
-        dg.menu_pick, urllib.request.urlopen = real
+        dg.menu_pick, dg.ollama_get = real
     assert shown == ["Ollama didn't say what's in memory", "Nothing in memory", "1 in memory"], shown
     assert set(nouns) == {"model"}, nouns
 

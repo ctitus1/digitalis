@@ -1,6 +1,8 @@
-"""Where Ollama listens, from $OLLAMA_HOST, for the command, the AI panel and the console."""
+"""Ollama, for the command, the AI panel and the console: where it listens, and questions to it."""
 from __future__ import annotations
 
+import functools
+import json
 import os
 import re
 
@@ -30,3 +32,22 @@ def address() -> tuple[str, str, int]:
 def url() -> str:
     scheme, host, port = address()
     return f"{scheme}://{f'[{host}]' if ':' in host else host}:{port}"
+
+
+@functools.cache
+def _direct():
+    """Return an opener that doesn't use the session's http_proxy. no_proxy often lacks 127.0.0.1."""
+    import urllib.request
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def get(path: str, body: dict | None = None, timeout: float | None = None):
+    """Return the answer of Ollama's API. Raise OSError or ValueError without one. Blocks.
+
+    The time limit is 2 s, or 20 s with a body.
+    """
+    import urllib.request                                # late: it takes 20 ms, and most never ask
+    asked = urllib.request.Request(f"{url()}/api/{path}", json.dumps(body).encode() if body is not None else None,
+                                   {"Content-Type": "application/json"} if body is not None else {})
+    with _direct().open(asked, timeout=timeout or (2 if body is None else 20)) as r:
+        return json.load(r)

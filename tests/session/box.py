@@ -53,12 +53,14 @@ def pressed(binds: list[dict], combo: str, submap: str) -> list[dict]:
 def twice(binds: list[dict]) -> list[str]:
     """Return a line for each chord of the person's that sets off something else as well.
 
-    Digitalis has two binds on some chords on purpose.
+    Digitalis has two binds on some chords on purpose, and adds two to a lock key of the person's (_lock_binds in modal.py).
     """
     by: dict[tuple, list[dict]] = {}
-    own = binds[next((i for i, b in enumerate(binds) if b["arg"] == MARK), len(binds)) + 1:]
+    args = [b["arg"] for b in binds] + [MARK, "digitalis:press"]
+    first = args.index(MARK) + 1
+    own = binds[first:args.index("digitalis:press", first)]      # guard.conf begins with that one
     for b in binds:
-        if not b["mouse"] and not b.get("catch_all"):
+        if not b["mouse"] and not b.get("catch_all") and b["arg"] != "locking" and "/lockkeys.sh" not in b["arg"]:
             by.setdefault((b["submap"], b["modmask"], b["key"].lower(), b["keycode"], b["release"], b["longPress"]), []).append(b)
     return [f"{written(same[0])} is bound {len(same)} times: {'; '.join(map(told, same))}\n"
             f"  unbind = {written(same[0])}, above yours in local.conf, leaves only yours." for same in by.values() if len(same) > 1 and any(b in own for b in same)]
@@ -178,6 +180,12 @@ def unread(s: Session) -> list[str]:
     return [ln.replace(f"{Path.home()}/", "~/", 1).replace(" at line ", ", line ", 1) for ln in dict.fromkeys(lines)]
 
 
+def unsaid() -> list[str]:
+    """Return what is wrong in local.conf that Hyprland doesn't say, such as a misspelt keyword."""
+    from digitalis.local_conf import mistakes, place
+    return [f"{place(m.file, m.line)}: {m.what}" for m in mistakes()]
+
+
 def rendered() -> list[str]:
     """Return a line for each file that a template of the person's own was rendered to."""
     from digitalis.own import OWN, entries, expand
@@ -217,7 +225,7 @@ def attempt(s: Session, keys: list[str], errors: list[str]) -> int:
     for line in (*rendered(), *replaced(), *(SAY / "apps").read_text().splitlines()):
         print(line)
     left_out = [ln.removeprefix("digitalis: ") for ln in (SAY / "render").read_text().splitlines()]
-    wrong = left_out + errors + silent(s) + twice(s.json("binds"))
+    wrong = left_out + errors + unsaid() + silent(s) + twice(s.json("binds"))
     print(*wrong, sep="\n", end="\n" if wrong else "")
     for word in keys:
         print("; ".join(filter(None, (f"{word}: {press(s, word)}", lit(s)))), flush=True)
@@ -231,12 +239,10 @@ def attempt(s: Session, keys: list[str], errors: list[str]) -> int:
 def main() -> None:
     ask = json.loads(sys.argv[1])
     enter(__file__, ask.get("seconds", 90), own=ask.get("own", False), shown={Path(f): Path(there) for f, there in ask.get("shown", {}).items()},
-          out=Path(ask["out"]))
+          out=Path(ask["out"]), lang=ask.get("lang", ""))
     save_modes({} if ask.get("own") else ask.get("saved"))
-    s = Session(ask.get("state"))
-    pixels, _, scale = ask.get("screen", "1920x1080@1").partition("@")
-    errors = unread(s)                               # now, as `keyword` clears them
-    s.ask(f"keyword monitor {PANEL},{pixels}@60,0x0,{scale or 1}")
+    s = Session(ask.get("state"), screen=ask.get("screen", "1920x1080@1"), x11=ask.get("x11", False))
+    errors = unread(s)
     sys.path[:0] = [str(REPO / "widgets"), str(REPO / "lib")]
     if "keys" in ask:
         until(lambda: not s.cards(), 2)              # the capture toolbar's, as it starts

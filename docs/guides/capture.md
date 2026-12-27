@@ -11,6 +11,17 @@ does a double-click inside a selection. Right-click or `Esc` calls it off.
 
 There are [shortcuts](../reference/keys.md#capture) for the window in front and for the whole screen that take the picture without any toolbar.
 
+`Ctrl+C` instead of `Enter` puts the picture on the clipboard only, with no file.
+
+While you drag an edge, a magnifier shows the pixels under it.
+
+### Point something out, or black it out
+
+Once something is selected, pick a tool on the toolbar and drag on the picture: an arrow (`A`), a box (`B`) or a black bar (`H`). For words (`T`), click
+where they go, type, and press `Enter`. `Ctrl+Z` takes the last one back. `Esc` or a right-click puts the tool away.
+
+The black bar is solid in the saved picture, so nothing under it can be read again.
+
 A window that hangs over two screens is taken from the one that shows more of it. The shortcut for the window in front uses the screen that Hyprland
 counts it to instead.
 
@@ -22,8 +33,13 @@ click the dot.
 The recorder films a place on the screen, not a window. If the window moves, the picture doesn't follow it, and whatever covers the window is in the
 film.
 
+The film is silent at first. **SILENT** on the toolbar, or `M`, changes that to **SOUND**, what the computer plays, or to **MIC**, your microphone. It's
+remembered. If that can't be recorded, you get the film without sound, and the notification says so.
+
 Locking the screen stops a recording and closes the frozen picture. A screenshot is saved only if the session is still unlocked. If you disconnect the
-screen that is being recorded, the film ends there and is kept.
+screen that is being recorded, or the disk has less than 200 MB left, the film ends there and is kept.
+
+A [screen effect](colour.md) goes off for the moment of a screenshot, so the picture has the true colours. A film has the effect in it.
 
 ## Where the files go
 
@@ -45,16 +61,16 @@ one in the middle to begin with.
 
 At its end the toolbar says what `Enter` will do.
 
-## Record with sound, or on the graphics card
+## Record on the graphics card
 
-Recordings are H.264 at 60 fps, encoded on the CPU, without sound. To change that, edit `~/.config/digitalis/snap.json` and open the toolbar again. This
-asks for the GPU and for the sound the computer plays:
+Recordings are H.264 at 60 fps, encoded on the CPU. `G` on the toolbar changes between GPU and CPU, and it's remembered. For another codec or frame rate,
+edit `~/.config/digitalis/snap.json` and open the toolbar again:
 
 ```json
-{"encoder": "gpu", "audio": true}
+{"encoder": "gpu", "fps": 30}
 ```
 
-`G` on the toolbar changes between GPU and CPU as well, and it's remembered. [All recording options](../reference/settings.md#recording)
+[All recording options](../reference/settings.md#recording)
 
 ## If recording won't start
 

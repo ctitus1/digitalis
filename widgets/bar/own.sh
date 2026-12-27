@@ -12,6 +12,12 @@ if [ -d "${XDG_RUNTIME_DIR:-}" ]; then run="$XDG_RUNTIME_DIR/digitalis"; else ru
 fit="$run/ws/${WAYBAR_OUTPUT_NAME:-none}/fit"
 mine="$run/local.json"
 tail=$(command -v gnutail || echo tail)
+# At most 40 characters of a value, or one would push the clock and the battery off the bar. In JSON,
+# a text with markup or a character written as \\u stays whole.
+short='/^\{/!s/^(.{40}).+/\1…/; /^\{/s/("text": *"[^"\\<&]{40})[^"\\<&]+"/\1…"/'
+# Its line breaks (\n) become spaces, but not in C:\\new.
+flat='s/\\\\/\x01/g; s/\\n/ /g; s/\x01/\\\\/g'
+clip() { if [ ${#1} -gt 40 ]; then printf '%s\n' "$1" | LC_ALL=C.UTF-8 sed -E "$short"; else printf '%s\n' "$1"; fi; }
 tie=$(command -v setpriv >/dev/null && echo setpriv --pdeathsig TERM)
 
 # Runs a command that ends with this shell, or each bar that ends would leave one behind. The inner sh
@@ -33,8 +39,11 @@ show() {
               [ "$was" = "$away" ] && continue
             else
               last=$line
+              # a line break would make the bar taller, and move every window
+              case $last in *'\n'*) last=$(printf '%s\n' "$last" | sed "$flat") ;; esac
+              last=$(clip "$last")
             fi ;;
-      :*) last=${line#:} ;;
+      :*) last=$(clip "${line#:}") ;;
       *) continue ;;
     esac
     if [ -n "$away" ]; then printf '%s\n' "$none"; else printf '%s\n' "$last"; fi
@@ -53,7 +62,9 @@ case $kind in
     tied "$tail" -v -n 1 -F "$fit" "$mine" 2>&1 | show ;;
   once)
     grep -qs '"own"' "$fit" && exit 0
-    exec sh -c "${2:?}" ;;
+    said=$(sh -c "${2:?}"); was=$?
+    clip "$said"
+    exit $was ;;                          # Waybar hides a reading whose command failed
   stream)
     # Its lines go through a file, so that one tail hears of them and of `fit`. The colon tells
     # them from the empty line that tail puts before a file's name.

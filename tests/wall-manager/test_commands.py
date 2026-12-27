@@ -43,6 +43,15 @@ def wall(*args: str, meanwhile=None) -> str:
     return out.getvalue()
 
 
+def fails(what, words: str) -> None:
+    try:
+        what()
+    except DG.Fail as e:
+        assert words in str(e), e
+        return
+    raise AssertionError(f"no error with {words!r}")
+
+
 def scenes(rid: str) -> list[str]:
     return [i["scene"] for i in L.reels()[rid]["items"]]
 
@@ -152,8 +161,37 @@ def test_playlist_name_is_kept_as_typed() -> None:
     assert (r["name"], r["order"], r["on_kick"]) == ("Night Drive", "shuffle", False), r
 
 
+def test_long_playlist_names() -> None:
+    """Two that begin with the same 48 characters, each found by the name that was typed."""
+    first, second = (f"Everything we filmed on the long way round to the {sea} sea" for sea in ("North", "Black"))
+    for name in (first, "Everything we filmed on the long way round to th"):
+        wall("playlist", "new", name, "rain")
+    assert "2 items" in wall("playlist", "add", first, "lidar")
+    fails(lambda: wall("playlist", "new", second), "already have")        # the same once it is cut
+    fails(lambda: wall("playlist", "new", " \t"), "needs a name")
+
+
+def test_cycle_goes_to_what_can_play() -> None:
+    """Super+Shift+W doesn't stop at a file that is gone or at an empty playlist if there is another."""
+    (f := ROOT / "here.mp4").write_bytes(b"x")
+    with L.editing() as lib:
+        lib["clips"] = {"here": {"name": "Here", "src": str(f), "state": "ready"},
+                        "gone": {"name": "Gone", "src": str(ROOT / "gone.mp4"), "state": "ready"}}
+    L.save_reel("empty", {"name": "Empty", "items": []})
+    L.save_reel("full", {"name": "Full", "items": [item("rain")]})
+    for before, now, sub, want in (("city", "feed", "wall_feed", {"clip": "here"}), ("mesh", "reel", "wall_reel", None)):
+        STATE.write_text(json.dumps({"wall": before, "wall_scene": "rain", "wall_on": True, "wall_feed": {"clip": "gone"},
+                                     "wall_mesh": {"model": "gone"}, "wall_reel": {"name": "empty"}}))
+        order = DG.wall_cycle_order(DG.load_state(), L.load())
+        st = json.loads(STATE.read_text())
+        STATE.write_text(json.dumps(st | {"wall": order[order.index(now) - 1]}))
+        wall("cycle")
+        st = json.loads(STATE.read_text())
+        assert st["wall"] == now and (st[sub] == want if want else L.reels()[st[sub]["name"]]["items"]), st
+
+
 def test_remove_and_rename_by_kind() -> None:
-    """clip:ID and model:ID name one of two entries that share an id, as an old index can have.
+    """video:ID (or clip:ID) and model:ID name one of two entries that share an id, as an old index can have.
 
     The wallpaper's state and its corner tag follow that entry and not the other.
     """
@@ -170,7 +208,7 @@ def test_remove_and_rename_by_kind() -> None:
     st = json.loads(STATE.read_text())
     assert st["wall"] == "rain" and not st["wall_mesh"] and st["wall_feed"] == {"clip": "fox"}, st
     lib_and_state("mesh")
-    wall("remove", "clip:fox")
+    wall("remove", "video:fox")                         # the word of a playlist's item
     st = json.loads(STATE.read_text())
     assert st["wall"] == "mesh" and st["wall_mesh"] == {"model": "fox"} and not st["wall_feed"], st
     lib_and_state("feed")

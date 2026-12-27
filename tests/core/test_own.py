@@ -54,6 +54,8 @@ def test_a_mistake_leaves_out_that_one() -> None:
             ('src = "app.toml"\nout = "@current/../state.json"', "home folder"),
             ('src = "app.toml"\nout = "~/.config/digitalis/state.json"', "Digitalis's own"),
             ('src = "app.toml"\nout = "@current/palette.json"', "Digitalis's own"),
+            ('src = "app.toml"\nout = "~/a\\u0000"', "can't have the character"),
+            ('src = 2026-01-01\nout = "@current/x"', "src has to name"),
             ('src = "../x"\nout = "@current/x"', "folder templates"),
             ('src = "app.toml"\nout = "@current/x"\nrelod = "watches"', "Did you mean reload?"),
             ('src = "app.toml"\nout = "@current/x"\napp = "x"\nreload = "SIGKILL"', "reload can be"),
@@ -166,14 +168,21 @@ def test_a_command() -> None:
     """It runs without a shell, for a time, and a failure is reported and kept for the doctor until it works."""
     log = root / "ran"
     py = sys.executable
-    write = f"import sys; open({str(log)!r}, 'w').write(repr(sys.argv[1:]))"
+    write = f"import os, sys; open({str(log)!r}, 'w').write(repr(sys.argv[1:])); sys.exit('{dg.WITHIN}' not in os.environ)"
     entry = f"{ENTRY}reload = {json.dumps([py, '-c', write, '$HOME; `id`', '~/x'])}\n"
     put({"manifest.toml": entry, "app.toml": ""})
     cmds = dg.commands_of(dg.entries()[0], {})
     assert len(cmds) == 1 and dg.run_command(cmds[0]) == ""
     assert log.read_text() == repr(["$HOME; `id`", f"{dg.HOME}/x"])
+    os.environ[dg.WITHIN] = "1"                                   # one that runs `digitalis theme` doesn't start itself again
+    try:
+        assert not dg.commands_of(dg.entries()[0], {})
+    finally:
+        del os.environ[dg.WITHIN]
     put({"manifest.toml": entry + 'app = "nobody"\n', "app.toml": ""})
     assert not dg.commands_of(dg.entries()[0], {"nobody": []}) and dg.commands_of(dg.entries()[0], {"nobody": [1]})
+    put({"manifest.toml": ENTRY + "reload = ['printf', '\\u0000']\n", "app.toml": ""})            # six characters, not a null
+    assert dg.commands_of(dg.entries()[0], {}) == [("printf", "\\u0000")]
     assert "couldn't be started" in dg.run_command((str(root / "nothing"),))
     bad = (py, "-c", "import sys; sys.exit('no such socket')")
     with contextlib.redirect_stderr(io.StringIO()) as err:
@@ -258,7 +267,8 @@ def test_the_bar() -> None:
     assert render() == "" and "{0:}" not in bar()["clock"]["format"] and bar()["clock"]["interval"] == 60
     assert dg.bar_extra("Inter 13px") < -30
     for text, said in (("{\n1", "line 2"), ('{"clok": {}}', "Did you mean clock?"), ('{\n\n"clock": {"time": "{0:%H}"}}', "line 3"), ('{"clock": {"time": "%Q"}}', "'%Q'"),
-                       ('{"clock": 3}', "false to hide"), ("[]", "object")):
+                       ('{"clock": 3}', "false to hide"), ("[]", "object"),
+                       ('{"clock": {"\\ud83c": 1}}', "half of a character")):
         dg.BAR_LOCAL.write_text(text)
         assert said in (out := render()) and str(dg.BAR_LOCAL) in out and not marked(), (text, out)
     # ended twice with it: gone until the file changes
@@ -296,9 +306,18 @@ def test_readings_of_ones_own() -> None:
     assert "#custom-local.warn, #custom-disk.warn, #custom-mail.warn, #custom-local-exec.warn" in style and "#custom-disk:hover" in style
     for text, said in (('{"custom/x": {}}', "needs an exec"), ('{"disk": {}}', "custom/NAME"), ('{"custom/x": {"exec": 3}}', "exec of"),
                        ('{"battery": {"after": "custom/sistem"}}', "Did you mean custom/system?"), ('{"battery": {"after": "battery"}}', "another part"),
-                       ('{"clock": {"after": "tray", "before": "tray"}}', "not both")):
+                       ('{"clock": {"after": "tray", "before": "tray"}}', "not both"), ('{"custom/x": {"exec": "a", "interval": 0}}', "above 0"),
+                       ('{"custom/x": {"exec": "a", "interval": "5"}}', "above 0")):
         dg.BAR_LOCAL.write_text(text)
         assert said in (out := render()), (text, out)
+    dg.BAR_LOCAL.write_text(json.dumps({"custom/a": {"exec": "nosuchprogram -x"}, "custom/b": {"exec": "~/bin/none"}, "custom/c": {"exec": "echo a | cat"},
+                                        "custom/d": {"exec": "while :; do sleep 9; done"}, "custom/e": {"exec": "\"$HOME/x\" 1"}, "clock": {"time": "%H"}}))
+    assert dg.not_there() == [("custom/a", "nosuchprogram"), ("custom/b", "~/bin/none")], dg.not_there()
+    dg.BAR_LOCAL.write_text("[]")
+    assert "in braces" in (out := render()) and dg.not_there() == [], out
+    dg.BAR_LOCAL.unlink()
+    dg.BAR_LOCAL.symlink_to("/nonexistent/bar.json")
+    assert "/nonexistent/bar.json" in render()
     dg.BAR_LOCAL.unlink()
     render()
     assert "custom-disk" not in (dg.HOME / ".config/waybar/style.css").read_text() and dg.bar_own_px() == 0
@@ -339,6 +358,13 @@ def test_the_doctor_on_what_cant_be_read() -> None:
         assert said in f.what and "quick restart" in f.what and f"+{line} " in f.command and f in dg.examine()[0], f
     dg.LOCAL_PANEL.write_text('class Local(Panel):\n    word = "HOME"\n')
     assert dg.own_panel() == []
+    note = dg.RUN / "own-panel.json"
+    note.parent.mkdir(parents=True, exist_ok=True)
+    for when, faults in ((dg.LOCAL_PANEL.stat().st_mtime_ns, 1), (1, 0)):          # of this file, and of an earlier one
+        note.write_text(json.dumps({"file": when, "why": "NameError: name 'x' is not defined", "line": 7}))
+        said = dg.own_panel()
+        assert len(said) == faults and all("NameError" in f.what and "+7 " in f.command for f in said), said
+    note.unlink()
     dg.LOCAL_PANEL.unlink()
 
 

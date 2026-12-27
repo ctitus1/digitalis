@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Build the pictures and settings of GRUB, the boot splash and the login screen in boot/build.
 
   generate.py [STEP...] [--mode MODE|current] [--size WxH]
@@ -330,20 +330,11 @@ def title_row(scale: float = TITLE_H / TITLE_L, text: str | None = "LOG IN", wid
     return img
 
 
-gdm_header = title_row      # the name that boot/lock.py uses
-
-
-def glass(frame: Image.Image, x: int, y: int, w: int, h: int, face: bool = True, active: bool = True) -> None:
-    """Bake a glass panel into a still RGB frame, in place: shadow, frosted backdrop, fill, border.
-
-    face=False leaves out fill and border, for the lock screen, which draws them itself.
-    """
+def glass(frame: Image.Image, x: int, y: int, w: int, h: int, active: bool = True) -> None:
+    """Bake a glass panel into a still RGB frame, in place: shadow, frosted backdrop, fill, border."""
     under = frosted(frame.crop((x, y, x + w, y + h)))
     sh = shadow(w, h)
     frame.paste((0, 0, 0), (x - SH_M, y - SH_M), sh.getchannel("A"))
-    if not face:
-        frame.paste(under, (x, y), rr_mask(w, h, P_RADIUS))
-        return
     front = panel_face(w, h, GLASS, under, active)
     frame.paste(front.convert("RGB"), (x, y), front.getchannel("A"))
 

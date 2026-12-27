@@ -10,9 +10,9 @@ import signal
 import subprocess
 from pathlib import Path
 
-from _rig import Session, check, done, enter, said, time, until
+from _rig import PANEL, SLOW, Pointer, Session, check, done, enter, running, said, time, until
 
-enter(__file__)
+enter(__file__, 170)
 s = Session()
 
 
@@ -21,7 +21,7 @@ def pick(key: str, words: str, meanwhile=lambda: None) -> None:
     s.open(key)
     for ch in words:
         s.keys.press(ch)
-    time.sleep(0.1)
+    until(lambda: (now := s.card())["query"] == words and now["rows"], SLOW)
     meanwhile()
     s.keys.press("Return")
     s.modal(False)
@@ -34,7 +34,7 @@ def windows() -> dict:
 def closes(pid: int) -> None:
     was = len(windows())
     os.kill(pid, signal.SIGTERM)
-    until(lambda: len(windows()) < was)
+    until(lambda: len(windows()) < was, SLOW)
 
 
 s.window("bystander")
@@ -44,13 +44,13 @@ for words in ("force", "enter full"):
     check(f'"{words}" on a window that has closed: the other one is as it was', not until(lambda: windows() != {"bystander": 0}, 1))
 s.window("victim")
 pick("super+m", "force")
-check("Force quit ends the window it was opened for", until(lambda: windows() == {"bystander": 0}, 2))
+check("Force quit ends the window it was opened for", until(lambda: windows() == {"bystander": 0}, SLOW))
 
 
 
 # ── what a few typed letters do, and the way back
 def shows(**want) -> bool:
-    return bool(until(lambda: want.items() <= s.card().items(), 3))
+    return bool(until(lambda: want.items() <= s.card().items(), SLOW))
 
 
 def state() -> dict:
@@ -58,11 +58,11 @@ def state() -> dict:
 
 
 pick("super+shift+t", "gaps")
-check("gaps, Enter: the gaps are off", until(lambda: state().get("gaps") is False, 4))
+check("gaps, Enter: the gaps are off", until(lambda: state().get("gaps") is False, SLOW))
 pick("super+shift+t", "argon")
-check("argon, Enter: that mode", until(lambda: state()["mode"] == "purple", 6))
+check("argon, Enter: that mode", until(lambda: state()["mode"] == "purple", SLOW))
 pick("super+shift+t", "rain")
-check("rain, Enter: the wallpaper is Rain · Spectrum", until(lambda: state().get("wall_on") and state()["wall"] == "rain", 4))
+check("rain, Enter: the wallpaper is Rain · Spectrum", until(lambda: state().get("wall_on") and state()["wall"] == "rain", SLOW))
 s.open("super+shift+t")
 check("the control menu opens on Mode", shows(name="menu", selected="Mode", foot="The violet of an argon tube."))
 s.keys.press("Down")
@@ -78,41 +78,58 @@ s.open("super+m")
 for ch in ("m", "o", "v", "e", " ", "t", "o", " ", *"workspace"):
     s.keys.press(ch)
 s.keys.press("Return")
-check("move to workspace, Enter: which one? (not away to an empty one)", shows(name="win-move", selected="Workspace 1"))
+asked = shows(name="win-move", selected="Workspace 1")
+check("move to workspace, Enter: which one? (not away to an empty one)" + ("" if asked else f" {s.card()} {said('notify')[-200:]!r} {s.json('activewindow')}"), asked)
+s.keys.press("Escape")
+s.modal(False)
+
+
+def opens_late(menu: str) -> bool:
+    """Hyprland can stand still for longer than a request waits, just as the menu asks which window it is over."""
+    hyprland, = running("Hyprland")
+    os.kill(hyprland, signal.SIGSTOP)
+    opening = s.dg_start(menu)
+    time.sleep(2.6)
+    os.kill(hyprland, signal.SIGCONT)
+    opening.wait(10)
+    return s.modal(True) and shows(open=True, name=menu) and s.has_keys()
+
+
+check("a window's options open once Hyprland goes on", opens_late("win") and shows(foot="Bystander · bystander"))
 s.keys.press("Escape")
 s.modal(False)
 s.open("super+Escape")
 for ch in "bios":
     s.keys.press(ch)
 s.keys.press("Return")
-check(f"bios, Enter: the question, with what is open {s.card()}", shows(name="power-ask", selected="Cancel",
-      lead="Restart to UEFI setup with Bystander open?\nIt'll be asked to close. Save first: not every app reminds you."))
+check(f"bios, Enter: the question {s.card()}", shows(name="power-ask", selected="Cancel",
+      lead="Restart to UEFI setup now?"))
 s.keys.press("BackSpace")
 check("Backspace leaves it unanswered", shows(name="power", selected="Restart to UEFI setup"))
 s.keys.press("Escape")
 s.modal(False)
 s.open("super+/")
-check("the cheat sheet reads Hyprland's own list as 72 rows", shows(name="keys", rows=72))
+check("the cheat sheet reads Hyprland's own list as 80 rows", shows(name="keys", rows=80))
 for ch in "swap":
     s.keys.press(ch)
 s.keys.press("Return")
 check("a family opens", shows(name="keys-family", rows=4))
 s.keys.press("BackSpace")
-check("and goes back", shows(name="keys", selected="Swap with the window that way"))
+check("and goes back", shows(name="keys", selected="Move the window that way"))
 s.keys.press("Return")
 shows(name="keys-family")
 s.keys.press("super+/")
 check("Super+/ closes it from there too", s.modal(False))
 pick("super+/", "workspace 7")
-check("workspace 7, Enter: there", until(lambda: s.json("activeworkspace")["id"] == 7, 2))
+check("workspace 7, Enter: there", until(lambda: s.json("activeworkspace")["id"] == 7, SLOW))
 s.do("workspace 1")
-until(lambda: s.json("activeworkspace")["id"] == 1, 2)
+until(lambda: s.json("activeworkspace")["id"] == 1, SLOW)
 s.open("super+/")
 for k in ("s", "u", "p", "e", "r", "shift+=", "7"):
     s.keys.press(k)
 check("super+7 finds one row", shows(query="super+7", rows=1, selected="Go to workspace 7"))
 s.keys.press("Return")
-check("and Enter goes there", until(lambda: s.json("activeworkspace")["id"] == 7, 2))
+check("and Enter goes there", until(lambda: s.json("activeworkspace")["id"] == 7, SLOW))
 s.do("workspace 1")
 s.open("super+Escape")
 for ch in "reboot":
@@ -133,17 +150,101 @@ def paste() -> bytes:
 
 def copy(data: bytes) -> None:
     subprocess.run(["wl-copy", "-t", "text/plain"], input=data, check=True)
-    until(lambda: subprocess.run("cliphist list | head -1 | cliphist decode", shell=True, capture_output=True).stdout == data, 3)
+    if not until(lambda: subprocess.run("cliphist list | head -1 | cliphist decode", shell=True, capture_output=True).stdout == data, SLOW):
+        check(f"what is copied comes into the history: {data!r}", False)
 
 
 copy(script)
 copy(b"precious")
 pick("super+v", "perl")
-check("a script from the history pastes as text", until(lambda: paste() == script, 2))
+check("a script from the history pastes as text", until(lambda: paste() == script, SLOW))
 copy(b"precious")
 pick("super+v", "perl", lambda: subprocess.run(["cliphist", "wipe"], check=True))
 check("one deleted meanwhile leaves the clipboard alone, and says so",
-      until(lambda: "That entry is gone" in said("notify"), 2) and paste() == b"precious")
+      until(lambda: "That entry is gone" in said("notify"), SLOW) and paste() == b"precious")
+# the cross at the end of a row, by mouse
+for word in (b"one", b"two", b"three"):
+    copy(word)
+s.open("super+v")
+check("the history is up", shows(name="clip", selected="three"))
+grid = s.json("layers")[PANEL]["levels"]["3"]
+box = next(x for x in grid if x["namespace"] == "digitalis-menu")
+mouse = Pointer()
+# The card is 720 wide and starts at 14 % of the height; its rows begin 77 below, each 32.
+x, y = box["w"] / 2 + 360 - 22, round(box["h"] * 0.14) + 77 + 32 + 16
+
+
+def reached() -> bool:
+    """The first move that a card sees only tells it where the pointer is, so move on."""
+    for off in (200, 100, 0):
+        mouse.move(x - off, y)
+        time.sleep(0.05)
+    return s.card()["selected"] == "two"
+
+
+check("the pointer selects its row", until(reached, SLOW))
+mouse.click(x, y)
+listed = lambda: subprocess.run(["cliphist", "list"], capture_output=True, text=True).stdout
+check("a click on the cross forgets it, copies nothing and leaves the card", until(lambda: "\ttwo\n" not in listed(), SLOW) and "\tone\n" in listed()
+      and paste() == b"three" and shows(name="clip", selected="one"))
+s.keys.press("ctrl+s")
+kept = Path.home() / ".local/state/digitalis/clipboard"
+check("Ctrl+S keeps the next one, and the card stays", until(lambda: "\tone\n" not in listed(), SLOW) and s.card()["name"] == "clip"
+      and "\tone\n" in subprocess.run(["cliphist", "list"], capture_output=True, text=True, env={**os.environ, "XDG_CACHE_HOME": str(kept)}).stdout)
+s.keys.press("Escape")
+s.modal(False)
+
+# ── and Enter pastes there and then
+typed = Path.home() / "typed"
+term = subprocess.Popen(["kitty", "sh", "-c", f"stty raw -echo; echo > {typed}; cat >> {typed}"], stderr=subprocess.DEVNULL)
+until(lambda: typed.exists() and s.json("activewindow").get("class") == "kitty", 20)
+for words in ("one", "two", "three"):
+    copy(words.encode())
+    copy(b"precious")
+    pick("super+v", words)
+    came = until(lambda w=words: typed.read_text().endswith(w), SLOW)
+    check(f"Enter pastes into the terminal: {words}" + ("" if came else f" {typed.read_text()!r} {paste()!r} {s.card()} {said('notify')[-90:]!r}"), came)
+copy(b"precious")
+s.open("super+v")
+for key in ("t", "w", "o", "shift+Return"):
+    s.keys.press(key)
+check("Shift+Enter only copies", until(lambda: paste() == b"two", SLOW) and typed.read_text().endswith("three"))
+s.modal(False)
+was = typed.read_text()
+check("the history opens once Hyprland goes on", opens_late("clip"))
+s.keys.press("Return")
+came = until(lambda: typed.read_text() == was + "one", SLOW)      # it is kept, so it comes first
+check("and Enter pastes all the same" + ("" if came else f" {typed.read_text()!r} {said('notify')[-90:]!r}"), came)
+s.modal(False)
+pick("super+.", "rocket")
+check("Enter pastes an emoji as well", until(lambda: typed.read_text().endswith("one🚀"), SLOW))
+# A password goes to the window that the history was opened over, or nowhere. So does an emoji.
+chat = Path.home() / "chat"
+later: list[subprocess.Popen] = []
+
+
+def chat_opens() -> None:
+    later.append(subprocess.Popen(["kitty", "--class", "chat", "sh", "-c", f"stty raw -echo; echo > {chat}; cat >> {chat}"], stderr=subprocess.DEVNULL))
+    until(lambda: chat.exists() and s.json("activewindow").get("class") == "chat", 20)
+
+
+for key, words, what in (("super+v", "three", "three"), ("super+.", "rocket", "🚀")):
+    before, notes = typed.read_text(), len(said("notify"))
+    pick(key, words, chat_opens)
+    # As the menu closes, Hyprland gives the focus to either of them.
+    came = until(lambda n=notes, now=before + what: "Another window has the focus now" in said("notify")[n:] or typed.read_text() == now, SLOW)
+    check(f"a window that opened over {key} gets no paste {chat.read_text()!r} {typed.read_text()!r}", came and chat.read_text() == "\n")
+    later[-1].terminate()
+    until(lambda: "chat" not in windows(), SLOW)
+    chat.unlink()
+s.do("workspace 9")
+until(lambda: s.json("activeworkspace")["id"] == 9, SLOW)
+notes = len(said("notify"))
+pick("super+v", "three")
+check("without a window, a card says how", until(lambda: "Ctrl+V pastes it" in said("notify")[notes:], SLOW))
+term.terminate()
+s.do("workspace 1")
+until(lambda: "kitty" not in windows(), SLOW)
 
 # ── GTK's inspector
 s.open("super+ ")

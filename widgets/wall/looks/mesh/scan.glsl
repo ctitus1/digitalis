@@ -60,7 +60,8 @@ void main() {
 //! pass returns screen sensor blend=over
 //! vertex
 out vec4 vCol;
-void nothing() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCol = vec4(0.0); }
+flat out vec2 vDot;
+void nothing() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCol = vec4(0.0); vDot = vec2(1.0); }
 vec3 beam(float az, float el) { return vec3(sin(az) * cos(el), sin(el), cos(az) * cos(el)); }
 void main() {
     float id = float(gl_VertexID);
@@ -133,13 +134,12 @@ void main() {
         size = big;
     }
     vCol = vec4(col * a, a);
-    gl_PointSize = size;
+    vDot = roundPoint(size);
+    gl_PointSize = pointSize(vDot);
 }
 //! fragment
 in vec4 vCol;
+flat in vec2 vDot;
 void main() {
-    vec2 c = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(c, c);
-    if (r2 > 1.0) discard;
-    outColor = vCol * smoothstep(1.0, 0.45, r2);
+    outColor = vCol * pointCover(vDot);
 }

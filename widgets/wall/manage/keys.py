@@ -9,7 +9,21 @@ import time
 from gi.repository import Gdk, GLib, Gtk
 
 from common import hypr
-from manage.base import FOOT_GAP, PEEK_MS, box, btn, clear, lbl
+from manage.base import FOOT_GAP, MEDIA, PEEK_MS, box, btn, clear, lbl
+
+
+def latin(kv: int, code: int) -> int:
+    """Return the key that a shortcut with Ctrl uses, whatever layout is on.
+
+    On a layout without Latin letters, that is the letter that the first layout with one has on the
+    same key. Hebrew has them itself, with Shift.
+    """
+    kv = Gdk.keyval_to_lower(kv)
+    if Gdk.KEY_a <= kv <= Gdk.KEY_z or not code or not Gdk.keyval_to_unicode(kv):
+        return kv
+    ok, keys, vals = Gdk.Display.get_default().map_keycode(code)
+    each = sorted(zip(keys, map(Gdk.keyval_to_lower, vals)), key=lambda x: (x[0].group, x[0].level)) if ok else ()
+    return next((v for _k, v in each if Gdk.KEY_a <= v <= Gdk.KEY_z), kv)
 
 
 def hypr_focus(take: bool = False) -> None:
@@ -53,7 +67,7 @@ class Keys:
         said = self.note_until >= time.monotonic()
         hints = [h for h, _r, _w in self.key_hints]
         kept = [c for c in self.foot_keys if c not in hints and c.get_visible()]   # UNDO's key and button
-        room = self.win_w - 28 - FOOT_GAP - nat(self.foot_tab) - sum(nat(c) for c in kept)
+        room = self.win_w - 28 - FOOT_GAP - sum(nat(c) for c in kept)
         want = wide(self.foot_note.get_text() if said else self.short_note)
         for h, rank, w in sorted(self.key_hints, key=lambda k: k[1]):
             fits = rank <= 1 or w + want <= room
@@ -73,18 +87,16 @@ class Keys:
             b.set_focus_on_click(False)
             self.foot_keys.append(b)
         # Each is a key, its word and a rank: a narrow window keeps the lowest ranks (fit_keys).
-        if self.tab == "reels":
-            pairs = (("ENTER", "PLAY", 1), ("ALT+↑ ALT+↓", "MOVE ITEM", 2), ("DEL", "REMOVE", 4), ("CTRL+Z", "UNDO", 3),
-                     ("HOLD P", "PEEK", 5), ("ESC", "CLOSE", 0))
+        if self.bare:
+            pairs = ((("CTRL+O", "ADD FILES", 2),) if self.tab != "reels" else ()) + (("HOLD P", "SEE WALLPAPER", 5), ("ESC", "CLOSE", 0))
+        elif self.tab == "reels":
+            pairs = (("ENTER", "PLAY", 1), ("ALT+↑ ALT+↓", "MOVE ITEM", 2), ("DEL", "REMOVE", 4),
+                     ("HOLD P", "SEE WALLPAPER", 5), ("ESC", "CLOSE", 0))
         elif self.tab == "scenes":
-            pairs = (("← → ↑ ↓", "PICK", 1), ("R", "ADD TO PLAYLIST", 4), ("CTRL+Z", "UNDO", 3), ("HOLD P", "PEEK", 5),
-                     ("ESC", "CLOSE", 0))
+            pairs = (("← → ↑ ↓", "PICK", 1), ("R", "ADD TO PLAYLIST", 4), ("HOLD P", "SEE WALLPAPER", 5), ("ESC", "CLOSE", 0))
         else:
-            pairs = (("↑ ↓", "PICK", 1), ("TAB", "NEXT PANE", 2), ("R", "ADD TO PLAYLIST", 4), ("CTRL+Z", "UNDO", 3),
-                     ("HOLD P", "PEEK", 5), ("ESC", "CLOSE", 0))
-        pairs += (("CTRL+TAB", "NEXT TAB", 3), ("CTRL+O", "ADD FILES", 6))
-        if self.undo_until > time.monotonic():      # UNDO is a button already
-            pairs = tuple(p for p in pairs if p[0] != "CTRL+Z")
+            pairs = (("↑ ↓", "PICK", 1), ("TAB", "NEXT PANE", 2), ("R", "ADD TO PLAYLIST", 4), ("HOLD P", "SEE WALLPAPER", 5),
+                     ("ESC", "CLOSE", 0))
         self.key_hints = []
         for k, w, rank in pairs:
             hint = box(spacing=0)
@@ -97,13 +109,7 @@ class Keys:
             self.key_hints.append((hint, rank, hint.measure(Gtk.Orientation.HORIZONTAL, -1)[1]))
         self.fit_keys()
 
-    def reel_menu_open(self) -> None:
-        """Open the menu of ADD TO PLAYLIST, and note where the keyboard was (menu_from)."""
-        f = self.win.get_focus()
-        self.menu_from = f if f is not self.reel_menu else None
-        self.reel_menu_pop.popup()
-
-    def keys_back(self, button: Gtk.Button) -> None:
+    def keys_back(self, button: Gtk.Widget) -> None:
         """After a menu closes, give the keyboard back to where it was, and to the window.
 
         GTK gives it to the menu's button. With the pointer outside the window, Hyprland gives it to
@@ -114,6 +120,8 @@ class Keys:
             if self.win is None:
                 return False
             now = self.win.get_focus()
+            if f is None and self.in_text():
+                return False                        # a letter went on to the search
             if now is None or now is button or now.is_ancestor(button) or now.get_root() is None:
                 if f is not None and f.get_root() is self.win and f.get_mapped():
                     f.grab_focus()
@@ -190,10 +198,11 @@ class Keys:
         """Focus the first control of the settings. Return False if there is none."""
         return bool(self.side.child_focus(Gtk.DirectionType.TAB_FORWARD))
 
-    def key_pressed(self, _c, kv: int, _kc: int, state) -> bool:
+    def key_pressed(self, ctrl_, kv: int, code: int, state) -> bool:
         ctrl = bool(state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
         alt = bool(state & Gdk.ModifierType.ALT_MASK)
+        letter = latin(kv, code) if ctrl else 0
         # Show where the keyboard is. GTK does it in the window's own key handler, which never sees
         # the keys that this one takes.
         if kv in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Up, Gdk.KEY_Down,
@@ -205,13 +214,16 @@ class Keys:
         if ctrl and kv in (Gdk.KEY_Page_Down, Gdk.KEY_Page_Up):
             self.step_tab(1 if kv == Gdk.KEY_Page_Down else -1)
             return True
-        if ctrl and kv in (Gdk.KEY_o, Gdk.KEY_O):
+        if letter in (Gdk.KEY_w, Gdk.KEY_q):
+            self.win.close()
+            return True
+        if letter == Gdk.KEY_o:
             self.add_files()
             return True
-        if ctrl and kv in (Gdk.KEY_f, Gdk.KEY_F):
+        if letter == Gdk.KEY_f:
             (self.fx_filter if self.pane() == "fx" else self.filter if self.tab != "reels" else self.reel_new).grab_focus()
             return True
-        if ctrl and kv in (Gdk.KEY_z, Gdk.KEY_Z) and not self.in_text():
+        if letter == Gdk.KEY_z and not shift and not self.in_text():
             self.undo()
             return True
         if kv in (Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab) and not ctrl and not alt:
@@ -244,6 +256,8 @@ class Keys:
         if kv == Gdk.KEY_F2:
             self.rename_start()
             return True
+        if kv == Gdk.KEY_Menu or shift and kv == Gdk.KEY_F10:
+            return self.menu_for(self.win.get_focus())
         if kv == Gdk.KEY_Delete:
             f = self.win.get_focus()
             if self.tab == "reels" and f is not None and (f is self.items or f.is_ancestor(self.items)):
@@ -263,7 +277,7 @@ class Keys:
                 n = len((self.reel() or {}).get("items", []))
                 self.move_item(row.idx, max(0, min(n - 1, row.idx + (-1 if kv == Gdk.KEY_Up else 1))))
             return True
-        arrows = (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Home, Gdk.KEY_End)
+        arrows = (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Up, Gdk.KEY_Down, Gdk.KEY_Home, Gdk.KEY_End, Gdk.KEY_Page_Up, Gdk.KEY_Page_Down)
         if kv in arrows and not alt and not ctrl:
             if where == "grid":
                 return self.move_sel(kv)
@@ -281,9 +295,9 @@ class Keys:
         if kv == Gdk.KEY_space and where == "grid" and self.tab != "reels":
             self.tile_entered()                     # FlowBox's own Space would unselect the tile
             return True
-        if kv in (Gdk.KEY_r, Gdk.KEY_R) and not ctrl and not alt and self.tab != "reels" and where in ("grid", "fx"):
-            if self.reel_menu is not None and self.edit is not None and self.reel_menu.get_root() is not None:
-                self.reel_menu_open()
+        if kv in (Gdk.KEY_r, Gdk.KEY_R) and not ctrl and not alt and self.tab != "reels" and where in ("grid", "fx") \
+                and self.reel_menu is not None and self.edit is not None:      # with nothing picked it's a letter
+            self.reel_menu_open(chr(Gdk.keyval_to_unicode(kv)))
             return True
         if kv in (Gdk.KEY_p, Gdk.KEY_P) and not ctrl and not alt and where in ("grid", "fx", "page", ""):
             # Held, P shows the wallpaper through the window. Tapped, it is typed into the filter.
@@ -291,6 +305,9 @@ class Keys:
                 self.peek_timer = GLib.timeout_add(250, self._peek)
             return True
         if not ctrl and not alt and where in ("grid", "fx", "page"):
+            if ctrl_ is not None and ((Gdk.keyval_name(kv) or "").startswith("dead_") or kv == Gdk.KEY_Multi_key):
+                self.type_into_filter("")           # an accent: the field joins it to the next key
+                return ctrl_.forward(self.win.get_focus())
             ch = Gdk.keyval_to_unicode(kv)
             if ch and chr(ch).isprintable() and not chr(ch).isspace():
                 self.type_into_filter(chr(ch))
@@ -311,11 +328,12 @@ class Keys:
         cur = next((i for i, c in enumerate(kids) if c is f), None)
         if cur is None:
             cur = next((i for i, c in enumerate(kids) if c.get_child().key == self.sel.get(self.tab)), None)
-        ys = []
-        for c in kids:
-            ok, b = c.compute_bounds(fb)
-            ys.append(round(b.get_y()) if ok else 0)
-        cols = max(1, sum(1 for y in ys if y == ys[0]))
+
+        def bounds(c):
+            return c.compute_bounds(fb)[1]
+        top = bounds(kids[0])
+        cols = 1 if self.tab in MEDIA else max(1, sum(1 for c in kids if round(bounds(c).get_y()) == round(top.get_y())))
+        page = cols * max(1, int(self.lists[self.tab].get_vadjustment().get_page_size() // max(1, top.get_height())))
         if cols == 1 and kv == Gdk.KEY_Right:       # a list: right goes to the pane beside it
             return self.tab_key(False)
         if cols == 1 and kv == Gdk.KEY_Left:
@@ -324,7 +342,7 @@ class Keys:
             n = 0
         else:
             n = {Gdk.KEY_Left: cur - 1, Gdk.KEY_Right: cur + 1, Gdk.KEY_Up: cur - cols, Gdk.KEY_Down: cur + cols,
-                 Gdk.KEY_Home: 0, Gdk.KEY_End: len(kids) - 1}[kv]
+                 Gdk.KEY_Page_Up: cur - page, Gdk.KEY_Page_Down: cur + page, Gdk.KEY_Home: 0, Gdk.KEY_End: len(kids) - 1}[kv]
             n = max(0, min(len(kids) - 1, n))
         kids[n].grab_focus()
         key = kids[n].get_child().key
@@ -338,7 +356,8 @@ class Keys:
         else:
             w = self.fx_filter if self.pane() == "fx" else self.filter
         w.grab_focus()
-        w.set_text(w.get_text() + ch)
+        if ch:
+            w.set_text(w.get_text() + ch)
         w.set_position(-1)
 
     def key_released(self, _c, kv: int, _kc: int, _state) -> None:
@@ -383,7 +402,12 @@ class Keys:
         self.peek_tick = self.win.add_tick_callback(step)
 
     def focus_grid(self) -> bool:
-        if self.win is None:
+        """Give the tiles or the playlists the keyboard. Not while a name is being typed.
+
+        This often runs a moment after what asked for it, and F2 may have come first. The letters
+        would then go to the list, as shortcuts.
+        """
+        if self.win is None or self.rename_back is not None:
             return False
         if self.tab == "reels":
             self.reel_list.grab_focus()

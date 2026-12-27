@@ -1,6 +1,7 @@
+# long, covers: widgets/zones/ config/hypr/ widgets/common/hypr.py
 """A floating window that is asked for less than its app allows stays where it is, on a Hyprland of its own (nest.py).
 
-By an edge or corner drag, by the keys and by a snap. Hyprland moved it by half of what was missing. About 5 s; skipped
+By an edge or corner drag, by the keys and by a snap. Hyprland moved it by half of what was missing. Skipped
 where it can't run.
 """
 import os
@@ -48,29 +49,34 @@ def main() -> None:
             drag = threading.Thread(target=tiles.drag_float,
                                     args=((x, y), {"w": n.ask("activewindow"), "sides": sides}, lambda up=down: not up.is_set()))
             drag.start()
-            off = 0
+            seen = [True]
+            in_place = lambda still=still: all(abs(win()[k] - first[k]) <= 1 for k in still or ())  # noqa: E731
             for i in range(1, 25):
                 n.dispatch(f"movecursor {x + way[0] * 30 * i} {y + way[1] * 20 * i}")
                 time.sleep(0.03)
-                now = win()
-                off += any(abs(now[k] - first[k]) > 1 for k in still or ())
+                seen.append(in_place())
+            # It leaves its place once, to find the smallest size, and is back before the button is let go.
+            assert n.wait(in_place, 5), f"{sides}: out of its place at the end: {win()}"
+            left = sum(a and not b for a, b in zip(seen, seen[1:]))
+            assert left <= 1, f"{sides}: the window left its place {left} times: {seen}"
             down.set()
             drag.join(5)
             time.sleep(0.1)
             assert win() == end, (sides, win(), end)
-            assert off <= 2, f"{sides}: the window left its place in {off} of 24 looks"      # the one that finds the smallest size
 
         reset()                                             # the keys: 40 px less each time
         for _ in range(12):
             n.raw("dispatch event digitalis:resize -40 0")
             time.sleep(0.1)
-        assert n.wait(lambda: win() == (500, 300, W, 600), 1.5), win()
+        # The width stops at the eighth. They are handled in turn, so the height says when all are, and none meets the next window.
+        n.raw("dispatch event digitalis:resize 0 -40")
+        assert n.wait(lambda: win() == (500, 300, W, 560), 10), win()
 
         # a snap to less than its smallest size, at the left and at the right of the screen
         for rect, end in (((20, 60, 300, 700), (20, 60, W, 700)), ((1728, 60, 300, 700), (2028 - W, 60, W, 700))):
             reset()
             place.float_to(address, rect)
-            assert n.wait(lambda end=end: win() == end, 1), (win(), end)
+            assert n.wait(lambda end=end: win() == end, 5), (win(), end)
 
         reset()
         place.float_to(address, (20, 60, 700, 500))

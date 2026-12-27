@@ -15,20 +15,21 @@
 
 // Ambient occlusion from the G-buffer alone, at half size. Eight taps on a spiral, turned by blue
 // noise, ask how far a neighbouring point rises above this one's tangent plane (the "Alchemy"
-// estimator). The screen pass reads it smoothed. Its tones are the key light and the sky's fill
-// times the occlusion, in flat steps (0: smooth). Music: the rim at each height has that band's
-// strength, bass at the feet, and a kick sends a bar of light across the model.
+// estimator). The screen pass takes the mean of nine around a pixel, without those at another
+// depth. Its tones are the key light and the sky's fill times the occlusion, in flat steps (0:
+// smooth). Music: the rim at each height has that band's strength, bass at the feet, and a kick
+// sends a bar of light across the model.
 
 #ifdef FRAGMENT
 // A pixel's point in view space, from its linear depth.
 vec3 viewPos(vec2 uv, float z) { return vec3((uv * 2.0 - 1.0) * z / vec2(uProj[0][0], uProj[1][1]), -z); }
 #endif
 
-//! pass ao half
+//! pass ao half float
 void main() {
     vec2 uv = gl_FragCoord.xy / uRes;
     vec4 g = texture(uGbuf, uv);
-    if (g.w <= 0.0) { outColor = vec4(1.0); return; }
+    if (g.w <= 0.0) { outColor = vec4(1.0, 0.0, 0.0, 1.0); return; }
     vec3 p = viewPos(uv, g.w);
     // The spiral's radius: a seventh of the model's, as seen at this depth.
     vec2 rad = 0.14 * vec2(uProj[0][0], uProj[1][1]) * 0.5 / g.w;
@@ -44,7 +45,7 @@ void main() {
         float d2 = dot(v, v);
         occ += max(dot(g.xyz, v) - 0.004 * g.w, 0.0) / (d2 + 0.0004) * step(d2, 0.05);
     }
-    outColor = vec4(clamp(1.0 - occ * 0.045, 0.0, 1.0));
+    outColor = vec4(clamp(1.0 - occ * 0.045, 0.0, 1.0), g.w, 0.0, 1.0);
 }
 
 //! pass show screen
@@ -56,7 +57,17 @@ void main() {
         col = mix(stage(uv, uP_react), uN6, fringe(uv));
     } else {
         vec4 a = texture(uGaux, uv);
-        float ao = mix(1.0, texture(uPass_ao, uv).r, min(uP_ao, 1.0));
+        // Eight samples a pixel leave a grain. The blue noise under them is even over a few texels,
+        // so their mean has none.
+        vec2 sum = vec2(1e-4);
+        for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+                vec2 s = texture(uPass_ao, uv + vec2(float(i), float(j)) * 3.0 / uScreen).rg;
+                sum += vec2(s.r, 1.0) * smoothstep(0.03, 0.01, abs(s.g / g.w - 1.0));
+            }
+        }
+        float ao = sum.y > 0.5 ? sum.x / sum.y : texture(uPass_ao, uv).r;
+        ao = mix(1.0, ao, min(uP_ao, 1.0));
         ao = pow(ao, 1.0 + max(uP_ao - 1.0, 0.0) * 2.0);
         vec3 nw = transpose(mat3(uView)) * g.xyz;
         float hemi = 0.5 + 0.5 * nw.y;

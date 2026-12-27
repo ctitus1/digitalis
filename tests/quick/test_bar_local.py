@@ -70,6 +70,9 @@ def test_follows_and_goes() -> None:
         with f.open("a") as w:
             w.write('not json\n{"alt": "A", "text": "2"}\n')
         assert json.loads(p.stdout.readline())["text"] == "2"
+        with f.open("a") as w:                       # a line break goes, the n of a folder stays
+            w.write(json.dumps({"alt": "A", "text": "C:\\new\nline"}) + "\n")
+        assert json.loads(p.stdout.readline())["text"] == "C:\\new line"
         assert tails()
     finally:
         p.kill()
@@ -110,6 +113,12 @@ def test_it_gives_way() -> None:
         say(*out)
         said.append(subprocess.run([script, "once", "echo 'a  b' | cat"], capture_output=True, text=True).stdout)
     assert said == ["a  b\n", ""], said
+    say()
+    long = subprocess.run([script, "once", "printf '%s' '" + "é" * 60 + "'; exit 3"], capture_output=True, text=True)
+    assert (long.stdout, long.returncode) == ("é" * 40 + "…\n", 3), long
+    plain = json.dumps({"text": "m" * 60, "class": "warn"})
+    said = json.loads(subprocess.run([script, "once", f"echo '{plain}'"], capture_output=True, text=True).stdout)
+    assert said == {"text": "m" * 40 + "…", "class": "warn"}, said
     say()
     p = subprocess.Popen([script, "stream", "echo 'a  b'; exec sleep 20"], stdout=subprocess.PIPE, text=True)
     try:

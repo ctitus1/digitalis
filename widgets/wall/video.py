@@ -214,6 +214,8 @@ HELD_END = 60.0                 # seconds a held clip keeps its decoder
 # A decoder that crashed (SIGILL, ABRT, BUS, FPE or SEGV, and 128 + n from inside bwrap). It didn't
 # give up on the clip and wasn't killed.
 CRASHED = re.compile(r"exited \((?:-(?:4|6|7|8|11)|13[2456]|139)\)")
+# Killed from outside, as the kernel does when memory runs out. bwrap says 137 for its command.
+KILLED = re.compile(r"exited \((-9|137)\)")
 FAILS = (2, 30.0)               # this many failures in so many seconds end the feed
 START_MAX = 15.0                # seconds to a first frame; the helper gives up at 10
 F_SETPIPE_SZ = 1031
@@ -1132,18 +1134,20 @@ class VideoSource:
     def _lost(self, s) -> bool:
         """Count a decoder that died. Return whether it is one too many (FAILS), to end the feed.
 
-        It isn't if another backend can take over. That is tried at once if no frame came. It is
+        It isn't if another backend can take over. That is tried at once if no frame came, unless it
+        was killed, which says nothing about the backend: the clip would stay on the CPU. It is
         tried at the second failure for zero copy, and for a crashed driver, which isn't the clip's
         fault.
         """
-        if not s.has_frame() and self._next_backend(s, s.dead):
+        if not s.has_frame() and not KILLED.search(s.dead) and self._next_backend(s, s.dead):
             return False
         now = time.monotonic()
         self.fails = [t for t in self.fails if now - t < FAILS[1]] + [now]
         if len(self.fails) < FAILS[0]:
             log(f"feed {self.name}: {s.dead}: starting it again")
             return False
-        return not ((getattr(s, "zero_copy", False) or CRASHED.search(s.dead)) and self._next_backend(s, s.dead))
+        other = getattr(s, "zero_copy", False) or CRASHED.search(s.dead) or not s.has_frame()
+        return not (other and self._next_backend(s, s.dead))
 
     def _next_backend(self, s, why: str) -> bool:
         """Move this clip from gst-va to ffmpeg, or from the GPU to the CPU. False if none is left.

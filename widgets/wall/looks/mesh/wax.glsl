@@ -3,7 +3,7 @@
 //! about "Wax with a light inside, brightest where it's thin."
 //! sources mesh
 //! needs gbuffer
-//! scale 0.75
+//! scale 1.0
 //! motion always
 //! lod 1                    // the back faces from LOD1 (mesh.py skin_lod): thickness needs no detail
 //! cost medium
@@ -14,13 +14,13 @@
 //! param gloss   float 0.0 1.0 0.5  "Gloss"
 //! param react   float 0.0 1.0 0.6  "Music"
 
-// The thickness is measured: the back faces are drawn into a half-size depth, and the wax is what
+// The thickness is measured: the back faces are drawn into a depth of their own, and the wax is what
 // lies between that and the G-buffer's front depth. Light inside the model leaves it by Beer's law,
 // exp(-thickness x density): an ear glows in the head colour, a limb in the accent, the body hardly
 // at all. In silence the lamp breathes and a slow pulse climbs the model. Music: the lamp follows
 // the bass, and a kick is a pulse from the floor to the top.
 
-//! pass back half mesh depth float clear
+//! pass back work mesh depth float clear
 //! vertex
 layout(location = 0) in vec3 aPos;
 out float vZ;
@@ -54,7 +54,7 @@ void main() {
         }
     } else {
         vec4 a = texture(uGaux, uv);
-        // The half-size depth is read smoothed. r / g is the mean of the texels that have a back
+        // The depth is read smoothed. r / g is the mean of the texels that have a back
         // face, so the model's edge doesn't seem thin. Where there is none, in an open mesh, the
         // wax counts as thick.
         vec2 bk = texture(uPass_back, uv).rg;
@@ -63,7 +63,7 @@ void main() {
         // thickness is taken along the normal: thin parts glow, outlines don't.
         thick /= max(1.0 - a.g, 0.18);
         // None where the surface turns away. Every silhouette is thin at its edge, and its
-        // half-size back depth is a blend there: the outline would glow in a ragged fringe that
+        // back depth is a blend there: the outline would glow in a ragged fringe that
         // crawls as the model turns.
         vec2 o = outline(uv, g, 5.0 * uPx);
         float through = exp(-thick * uP_density) * (1.0 - smoothstep(0.7, 0.92, a.g)) * (1.0 - o.y);

@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -192,9 +193,9 @@ def main() -> int:
     check("every recipe has a proof", set(found) == set(PROOFS) == set(TESTS), f"{set(found) ^ set(PROOFS)}")
     body = PAGE.read_text().partition("## How the recipes")[0]
     check("every block says which file it is for", len(re.findall(r"^```(diff|python|glsl|sh)$", body, re.M)) - 1 == sum(map(len, found.values())))
-    for title, blocks in found.items():
-        if title in PROOFS and (not only or any(w in title for w in only)):
-            recipe(title, blocks)
+    todo = [(title, blocks) for title, blocks in found.items() if title in PROOFS and (not only or any(w in title for w in only))]
+    with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 4) // 4))) as pool:         # each has a copy of its own
+        list(pool.map(lambda one: recipe(*one), todo))
     print(f"{len(failed)} failed" if failed else "recipes: ok")
     return bool(failed)
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import errno
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -49,7 +50,23 @@ def launch(*cmd: str) -> None:
 
 def notify(title: str, body: str = "", icon: str = "", tag: str = "digitalis-snap", urgency: str = "normal") -> None:
     launch("notify-send", "-a", SUBJECT, "-u", urgency, "-h", "string:desktop-entry:digitalis", "-h", f"string:x-canonical-private-synchronous:{tag}",
-           *(["-i", icon] if icon else []), title, body)
+           *(["-i", icon] if icon else []), "--", title, body)
+
+
+def clear_cards() -> None:
+    """Take capture's own cards off the screen, so that the next picture doesn't have them in it.
+
+    Blocks until they have faded, 0.2 s, but only if there was one. Cards of other programs stay.
+    """
+    try:
+        said = subprocess.run(["makoctl", "list"], capture_output=True, text=True, timeout=1, env=_env.child_env()).stdout
+        ours = re.findall(rf"^Notification (\d+):.*\n(?:  .*\n)*?  App name: {SUBJECT}$", said, re.M)
+        for n in ours:
+            subprocess.run(["makoctl", "dismiss", "-n", n], timeout=1, env=_env.child_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if ours:
+            time.sleep(0.2)                     # fadeLayersOut in hyprland.conf, and a frame
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 class Line(threading.Thread):
@@ -77,7 +94,10 @@ class Line(threading.Thread):
             del fn, args                         # don't keep a screen's pixels until the next job
 
 
-def notify_open(title: str, body: str, icon: str, path: Path, tag: str) -> None:
+CARD_PX = 256              # of the picture on a card. mako draws 40, or what one sets
+
+
+def notify_open(title: str, body: str, icon, path: Path, tag: str) -> None:
     """Show a notification that opens the file on a left click, and act on the click.
 
     Blocks until the notification closes, so call it on a worker thread. The actions of
@@ -100,6 +120,7 @@ def stamp(folder: Path, ext: str) -> Path:
     other.
     """
     folder.mkdir(parents=True, exist_ok=True)
+    time.tzset()                                     # the time zone can change after login
     base = time.strftime("digitalis-%Y%m%d-%H%M%S")
     n = 1
     while True:
@@ -141,45 +162,56 @@ def crop(pix: bytes, stride: int, x: int, y: int, w: int, h: int) -> bytes:
     return b"".join(mv[(y + r) * stride + x * 3:(y + r) * stride + (x + w) * 3] for r in range(h))
 
 
-def save_shot(wanted, pix: bytes, pw: int, x: int, y: int, w: int, h: int) -> None:
+def save_shot(wanted, pix: bytes, pw: int, x: int, y: int, w: int, h: int, draw=None, keep: bool = True) -> None:
     """Crop a picture of a screen, save it as a PNG, copy it and show a notification.
 
     wanted() is asked right before the file is written: see Snap.wanted().
 
     Args:
         pix: The screen's pixels, packed RGB, `pw` pixels wide.
+        draw: Puts the marks on the cropped picture: draw(data, w, h, x, y) returns it anew.
+        keep: False only copies it.
     """
-    out = None
+    out = png = None
     try:
         data = crop(pix, pw * 3, x, y, w, h)
+        if draw:
+            data = draw(data, w, h, x, y)
         pb = GdkPixbuf.Pixbuf.new_from_bytes(GLib.Bytes.new(data), GdkPixbuf.Colorspace.RGB, False, 8, w, h, w * 3)
         png = pb.save_to_bufferv("png", ["compression"], ["3"])[1]
         if not wanted():
+            return
+        if not keep:
+            missed = to_clipboard(png)
+            notify(*(("The screenshot wasn't copied", missed) if missed else
+                     ("Screenshot copied", f"{w}\u202f×\u202f{h}. No file was saved.")), tag="digitalis-shot")
             return
         out = stamp(SHOTS, "png")
         out.write_bytes(png)
     except (GLib.Error, OSError, ValueError) as e:
         print(f"snap: saving the screenshot: {e!r}", file=sys.stderr, flush=True)
         unlink(out)
-        notify("The screenshot wasn't saved", why_not(e, SHOTS), urgency="critical")
+        copied = png is not None and not to_clipboard(png)      # so that it isn't lost
+        notify("Screenshot copied, not saved" if copied else "The screenshot wasn't saved", why_not(e, SHOTS), urgency="critical")
         return
+    missed = to_clipboard(png)
+    by = min(1.0, CARD_PX / max(w, h))
+    small = pb.scale_simple(max(1, round(w * by)), max(1, round(h * by)), GdkPixbuf.InterpType.BILINEAR)
     del data, pb, png
-    missed = to_clipboard(out)
-    said = (("Screenshot saved, not copied", f"{short(out.name)}\n{missed}") if missed else
+    said = (("Screenshot saved, not copied", f"{short(out.name)}\n{missed} Click to open it.") if missed else
             ("Screenshot saved and copied", f"{w}\u202f×\u202f{h}. Click to open it."))
     # The notification blocks until it closes. On a thread of its own, this job ends and frees the
     # screen's pixels.
-    threading.Thread(target=notify_open, args=(*said, str(out), out, "digitalis-shot"), daemon=True).start()
+    threading.Thread(target=notify_open, args=(*said, small, out, "digitalis-shot"), daemon=True).start()
 
 
-def to_clipboard(png: Path) -> str:
+def to_clipboard(png: bytes) -> str:
     """Copy a PNG with wl-copy. Return "", or the reason for the user if that failed."""
     if not shutil.which("wl-copy"):
         return "wl-clipboard isn't installed."
     try:
-        with open(png, "rb") as fh:
-            subprocess.run(["wl-copy", "--type", "image/png"], stdin=fh, timeout=5, env=_env.child_env(), check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["wl-copy", "--type", "image/png"], input=png, timeout=5, env=_env.child_env(), check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return ""
     except (OSError, subprocess.SubprocessError):
-        return "The clipboard didn't take it. Click to open it."
+        return "The clipboard didn't take it."

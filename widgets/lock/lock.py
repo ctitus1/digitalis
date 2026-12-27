@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """digitalis-lock: the lock screen, which looks like the login screen (boot/gdm).
 
 It locks through ext-session-lock-v1 (Gtk4SessionLock), with a window on every screen. The
@@ -30,6 +30,7 @@ import os
 import pwd
 import queue
 import random
+import subprocess
 import sys
 import threading
 import time
@@ -42,13 +43,17 @@ from common import env as _env
 
 _env.preload_layer_shell()
 
+# GTK's own input method. The one for Wayland leaves dead keys to the compositor's, and without one
+# they do nothing: the é of a password became e.
+os.environ["GTK_IM_MODULE"] = "simple"
+
 import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 gi.require_version("Gsk", "4.0")
-from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 try:
     gi.require_version("Gtk4SessionLock", "1.0")
@@ -59,17 +64,22 @@ except (ValueError, ImportError):
 import cairo  # noqa: E402
 
 from common import charge  # noqa: E402
+from common import dark
 from common import hw  # noqa: E402
 from common import labels  # noqa: E402
 from common import paste  # drops a paste that comes late
+from common.paint import rect, rgba  # noqa: E402
 from common import sleeping  # shared with `digitalis sleep`
 from common.sleeping import SLEPT_S, slept  # noqa: E402
+from common.which_layout import Layout  # noqa: E402
 
 # The size that the rain's strips are drawn for, in device pixels.
 REF_W, REF_H = 2560, 1600
-WRONG = "Sorry, that didn’t work. Please try again."      # the login screen's words
-SLOW = "The password check didn't finish. Please try again."
+WRONG = "Password not accepted. Try again."          # the same words in widgets/auth
+REFUSED = "Answer not accepted. Try again."          # for a question after the password, such as a one-time code
+SLOW = "The password check didn't finish. Try again."
 EXIT_UNLOCKED, EXIT_BROKEN, EXIT_NOT_LOCKED, EXIT_TAKEN = 0, 1, 2, 3      # see the top
+TRIES = "DIGITALIS_LOCK_TRIES"                       # how often connect() has started it again
 PAM_WATCHDOG_S = 30                # PAM silent this long: end the attempt (fprintd waits 10)
 PAM_WATCHDOG_MAX_S = 600           # that time doubles after each silence, up to this
 SLEEP_WAIT_S = 40                  # wait this long for an announced sleep (logind allows 30)
@@ -94,15 +104,9 @@ def log(*a) -> None:
         os.write(2, " ".join(("digitalis-lock:", *map(str, a), "\n")).encode(errors="replace"))
 
 
-def rect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
-    return Graphene.Rect().init(x, y, w, h)
-
-
-def rgba(hexs: str, a: float = 1.0) -> Gdk.RGBA:
-    c = Gdk.RGBA()
-    c.parse(hexs)
-    c.alpha = a
-    return c
+def animated() -> bool:
+    """Return whether the user wants motion ("Reduce motion" in GNOME's accessibility settings)."""
+    return Gtk.Settings.get_default().get_property("gtk-enable-animations")
 
 
 def pam_service() -> str:
@@ -287,6 +291,7 @@ class Talk:
         self.answers: queue.SimpleQueue = queue.SimpleQueue()
         # Only the main loop uses these:
         self.question: tuple[str, bool] | None = None    # (prompt, echo) while PAM waits for an answer
+        self.more = False                        # PAM asked something after the password
         self.given()
         # PAM took the password. It opens the session unless the machine goes to sleep.
         self.right = False
@@ -518,7 +523,7 @@ class Art:
 class Backdrop(Gtk.Widget):
     """The falling rain of the login screen: the backdrop, and a strip for each stream.
 
-    The frame clock steps it, so it stops while its screen is off.
+    The frame clock steps it, from run(True) to run(False). Without animations it stands still.
     """
 
     def __init__(self, art: Art):
@@ -530,8 +535,15 @@ class Backdrop(Gtk.Widget):
         self.steps = 0
         bg = (art.rain or {}).get("bg") or (art.theme or {}).get("colors", {}).get("bg", "#171514")
         self.bg_color = rgba(bg)
-        if art.rain and art.strips:
-            self.add_tick_callback(self.on_tick)
+        self.ticks = 0
+        self.run(True)
+
+    def run(self, on: bool) -> None:
+        if on and not self.ticks and self.art.rain and self.art.strips and animated():
+            self.ticks = self.add_tick_callback(self.on_tick)
+        elif not on and self.ticks:
+            self.remove_tick_callback(self.ticks)
+            self.ticks = 0
 
     def _layout(self, w: int, h: int) -> None:
         d = self.art.rain
@@ -549,8 +561,6 @@ class Backdrop(Gtk.Widget):
             self._layout(w, h)
 
     def on_tick(self, _w, clock) -> bool:
-        if not self.art.rain:
-            return False
         w, h = self.get_width(), self.get_height()
         if w <= 0 or h <= 0:
             return True
@@ -837,6 +847,11 @@ entry.pw:disabled {{ color: {c['muted']}; border-color: {c['border']}; }}
 entry.pw > image.caps-lock-indicator {{ -gtk-icon-size: 1px; margin: 0; opacity: 0; }}
 .msg {{ font-family: "{ui}"; font-size: 11pt; color: {c['fg_dim']}; }}
 .msg.error {{ color: {c['error']}; }}
+button.layout {{
+  background: none; border: none; box-shadow: none; outline: none; min-height: 0; min-width: 0; padding: 2px 8px; border-radius: 3px;
+  font-family: "{ui}"; font-weight: 400; font-size: 11pt; color: {c['fg_dim']};
+}}
+button.layout:hover {{ background: {c['surface']}; color: {c['fg']}; }}
 .caps {{ font-family: "{ui}"; font-size: 11pt; color: {c['warn']}; }}
 """
 
@@ -846,6 +861,18 @@ def user_name() -> tuple[str, str]:
     pw = pwd.getpwuid(os.getuid())
     real = (pw.pw_gecos or "").split(",")[0].strip()
     return pw.pw_name, real or pw.pw_name
+
+
+def no_password() -> bool:
+    """Return whether the account has no password, as a child's may. PAM then takes an empty one.
+
+    For others, Enter in the empty field asks nothing: it would count as a wrong password.
+    """
+    try:
+        said = subprocess.run(["passwd", "--status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return said.split()[1:2] == ["NP"]
 
 
 def photo() -> Gdk.Texture | None:
@@ -893,6 +920,7 @@ class Screen:
         self.msg = Gtk.Label()
         self.msg.add_css_class("msg")
         self.msg.set_wrap(True)
+        self.msg.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.msg.set_max_width_chars(40)
         self.msg.set_justify(Gtk.Justification.CENTER)
         self.caps = Gtk.Label(label="Caps Lock is on")
@@ -900,12 +928,14 @@ class Screen:
         self.lines.append(self.msg)
         self.lines.append(self.caps)
         self.caps_on = False
+        self.layout = Layout(self.show_caps)
         self.clock = Gtk.Label()
         self.clock.add_css_class("reading")
         self.status = Gtk.Label()
         self.status.add_css_class("reading")
         self.charger = charge.Mark(16)
         self.shake_id = 0
+        self.rain: Backdrop | None = None
         if plain:
             self._plain()
         else:
@@ -914,7 +944,6 @@ class Screen:
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.on_key)
-        keys.connect("key-released", lambda *_: self.sync_caps())
         win.add_controller(keys)
         # The screens share the buffer, but each has its own caret, which starts at 0. Move it to
         # the end, or typing goes on in front of what was typed on the other screen.
@@ -975,21 +1004,26 @@ class Screen:
             img.set_vexpand(True)
         av.append(img)
         user.append(av)
-        name = Gtk.Label(label=app.real_name)
-        name.add_css_class("name")
-        user.append(name)
+        user.append(self.name())
         panel.append(user)
         panel.append(self.entry)
+        panel.append(self.layout)
         panel.append(self.lines)
+        self.rain = Backdrop(app.art)
         logo = app.art.logo                              # drawn at twice the size
         plate = Pic(logo, logo.get_width() / 2, logo.get_height() / 2) if logo is not None else None
-        self.win.set_child(Stage(Framed(panel, app.art), self.extra, Backdrop(app.art), bar, plate, app.plate_bottom))
+        self.win.set_child(Stage(Framed(panel, app.art), self.extra, self.rain, bar, plate, app.plate_bottom))
+
+    def name(self) -> Gtk.Label:
+        """Return the user's name. A long one takes two lines, and the panel keeps its width."""
+        n = Gtk.Label(label=self.app.real_name, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=2, ellipsize=Pango.EllipsizeMode.END,
+                      max_width_chars=24, justify=Gtk.Justification.CENTER)
+        n.add_css_class("name")
+        return n
 
     def _plain(self) -> None:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        name = Gtk.Label(label=self.app.real_name)
-        name.add_css_class("name")
-        for w in (self.clock, name, self.entry, self.lines):
+        for w in (self.clock, self.name(), self.entry, self.layout, self.lines):
             box.append(w)
         self.win.set_child(Stage(box, self.extra))
 
@@ -1000,9 +1034,10 @@ class Screen:
 
     def on_key(self, c, keyval, _code, mods) -> bool:
         self.app.awake()                             # first: what is in the field may be void
-        self.sync_caps()
         # The compositor runs no shortcuts while locked. Without this, Super+L would type an "l".
         if mods & Gdk.ModifierType.SUPER_MASK:
+            if keyval == Gdk.KEY_space:              # GNOME's key for it, also on its lock screen
+                self.layout.next()
             return True
         if keyval == Gdk.KEY_Escape:
             self.app.escape()
@@ -1018,13 +1053,9 @@ class Screen:
         f = self.win.get_focus()
         return f is not None and (f is self.entry or f.is_ancestor(self.entry))
 
-    def sync_caps(self) -> None:
-        seat = self.win.get_display().get_default_seat()
-        kb = seat.get_keyboard() if seat else None
-        on = bool(kb and kb.get_caps_lock_state())
-        if on != self.caps_on:
-            self.caps_on = on
-            self.show_lines()
+    def show_caps(self, on: bool) -> None:
+        self.caps_on = on
+        self.show_lines()
 
     def message(self, _text: str) -> None:
         self.show_lines()
@@ -1072,6 +1103,8 @@ class Screen:
 
         Stepped by the frame clock: a 16 ms timer would move it unevenly at 240 Hz.
         """
+        if not animated():
+            return                                   # the message says it
         if self.shake_id:
             self.entry.remove_tick_callback(self.shake_id)
         start = [None]
@@ -1116,6 +1149,7 @@ class Lock(Gtk.Application):
         # lock() was called. A failure from here on may leave the session locked.
         self.asked = False
         self.locked = False
+        self.dark: frozenset[str] = frozenset()      # the names of the screens that are off
         self.instance = None
         self.built = False
         self.logind: Logind | None = None
@@ -1206,13 +1240,19 @@ class Lock(Gtk.Application):
             except Exception:  # noqa: BLE001  without a surface, Hyprland shows its own
                 log(f"lock screen for a monitor failed{' (plain)' if plain else ''}:\n" + traceback.format_exc())
                 continue
+            sc.win.connect_after("realize", self.still_there, monitor)
             try:
                 inst.assign_window_to_monitor(sc.win, monitor)
             except Exception:  # noqa: BLE001
                 log("could not put the lock screen on a monitor:\n" + traceback.format_exc())
                 sc.win.destroy()
                 break
+            if not monitor.is_valid():               # drop() came before there was anything to forget
+                sc.win.destroy()
+                return
             self.screens.append(sc)
+            self.darken(self.dark)
+            log(f"lock screen on {monitor.get_connector()}")
             self.tick()
             GLib.idle_add(lambda sc=sc: (sc.busy(self.busy_now()), False)[1])     # focus the field, once shown
             return
@@ -1220,6 +1260,30 @@ class Lock(Gtk.Application):
         # starts the next lock screen.
         if not self.screens:
             self.finish(EXIT_BROKEN)
+
+    def darken(self, names: frozenset[str]) -> bool:
+        """Let it rain on the screens that are on, and not on these."""
+        self.dark = names
+        for sc in self.screens:
+            if sc.rain is not None and sc.monitor is not None:
+                sc.rain.run(sc.monitor.get_connector() not in names)
+        return False
+
+    def still_there(self, win: Gtk.Window, monitor: Gdk.Monitor) -> None:
+        """Hide the window before it is mapped if its monitor went while the window was made.
+
+        WORKAROUND(hyprland 0.53): a lock surface for a monitor that is gone crashes Hyprland. Making
+        the window takes up to half a second, so hear of what happened in that time first. One that
+        goes in the last instant still crashes it.
+        """
+        for _ in range(20):
+            asked = time.monotonic()
+            win.get_display().sync()                 # another monitor may come meanwhile, and take its time
+            if not monitor.is_valid() or time.monotonic() - asked < 0.02:
+                break
+        if not monitor.is_valid():
+            log("a monitor went before it had its lock screen")
+            win.set_visible(False)
 
     def drop(self, sc: Screen) -> None:
         """Forget a screen whose window or monitor is gone, also a DisplayPort one that sleeps."""
@@ -1238,6 +1302,7 @@ class Lock(Gtk.Application):
             self.beat()
             GLib.timeout_add_seconds(1, self.beat)
         log("locked")
+        dark.follow(lambda names: GLib.idle_add(self.darken, names))
         if self.logind:
             self.logind.set(True)
 
@@ -1456,7 +1521,7 @@ class Lock(Gtk.Application):
         text = sc.entry.get_text()
         self.clear()
         talk = self.talk
-        if text and talk is None:
+        if talk is None and (text or no_password()):
             self.dots = len(text)
             self.begin(sc, self.secret(text))
         elif talk is not None and talk.question is not None:
@@ -1517,10 +1582,10 @@ class Lock(Gtk.Application):
             return False
         self.talk = None
         self.settle()
-        # Show PAM's last lines, such as faillock's "the account is locked". Without any, the login
-        # screen's words.
+        # Show PAM's last lines, such as faillock's "the account is locked". Without any, say
+        # what was refused.
         lines = list(dict.fromkeys(said))[-3:]
-        self.say("\n".join(lines) if lines else WRONG, bad=True)
+        self.say("\n".join(lines) if lines else REFUSED if talk.more else WRONG, bad=True)
         if self.typed_on is not None:
             self.typed_on.shake()
         return False
@@ -1535,7 +1600,7 @@ class Lock(Gtk.Application):
     def pam_asks(self, talk: Talk, prompt: str, echo: bool) -> bool:
         self.awake()
         if talk is self.talk:
-            talk.question = (prompt, echo)
+            talk.question, talk.more = (prompt, echo), True
             self.set_timer(PAM_ASK_S)                # waits for the user, not for PAM
             for s in self.screens:
                 s.ask(prompt, echo)
@@ -1558,7 +1623,22 @@ def caps(text: str, family: str) -> str:
             f"{GLib.markup_escape_text(text)}</span>")
 
 
+def connect() -> None:
+    """Start this program again if it has no connection to Hyprland, up to 5 times.
+
+    While a monitor comes and goes, Hyprland may close the connection of a program that asks about
+    it too late. GTK connects only once, at its import.
+    """
+    n = int(os.environ.get(TRIES, "0"))
+    if Gdk.Display.get_default() is None and n < 5:
+        log("no connection to Hyprland: once more")
+        time.sleep(0.2)
+        os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, TRIES: str(n + 1)})
+    os.environ.pop(TRIES, None)
+
+
 def main() -> int:
+    connect()
     args = sys.argv[1:]
     art = None
     if "--art" in args:

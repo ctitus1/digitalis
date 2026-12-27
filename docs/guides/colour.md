@@ -71,7 +71,7 @@ A screen effect is a shader over the whole desktop, windows and all. `Super+X` g
 | **CRT** | Curved glass, scanlines and a shadow mask. | `crt` |
 | **Bloom** | Bright things glow. The gentlest of the four. | `phosphor` |
 | **Chromatic** | Colours part towards the edges, with film grain. | `chroma` |
-| **Glitch** | The picture slips now and then. Heavy on battery. | `glitch` |
+| **Glitch** | Slips and flickers now and then. Heavy on battery. | `glitch` |
 <!-- /facts -->
 
 [Performance mode](games.md#give-the-game-everything) keeps effects off. One that you pick meanwhile comes on when it ends.
@@ -86,5 +86,10 @@ A screen effect is a shader over the whole desktop, windows and all. `Super+X` g
 - **Anything else**: *Repaint everything* in the Digitalis menu (`Super+Shift+T`, then type it) paints an app that missed the last change.
 
 An app that Digitalis doesn't know can [be taught](theme-an-app.md).
+
+## A calibrated screen
+
+This version of Hyprland can't use an ICC profile, not even one that GNOME uses. Choose the screen's own sRGB setting, and give the profile to the
+programs that take one, such as a picture editor.
 
 [All pages](../README.md)

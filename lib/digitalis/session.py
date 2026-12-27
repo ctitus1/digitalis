@@ -13,23 +13,33 @@ from pathlib import Path
 
 from .base import CONF, RUN, SELF, Fail, usage
 from .proc import (
-    copies, gone, in_session, notify, pids_named, running_pid, sh, single_instance, spawn, stop_all, terminal,
+    all_of, copies, gone, in_session, notify, pids_named, running_pid, sh, single_instance, spawn, starting, stop_all,
+    terminal,
 )
 from .services import SERVICES, SUPERVISORS
-from .hypr import dispatch, hypr_alive, hypr_ipc, hyprctl, hyprland_version, windows_now
+from .hypr import dispatch, hypr_alive, hypr_ipc, hypr_json, hyprctl, hyprland_version, windows_now
 from .state import DRIFT_MODE, load_state, state_change, theme_lock
 from .gpu import app_gpu_env
 from .residents import service
 from .looks import apply_font_rendering, give_buttons_back
 from .render import render_all
 from .switch import drift_start
+from .autostart import autostart, autostart_end
 from .bar import bar_restart, bar_strays
-from .closing import CLOSE_WAIT_S, close_windows, end_windows
+from .closing import CLOSE_WAIT_S, close_windows, end_windows, wait_closed
+from common import procs
+from common.labels import and_list
 
 # The restart or shutdown comes at most this many seconds after it is scheduled.
 SESSION_END_MARGIN = 6
+# How long the login's programs take turns in all (wait_turn). The session's watch starts what is
+# missing after 20 s.
+TURNS_S = 12.0
 # How long to wait for a password or another answer.
 ASKS_S = 60.0
+# How long to wait for apps that ask about unsaved work: finding a name and a folder takes a while.
+WINDOWS_S = 180.0
+CHOICES = "power-wait"                               # the menu that confirm_end opens
 SESSION_END = {"logout": None, "reboot": ["systemctl", "reboot"],
                "firmware": ["systemctl", "reboot", "--firmware-setup"], "poweroff": ["systemctl", "poweroff"]}
 
@@ -41,39 +51,111 @@ def app_name(c: dict) -> str:
     return name[:1].upper() + name[1:] or c.get("title") or "A window"
 
 
-def and_list(names: list[str]) -> str:
-    """Return 'Files', 'Files and GIMP' or 'Files, GIMP and Text Editor'."""
-    return " and ".join(filter(None, (", ".join(names[:-1]), names[-1])))
+def in_sight(rest: list[dict]) -> bool:
+    """Return whether one of these windows is on a workspace that a screen shows. True without an answer."""
+    screens = hypr_json("monitors")
+    if not isinstance(screens, list):
+        return True
+    shown = {(m.get(k) or {}).get("id") for m in screens for k in ("activeWorkspace", "specialWorkspace")}
+    return any((c.get("workspace") or {}).get("id") in shown for c in rest)
 
 
-def confirm_end(how: str, rest: list[dict], timeout: float = 60.0) -> bool:
-    """Ask whether to go on although some windows didn't close.
+def close_choices(closed, answered: threading.Event) -> None:
+    """Close confirm_end's choices once the windows they are about have closed, unless one is picked."""
+    from .menus import menu_ask
+    while not answered.wait(0.25):
+        if closed():
+            with contextlib.suppress(Fail):
+                if menu_ask({"op": "state"}).get("name") == CHOICES:
+                    menu_ask({"op": "close"})
 
-    Return True only if the user clicks the notification. This blocks for about `timeout` seconds at
-    most. A dismissal, no answer or no way to ask is a no, because ending an app that has a question
-    open loses its work.
+
+def confirm_end(how: str, rest: list[dict], timeout: float = WINDOWS_S) -> str:
+    """Wait for windows that didn't close, with a notification that names their apps.
+
+    Return "closed" as soon as none of them is left, and "force" if the user chooses to end them.
+    "" keeps the session: a dismissal, no answer in `timeout` seconds, or no way to ask. Ending an
+    app loses its unsaved work, so a click on the notification only opens the choices.
     """
     verb = {"logout": "Log out", "poweroff": "Shut down", "firmware": "Restart to UEFI setup"}.get(how, "Restart")
     event = {"logout": "Logout", "poweroff": "Shutdown"}.get(how, "Restart")
-    result = {"logout": "logs out anyway", "poweroff": "shuts down anyway", "firmware": "opens UEFI setup"}.get(how, "restarts anyway")
+    result = {"logout": "you're logged out", "poweroff": "the computer shuts down"}.get(how, "the computer restarts")
     names = sorted({app_name(c) for c in rest})
     listed = and_list(names)
+    it = "it" if len(names) == 1 else "them"
     if len(listed) <= 26:
-        title, who = f"{event} is waiting for {listed}", "It" if len(names) == 1 else "They"
+        title, which = f"{event} is waiting for {listed}", ""
     elif len(names) == 1:
-        title, who = f"{event} is waiting for an app", names[0] if len(names[0]) <= 40 else names[0][:39] + "…"
+        title, which = f"{event} is waiting for an app", (names[0] if len(names[0]) <= 40 else names[0][:39] + "…") + "\n"
     else:
-        title, who = f"{event} is waiting for {len(names)} apps", listed if len(names) < 4 else and_list([*names[:2], f"{len(names) - 2} more"])
-    body = (f"{who} may have unsaved work.\nRight-click to keep working.\n"
-            f"Left-click {result}. Unsaved work is lost.\n"
-            f"With no answer in {timeout:g} seconds, it's called off.")
+        title, which = f"{event} is waiting for {len(names)} apps", (listed if len(names) < 4 else and_list([*names[:2], f"{len(names) - 2} more"])) + "\n"
+    body = f"{which}Save or close {it}, and {result}.\nClick for other choices. Right-click to stay."
     try:                                             # not notify-send -A: see widgets/common/notify.py
         from common import notify as cards
     except Exception as e:  # noqa: BLE001 (no way to ask is a no)
         print(f"digitalis: can't ask: {e}", file=sys.stderr)
-        return False
-    return cards.ask(title, body, (("default", f"{verb} anyway"),), subject="Power", urgency="critical",
-                     tag="digitalis-power", expire_ms=int(timeout * 1000), wait=timeout + 5) == "default"
+        return ""
+    closed = lambda: not wait_closed(rest, 0)
+    if not in_sight(rest):                           # its question would wait on the scratchpad, unseen
+        dispatch("focuswindow", f"address:{rest[0]['address']}")
+    while True:
+        said = cards.ask(title, body, subject="Power", urgency="critical", tag="digitalis-power",
+                         expire_ms=int(timeout * 1000), wait=timeout + 5, over=closed)
+        if closed():
+            return "closed"
+        if said != "default":
+            return ""
+        # Which window comes to the front is the one that is still open now.
+        left = wait_closed(rest, 0)
+        first = app_name(left[0]) if left else listed
+        from .menus import menu_pick                 # late: it loads much, and only this needs it
+        answered = threading.Event()
+        threading.Thread(target=close_choices, args=(closed, answered), daemon=True).start()
+        try:
+            pick = menu_pick("POWER", [{"glyph": "󰖯", "label": f"Show {first}"}, {"glyph": "󰜺", "label": "Keep working"},
+                                       {"glyph": "󰐥", "label": f"{verb} anyway"}],
+                             name=CHOICES, lead=f"{event} is waiting for {listed}\n{verb} anyway, and unsaved work is lost.")
+        except Fail as e:
+            print(f"digitalis: {e}", file=sys.stderr)
+            return ""
+        finally:
+            answered.set()
+        if closed():
+            return "" if pick == 1 else "closed"
+        if pick == 2:
+            return "force"
+        if pick == 1:
+            return ""
+        if pick == 0 and left:
+            dispatch("focuswindow", f"address:{left[0]['address']}")
+
+
+def close_all(how: str, clients: list[dict], say) -> bool:
+    """Close every window before the session ends. Return False if the session is to stay.
+
+    Windows that opened while it waited for the others are asked to close as well, once.
+    """
+    rest = close_windows(clients, CLOSE_WAIT_S)
+    for late in (False, True):
+        if rest:
+            say("still open: " + ", ".join(sorted({str(c.get("class")) for c in rest})))
+            answer = confirm_end(how, rest)
+            if not answer:
+                say("not confirmed: the session stays")
+                return False
+            if answer == "force":
+                if rest := end_windows(rest):
+                    say("would not end: " + ", ".join(sorted({str(c.get("class")) for c in rest})))
+                return True
+            say("they have closed")
+        if late or not rest:
+            return True
+        now = windows_now()
+        if now is None and hypr_alive():
+            say("Hyprland doesn't say what is open: the session stays")
+            return False
+        rest = close_windows(now or [], CLOSE_WAIT_S)
+    return True
 
 
 def start_entry(name: str) -> tuple[str, str]:
@@ -147,6 +229,10 @@ def stop_residents() -> None:
     the next login. The keyboard lighting is left alone: ending it writes to the keyboard, and it
     ends by itself.
     """
+    # All at once first: the bar's and the watch start each other again, within 1 to 3 s.
+    for pid in [p for name in SUPERVISORS for p in all_of(name)]:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGTERM)
     for name in SUPERVISORS:
         stop_all(name, 2.0)
     rest = [s for s in SERVICES if s.name not in SUPERVISORS and s.name != "kbd"]
@@ -175,19 +261,14 @@ def compositor() -> list[int]:
     try:
         lock = Path(os.environ["XDG_RUNTIME_DIR"], "hypr", os.environ["HYPRLAND_INSTANCE_SIGNATURE"], "hyprland.lock")
         pid = int(lock.read_text().split()[0])
-        if Path(f"/proc/{pid}/comm").read_text().strip() != "Hyprland":
+        if procs.name(pid) != "Hyprland":
             return []                                # an old lock: the PID is another program's
-        parent = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-        watched = Path(f"/proc/{parent}/comm").read_text().strip() == "start-hyprland"
+        parent = int(procs.stat(pid)[procs.PARENT])
+        watched = procs.name(parent) == "start-hyprland"
         below = [int(p) for f in Path(f"/proc/{pid}/task").glob("*/children") for p in f.read_text().split()]
     except (OSError, KeyError, ValueError, IndexError):
         return []
-    xwayland = []
-    for p in below:
-        with contextlib.suppress(OSError):
-            if Path(f"/proc/{p}/comm").read_text().strip() == "Xwayland":
-                xwayland.append(p)
-    return [*([parent] if watched else []), *xwayland, pid]
+    return [*([parent] if watched else []), *(p for p in below if procs.name(p) == "Xwayland"), pid]
 
 
 def session_end(how: str, first: list[str] | None = None, into: str = "") -> None:
@@ -209,7 +290,7 @@ def session_end(how: str, first: list[str] | None = None, into: str = "") -> Non
         spawn(sys.executable, SELF, "session", "end", how, *(["--into", into] if into else ()), *(["--", *first] if first else ()), env={"DIGITALIS_SESSION_END": how}, log=RUN / "session-end.log")
         return
     if not single_instance("session-end"):
-        notify("The session is already ending", "It goes on when you've answered: a password, or an app that asks about unsaved work.",
+        notify("The session is already ending", "It goes on when you've given the password, or when the app that asks about unsaved work has closed.",
                tag="digitalis-power", subject="Power")
         return
     say = lambda text: print(f"{time.strftime('%H:%M:%S')} {text}", file=sys.stderr, flush=True)
@@ -233,17 +314,11 @@ def session_end(how: str, first: list[str] | None = None, into: str = "") -> Non
         notify("Nothing was closed", "Hyprland didn't say which windows are open, so your session stays open.",
                urgency="critical", tag="digitalis-power", subject="Power")
         return
-    rest = close_windows(clients or [], CLOSE_WAIT_S)
-    if rest:
-        say("still open: " + ", ".join(sorted({str(c.get("class")) for c in rest})))
-        if not confirm_end(how, rest):
-            say("not confirmed: the session stays")
-            hyprctl("reload")                        # turns the animations on again
-            if first:
-                notify("Your session stays open", f"{os.path.basename(first[0])} had run already, so what it set stays set.", tag="digitalis-power", subject="Power")
-            return
-        if rest := end_windows(rest):
-            say("would not end: " + ", ".join(sorted({str(c.get("class")) for c in rest})))
+    if not close_all(how, clients or [], say):
+        hyprctl("reload")                            # turns the animations on again
+        ran = f"{os.path.basename(first[0])} had run already, so what it set stays set." if first else ""
+        notify("Your session stays open", ran or "Apps that have closed stay closed.", tag="digitalis-power", subject="Power")
+        return
     time.sleep(0.3)                                  # Hyprland drops the windows when it next draws
     cmd = SESSION_END[how]
     if cmd:
@@ -267,13 +342,16 @@ def session_end(how: str, first: list[str] | None = None, into: str = "") -> Non
                    urgency="critical", tag="digitalis-power", subject="Power")
             return
         say(f"{' '.join(cmd)} in {SESSION_END_MARGIN} s at the latest")
+    say("stopping the programs that started at login")
+    autostart_end()
     say("stopping the session's daemons")
     stop_residents()
     give_buttons_back()
     sh("systemctl", "--user", "stop", *(f"xdg-desktop-portal{x}.service" for x in ("", "-hyprland", "-gtk", "-gnome")), timeout=5)
     # They outlive the session. In the next one, GNOME's too, each app would wait 25 s for every answer.
     # The next login's units would also get these variables, and the portal would start against a dead socket.
-    sh("systemctl", "--user", "unset-environment", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", timeout=5)
+    # GNOME's apps would type past IBus with this session's GTK_IM_MODULE.
+    sh("systemctl", "--user", "unset-environment", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "GTK_IM_MODULE", timeout=5)
     say("exit")
     pids = compositor()
     # WORKAROUND(aquamarine 0.10, docs/decisions/0007-end-of-session.md): Hyprland crashes in its own exit handlers, and Ubuntu
@@ -348,11 +426,11 @@ def cmd_session(args: list[str]) -> None:
         return session_end("reboot", into=args[3].strip())
     if args:
         usage("session")
-    def no_perf() -> None:                       # never start in performance mode
+    def afresh() -> None:                        # what somebody wanted only for that session
         with state_change() as s:
-            s["perf"] = s["perf_game"] = False
+            s["perf"] = s["perf_game"] = s["stay_awake"] = False
     with theme_lock():
-        begin(no_perf)
+        begin(afresh)
         # Read the mode here, under the lock: a switch that had it may have changed the mode.
         # This also writes the fragments for effects, performance mode and gaps.
         changed: list[Path] = []
@@ -369,11 +447,29 @@ def cmd_session(args: list[str]) -> None:
     begin(apply_font_rendering)                  # before a GTK widget starts
     if st["mode"] == DRIFT_MODE:
         begin(drift_start)
+    if st.get("bootseq", True):                  # before the others: it is on the screen while they start
+        begin(terminal, SELF, "bootseq", cls="digitalis.boot")
+    asked: list[str] = []
+    end = time.monotonic() + TURNS_S
     for s in SERVICES:
         if s.at == "session" and (not s.setting or st[s.setting]):
+            wait_turn(asked, end)
             begin(service, s.name)
-    if st.get("bootseq", True):
-        begin(terminal, SELF, "bootseq", cls="digitalis.boot")
+            asked.append(s.name)
+    begin(autostart)
+
+
+def wait_turn(asked: list[str], end: float) -> None:
+    """Wait until fewer of the programs `asked` for are starting than there are processors, or until `end`.
+
+    Each needs about half a second of a processor before it answers. All at once, on two processors,
+    the launcher is ready as late as the last of them.
+    """
+    most = max(2, os.process_cpu_count() or 2)
+    while len(asked) >= most and time.monotonic() < end:
+        if sum(starting(n) and not running_pid(n) for n in asked) < most:
+            return
+        time.sleep(0.02)
 
 
 def begin(fn, *args, **kw) -> None:

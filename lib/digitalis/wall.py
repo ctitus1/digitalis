@@ -151,15 +151,17 @@ def wall_reel(args: list[str]) -> None:
     if sub in ("new", "add"):
         if len(args) < 2:
             usage(f"wall playlist {sub}")
-        name = args[1]
+        name = L.clean_name(args[1])
+        if not name:
+            raise Fail("A playlist needs a name.")
         rid = wall_find_reel(name, reels)
         if sub == "new" and rid:
             raise Fail(f"You already have a playlist called {reels[rid]['name']!r}.\n  digitalis wall playlist add {rid} ITEM adds to it.")
         items = [wall_reel_item(w, lib, st) for w in args[2:]] or ([wall_reel_item("current", lib, st)] if sub == "add" else [])
         reel = None
         if not rid:
-            if rid := L.new_reel(L.clean_name(name), items, only=True):
-                reel = {"name": L.clean_name(name), "items": items}
+            if rid := L.new_reel(name, items, only=True):
+                reel = {"name": name, "items": items}
             elif sub == "new" or not (rid := wall_find_reel(name, reels := L.reels())):       # another process has just made it
                 raise Fail(f"You already have a playlist called {name!r}.")
         # Add to the playlist as it is now, because the manager may have changed it since `reels`.
@@ -414,7 +416,7 @@ def wall_status(args: list[str]) -> None:
     out = {"on": st.get("wall_on", True), "running": running, "name": labels.wall_name(st, lib),
            "item": labels.state_item(st)}
     if ans:
-        out |= {k: ans[k] for k in ("scene", "fps", "backend", "error", "ready", "item") if k in ans}
+        out |= {k: ans[k] for k in ("scene", "fps", "by_processor", "backend", "error", "ready", "item") if k in ans}
         if isinstance(ans.get("item"), dict):
             out["showing"] = labels.item_name(ans["item"], lib)
     if "--json" in args:
@@ -422,10 +424,13 @@ def wall_status(args: list[str]) -> None:
         return
     print(out["name"] if out["on"] else f"off (it was {out['name']})")
     if ans:
-        bits = [f"{ans['fps']:.0f} fps" if isinstance(ans.get("fps"), (int, float)) else "",
+        fps = ans.get("fps")
+        bits = [(f"{fps:.0f} fps" if fps else "at rest") if isinstance(fps, (int, float)) else "",
                 wall_decoder(ans.get("backend")), f"showing {out['showing']}" if out.get("showing") and out["showing"] != out["name"] else ""]
         if any(bits):
             print("  " + " · ".join(b for b in bits if b))
+        if ans.get("by_processor"):
+            print("  Drawn by the processor, as the graphics have no driver. So it moves at a lower rate, and leaves the rest to your windows.")
         if ans.get("error"):
             print(f"  {ans['error']}")
     elif out["on"]:
@@ -519,12 +524,15 @@ def cmd_wall(args: list[str]) -> None:
             lib = wall_lib().load()
             order = wall_cycle_order(st, lib)
             want = order[(order.index(st["wall"]) + 1) % len(order)] if st["wall"] in order else order[0]
-            if want == "feed" and not (st.get("wall_feed") or {}).get("clip") in lib["clips"]:
-                st["wall_feed"] = {"clip": wall_lib().recent(lib, "clips", 1)[0]}
-            if want == "mesh" and not (st.get("wall_mesh") or {}).get("model") in lib["models"]:
-                st["wall_mesh"] = {"model": (wall_lib().recent(lib, "models", 1) or ["knot"])[0]}
-            if want == "reel" and not (st.get("wall_reel") or {}).get("name") in lib["reels"]:
-                st["wall_reel"] = {"name": next(k for k, r in lib["reels"].items() if r["items"])}
+            # The last one again, or another if that can't play now.
+            for kind, table in (("feed", "clips"), ("mesh", "models")):
+                sub, key = WALL_LAST[table]
+                ready = wall_lib().recent(lib, table, len(lib[table])) if want == kind else []
+                if ready and (st.get(sub) or {}).get(key) not in ready:
+                    st[sub] = {key: ready[0]}
+            full = [k for k, r in lib["reels"].items() if r["items"]]
+            if want == "reel" and (st.get("wall_reel") or {}).get("name") not in full:
+                st["wall_reel"] = {"name": full[0]}
             cycled = lib
         if want in scenes or want in labels.WALL_IDS:
             st["wall"] = want

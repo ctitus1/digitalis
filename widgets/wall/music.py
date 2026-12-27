@@ -5,13 +5,13 @@ import math
 import os
 import re
 import shutil
-import subprocess
 import sys
 import time
 
 from gi.repository import GLib
 
 from base import RUN
+from common import cava
 from common.keep import keep
 from common.resident import fd_add_full
 
@@ -77,8 +77,6 @@ class Audio:
     HIST = 256
     RATE = 60.0
     RELEASE = 0.10  # s, after an instant attack
-    # A stream property, through libpulse's environment. An ordinary capture keeps the card awake.
-    PASSIVE = {"PULSE_PROP": "node.passive=true"}
     # Seconds of identical frames that count as silence: cava repeats its last frame when a passive
     # stream ends, and music never repeats one.
     STILL = 0.25
@@ -89,9 +87,6 @@ class Audio:
     # s before a cava that exited is started again: the first wait, the longest. Over a suspended
     # sound card, cava gives up after 30 s.
     RETRY = (3.0, 120.0)
-    CAVA = ("[general]\nframerate=60\nbars=40\nsleep_timer=2\n[input]\nmethod=pulse\n"
-            "[output]\nmethod=raw\nraw_target=/dev/stdout\ndata_format=ascii\nascii_max_range=100\n"
-            "[smoothing]\nnoise_reduction=10\n")
     ERR = RUN / "wall-cava.err"
 
     def __init__(self, enabled: bool):
@@ -145,20 +140,14 @@ class Audio:
             return False
         try:
             RUN.mkdir(parents=True, exist_ok=True)
-            cfg = RUN / "wall-cava.conf"
-            cfg.write_text(self.CAVA)
             with open(self.ERR, "wb") as err:
-                # If this process dies, so must cava: one stuck on its audio thread ignores SIGTERM.
-                self.proc = subprocess.Popen(["setpriv", "--pdeathsig", "KILL", "cava", "-p", str(cfg)],
-                                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
-                                             env={**os.environ, **self.PASSIVE})
+                self.proc = cava.start("wall", self.BINS, "[smoothing]\nnoise_reduction=10\n", err=err)
         except OSError as e:
             self.proc = None
             self._said(f"can't start cava: {e}")
             self._later()
             return False
         self.born = time.monotonic()
-        os.set_blocking(self.proc.stdout.fileno(), False)
         self._buf = self._line = b""
         self._listen(True)
         return False
@@ -183,21 +172,6 @@ class Audio:
             self.why = why
             print(f"wall: {why}", file=sys.stderr, flush=True)
 
-    @staticmethod
-    def _reap(proc) -> None:
-        """Kill and reap a cava. Blocks the drawing thread for at most 1 s.
-
-        SIGKILL, because cava can ignore SIGTERM, and raw output needs no flush. subprocess reaps a
-        process that outlasts the wait.
-        """
-        if proc.poll() is None:
-            proc.kill()
-        try:
-            proc.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            pass
-        proc.stdout.close()
-
     def _gone(self) -> None:
         """Reap a cava that exited, log why, and start another later (soon if it had heard music).
 
@@ -207,7 +181,7 @@ class Audio:
         proc, self.proc = self.proc, None
         if proc is None:
             return
-        self._reap(proc)
+        cava.stop(proc)
         if self.heard >= self.born:
             self.retry = self.RETRY[0]
         try:
@@ -221,7 +195,7 @@ class Audio:
     def _stop(self) -> None:
         self._listen(False)
         if self.proc:
-            self._reap(self.proc)
+            cava.stop(self.proc)
             self.proc = None
 
     def _fresh(self) -> None:

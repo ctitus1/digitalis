@@ -53,13 +53,27 @@ def digitalis():
     dg.spawned, dg.notes = spawned, notes
     dg.spawn = lambda *cmd, **k: spawned.append(cmd) or True
     dg.notify = lambda title, body="", **k: notes.append(title)
-    # Here it would say True, and most tests are about a running desktop.
-    dg.elsewhere = lambda: False
+    # Here both would say True, and most tests are about a running desktop.
+    dg.elsewhere = dg.outside = lambda: False
     dg.pids_named = lambda *names: {n: [] for n in names}
     dg.pids_of = lambda name: []
     # A lock ends the lock screens that it finds left over, the desktop's own too.
     dg.script_pids = lambda name, arg: []
     return dg
+
+
+@contextlib.contextmanager
+def patched(**names):
+    """Have these names in digitalis() stand for something else meanwhile."""
+    dg = sys.modules["dg_core_test"]
+    real = {k: getattr(dg, k) for k in names}
+    try:
+        for k, v in names.items():
+            setattr(dg, k, v)
+        yield
+    finally:
+        for k, v in real.items():
+            setattr(dg, k, v)
 
 
 @contextlib.contextmanager

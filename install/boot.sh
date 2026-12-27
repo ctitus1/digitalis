@@ -479,7 +479,7 @@ screen="$(screen_mode)"
 if [[ -n "$screen" ]] && { (( ${screen%x*} < 1024 || ${screen#*x} < 640 )); }; then
   echo "  $screen is too small to draw the boot menu for. It needs 1024x640."; screen=""
 fi
-dm="$(basename "$(readlink -f "$ROOT/etc/systemd/system/display-manager.service" 2>/dev/null || true)" .service)"
+dm="$(basename "$(readlink "$ROOT/etc/systemd/system/display-manager.service" 2>/dev/null || true)" .service)"
 gdm_here() { [[ -n "$ROOT" || "$dm" == gdm* ]]; }
 gen=()
 want plymouth && has_plymouth && gen+=(plymouth)
@@ -488,7 +488,7 @@ want login && gdm_here && gen+=(gdm)
 m="${mode[1]:-${DIGITALIS_BOOT_MODE:-orange}}"
 if [[ "$m" == current ]]; then m="the desktop's mode"
 else                                                                # by the name people know
-  m="$(as_user python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from common import labels as l
+  m="$(as_user /usr/bin/python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from common import labels as l
 print(l.MODE_NAMES.get(l.MODE_ALIASES.get(sys.argv[2], sys.argv[2]), sys.argv[2].upper()))' "$REPO/widgets" "${m,,}" 2>/dev/null || true)"
   m="${m:-${mode[1]:-SODIUM}}"
 fi
@@ -496,12 +496,12 @@ if ((DRY)); then
   ((${#gen[@]})) && echo "  Would draw the pictures for ${gen[*]} in $m${screen:+, at $screen}"
 elif ((${#gen[@]})); then
   echo "  Drawing the pictures for ${gen[*]} in $m${screen:+, at $screen}…"
-  if ! as_user python3 -c 'import numpy, PIL' 2>/dev/null; then
+  if ! as_user /usr/bin/python3 -c 'import numpy, PIL' 2>/dev/null; then
     echo "boot.sh: The pictures are drawn with NumPy and Pillow, and Python can't load them.
   sudo apt install python3-numpy python3-pil" >&2
     exit 1
   fi
-  as_user python3 "$REPO/boot/generate.py" "${gen[@]}" "${mode[@]}" ${screen:+--size "$screen"} | { grep -v ' assets ' || true; }
+  as_user /usr/bin/python3 "$REPO/boot/generate.py" "${gen[@]}" "${mode[@]}" ${screen:+--size "$screen"} | { grep -v ' assets ' || true; }
 fi
 
 # ─────────────────────────────────────────────────────────────── plymouth
@@ -620,7 +620,7 @@ if want login; then
     ((DRY)) || echo "  You see it the next time the login screen starts"
   else
     h "Login screen"
-    echo "  Only GDM's can be changed, and this computer uses ${dm:-something else}"
+    echo "  Only GDM's can be changed, and this computer $( [[ -n "$dm" ]] && echo "uses $dm" || echo "has none")"
   fi
 fi
 done_or_not "Done."

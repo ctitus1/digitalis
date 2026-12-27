@@ -20,7 +20,28 @@ import socket
 import sys
 from pathlib import Path
 
+from . import procs
 from .env import runtime_dir
+
+
+def is_bar(pid: int) -> bool:
+    """Return whether a process is the bar of Digitalis, and not a Waybar of the user's own.
+
+    `digitalis bar` starts it without an argument, and then it reads Digitalis's files. One of the
+    user's own names its files with -c.
+    """
+    return procs.argv(pid) == ["waybar"]
+
+
+def locked() -> bool:
+    """Return whether the session is locked: `digitalis lock` runs, by its PID file.
+
+    A crash can leave the file behind, and its number can belong to another process since.
+    """
+    try:
+        return "lock" in procs.argv(int((runtime_dir() / "lock.pid").read_text()))
+    except (OSError, ValueError):
+        return False
 
 
 @contextlib.contextmanager
@@ -75,12 +96,10 @@ def _holder(name: str, lock: Path) -> int | None:
         return None
     if holds(os.getpid(), lock):
         return None
-    for p in filter(str.isdigit, os.listdir("/proc")):
-        with contextlib.suppress(OSError):
-            words = Path(f"/proc/{p}/cmdline").read_bytes().split(b"\0")
-            script = next((w for w in words[1:] if not w.startswith(b"-")), b"")
-            if os.path.basename(script) == f"{name}.py".encode() and holds(int(p), lock) == "held":
-                return int(p)
+    for p in procs.everyone():
+        script = next((a for a in procs.argv(p)[1:] if not a.startswith("-")), "")
+        if os.path.basename(script) == f"{name}.py" and holds(p, lock) == "held":
+            return p
     return None
 
 

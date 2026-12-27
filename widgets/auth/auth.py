@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """digitalis-auth: the session's polkit agent, the password prompt for administrator rights.
 
 It answers for pkexec, Settings, package tools and anything else that asks. The card says what is
@@ -22,6 +22,7 @@ import signal
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 
 EXIT_HANDED_OVER = 3                # hyprpolkitagent runs instead: auth_watch ends
@@ -54,20 +55,26 @@ from common import env as _env
 
 _env.preload_layer_shell()
 
+# GTK's own input method. The one for Wayland leaves dead keys to the compositor's, and without one
+# they do nothing: the é of a password became e.
+os.environ["GTK_IM_MODULE"] = "simple"
+
 try:
     import gi
     gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
     gi.require_version("Polkit", "1.0")
     gi.require_version("PolkitAgent", "1.0")
-    from gi.repository import Gio, GLib, Gtk, Pango, Polkit, PolkitAgent
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango, Polkit, PolkitAgent
 except (ImportError, ValueError) as e:            # without gir1.2-polkit-1.0, which only GNOME brings
     sys.exit(fall_back(f"can't load polkit's GObject bindings ({e}; package gir1.2-polkit-1.0)"))
 from common import hypr  # noqa: E402
 from common import modal
 from common import paste  # drops a paste that comes late
 from common import pixels  # puts the card on whole device pixels
-from common import resident
+from common import resident, sheets
 from common.keep import keep  # keeps a frame tick that raised once
+from common.which_layout import Layout
 LayerShell = _env.layer_shell()
 
 HOME = Path.home()
@@ -77,6 +84,8 @@ CURRENT = CONF / "digitalis" / "current"
 # templates/hud.css). A copy, so that the prompt depends on fewer modules.
 PANEL_MS = 150
 CARD_WIDTH = 460                    # fixed: long words break, long names are shortened
+COMMAND_HEIGHT = 132                # px, 8 lines: a longer command scrolls
+COMMAND_MAX = 20_000                # characters laid out at most: more would hold up the card
 CHECK_GLYPH = "\uf00c"              # marks the chosen account, as in the menus
 RUN = _env.runtime_dir()
 OBJECT_PATH = "/org/digitalis/PolicyKit1/AuthenticationAgent"
@@ -85,12 +94,34 @@ WRONG = "Password not accepted. Try again."
 REFUSED = "Answer not accepted. Try again."          # for a question after the password, such as a one-time code
 NOBODY = "The system named no account that may allow this."
 LOCKERS = ("hyprlock", "swaylock", "gtklock")   # lock screens besides widgets/lock
+SYSTEM = ("/usr/", "/snap/", "/opt/")           # where root installs programs
 # Executables that name a language and not the program. The header then names the action.
 INTERPRETER = re.compile(r"(python|perl|ruby|node|bash|dash|sh|zsh|gjs|lua|java)[\d.]*")
 
 
 def log(*a) -> None:
     print("digitalis-auth:", *a, file=sys.stderr, flush=True)
+
+
+def shown(text: str, keep: str = "") -> str:
+    """Return text from outside with its control and format characters as signs.
+
+    A direction mark can make a file look like another one, and line breaks can push the password
+    field off the screen. `keep` names those to leave as they are.
+    """
+    def sign(c: str) -> str:
+        if c in keep or c == " " or unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp", "Zs"):
+            return c
+        return "⏎ " if c == "\n" else f"\\u{ord(c):04x}"
+    return "".join(map(sign, text))
+
+
+def cut(text: str) -> str:
+    """Leave out the middle of an endless command, and say how much of it."""
+    if len(text) <= COMMAND_MAX:
+        return text
+    half = COMMAND_MAX // 2
+    return f"{text[:half]}\n[{len(text) - 2 * half} characters aren't shown]\n{text[-half:]}"
 
 
 def lbl(text: str, cls: str = "", xalign: float = 0.0, wrap: bool = False) -> Gtk.Label:
@@ -113,26 +144,6 @@ def box(vertical: bool = False, spacing: int = 0, cls: str = "") -> Gtk.Box:
     if cls:
         b.add_css_class(cls)
     return b
-
-
-def no_tooltips(widget: Gtk.Widget) -> None:
-    """Turn off GTK's tooltips in a widget, such as Show Text on the password field's eye.
-
-    On this layer one comes up beside the card in GTK's look or as an empty box. GTK turns it on
-    again with each toggle, so this follows the property.
-    """
-    def off(w: Gtk.Widget, *_a) -> None:
-        if w.get_has_tooltip():
-            w.set_has_tooltip(False)
-    stack = [widget]
-    while stack:
-        w = stack.pop()
-        off(w)
-        w.connect("notify::has-tooltip", off)
-        c = w.get_first_child()
-        while c is not None:
-            stack.append(c)
-            c = c.get_next_sibling()
 
 
 def identity_name(ident) -> str:
@@ -176,18 +187,22 @@ def asker(req: "Request") -> tuple[str, str]:
     """Return what the header names, and the command line or "".
 
     For pkexec, that is what it will run, from the details it gives polkitd: polkit.subject-pid is
-    its parent, a shell. For others it is the process's executable, which it can't fake as it can
-    argv[0]. For a script that is only the interpreter, so use the name of the action.
+    its parent, a shell. For others it is the process's executable: its name if root installed it,
+    or else its path, because anybody can call a file of their own "gnome-control-center". For a
+    script that is only the interpreter, so use the name of the action.
     """
     tail = req.action_id.split(".")[-1].replace("-", " ")
     if req.action_id == "org.freedesktop.policykit.exec":
         return "pkexec", req.details.get("command_line") or req.details.get("program", "")
     try:
-        exe = Path(os.readlink(f"/proc/{int(req.details.get('polkit.subject-pid', ''))}/exe")).name
+        link = f"/proc/{int(req.details.get('polkit.subject-pid', ''))}/exe"
+        exe, roots = os.readlink(link).removesuffix(" (deleted)"), os.stat(link).st_uid == 0
     except (OSError, ValueError):
         return tail, ""
-    exe = exe.removesuffix(" (deleted)")
-    return (tail if INTERPRETER.fullmatch(exe) else exe), ""
+    if not roots or not exe.startswith(SYSTEM):
+        return re.sub(rf"^{re.escape(str(HOME))}(?=/)", "~", exe), ""
+    name = os.path.basename(exe)
+    return (tail if INTERPRETER.fullmatch(name) else name), ""
 
 
 def lock_screen_running() -> bool:
@@ -405,13 +420,13 @@ class Prompt:
         card.add_css_class("auth-card")
         card.set_halign(Gtk.Align.CENTER)
         card.set_valign(Gtk.Align.CENTER)
-        card.set_size_request(CARD_WIDTH, -1)
+        card.set_size_request(sheets.px(CARD_WIDTH), -1)
         card.set_layout_manager(pixels.Whole(orientation=Gtk.Orientation.VERTICAL))
         head = box(spacing=10, cls="quick-head")
-        head.append(lbl("AUTHENTICATE", "quick-tab"))
+        head.append(lbl("PASSWORD", "quick-tab"))
         self.sub = lbl("", "quick-sub", 1.0)
         self.sub.set_hexpand(True)
-        self.sub.set_ellipsize(3)
+        self.sub.set_ellipsize(2)                            # in the middle: a path keeps its folder and its name
         self.sub.set_max_width_chars(1)
         head.append(self.sub)
         self.nth_lbl = lbl("", "quick-sub", 1.0)
@@ -423,13 +438,19 @@ class Prompt:
         self.message.set_lines(8)                           # the caller's words can be long
         self.message.set_ellipsize(3)
         self.command = lbl("", "auth-command", wrap=True)
-        self.command.set_lines(4)
-        self.command.set_ellipsize(2)                        # in the middle: keep the program and the last argument
+        # All of a command can be read, or root would be allowed something that wasn't shown.
+        self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, overlay_scrolling=False, propagate_natural_height=True,
+                                         max_content_height=COMMAND_HEIGHT, focusable=False, child=self.command)
+        self.scroll.add_css_class("auth-scroll")
+        self.more = lbl("Scroll, or press Page Down, to read all of it.", "auth-more")
+        self.scroll.get_vadjustment().connect("changed", lambda a: GLib.idle_add(self.show_more, a))
         body.append(self.message)
-        body.append(self.command)
+        body.append(self.scroll)
+        body.append(self.more)
 
         who = box(spacing=10, cls="auth-who")
-        self.avatar = lbl("", "auth-avatar", 0.5)
+        self.avatar = Gtk.Image(icon_name="avatar-default-symbolic", pixel_size=20)
+        self.avatar.add_css_class("auth-avatar")
         self.avatar.set_valign(Gtk.Align.CENTER)
         self.who_name = lbl("", "auth-name")
         self.who_name.set_ellipsize(2)
@@ -460,7 +481,10 @@ class Prompt:
 
         self.entry = Gtk.PasswordEntry(show_peek_icon=True, hexpand=True)
         self.entry.set_property("placeholder-text", "Password")
-        no_tooltips(self.entry)
+        resident.no_tooltips(self.entry)
+        pages = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        pages.connect("key-pressed", self.on_page)
+        self.entry.add_controller(pages)
         self.entry.connect("activate", lambda *_: self.submit())
         paste.guard(self.entry.get_delegate(), lambda: self.turn if self.entry.get_sensitive() else None)
         pw = self.pw = box(cls="quick-pass")
@@ -475,11 +499,13 @@ class Prompt:
         body.append(self.status_rev)
 
         acts = box(spacing=8, cls="auth-acts")
+        self.layout = Layout()
+        acts.append(self.layout)
         acts.append(Gtk.Box(hexpand=True))
         cancel = self.no = Gtk.Button(label="CANCEL")
         cancel.add_css_class("quick-btn")
         cancel.connect("clicked", lambda *_: self.cancel())
-        self.ok = Gtk.Button(label="AUTHENTICATE")
+        self.ok = Gtk.Button(label="ALLOW")
         for c in ("quick-btn", "on"):
             self.ok.add_css_class(c)
         self.ok.connect("clicked", lambda *_: self.submit())
@@ -548,9 +574,7 @@ class Prompt:
 
     def load_css(self) -> None:
         self.css_dirty = False
-        try:
-            self.css.load_from_path(str(CURRENT / "hud.css"))
-        except GLib.Error:
+        if not sheets.load(self.css, CURRENT / "hud.css"):
             self.css_dirty = True                            # read it again when the prompt next shows
             return
         if not self.css_added:
@@ -562,6 +586,22 @@ class Prompt:
         if keyval == 0xff1b:                                  # Escape
             self.cancel()
             return True
+        return False
+
+    def on_page(self, _c, keyval, _code, _state) -> bool:
+        """Scroll the command from the field, which has the keyboard and no use for these keys."""
+        if keyval in (Gdk.KEY_Page_Up, Gdk.KEY_Page_Down):
+            a = self.scroll.get_vadjustment()
+            a.set_value(a.get_value() + (1 if keyval == Gdk.KEY_Page_Down else -1) * a.get_page_size() * 0.8)
+            return True
+        return False
+
+    def show_more(self, a: Gtk.Adjustment) -> bool:
+        """Say that the command goes on, if it does. The card grows by the line, so place it again."""
+        on = self.scroll.get_visible() and a.get_upper() > a.get_page_size() + 1
+        if on != self.more.get_visible():
+            self.more.set_visible(on)
+            self.place_card()
         return False
 
     def clear(self) -> None:
@@ -659,10 +699,13 @@ class Prompt:
 
     def show_request(self, req: Request) -> None:
         program, cmd = asker(req)
-        self.sub.set_text(program)
-        self.message.set_text(re.sub(r"`([^`']*)'", r"\1", req.message))
-        self.command.set_text(cmd)
-        self.command.set_visible(bool(cmd))
+        self.sub.set_text(shown(program))
+        # Some languages need the two joiners. A message only repeats what the command shows.
+        self.message.set_text(shown(re.sub(r"`([^`']*)'", r"\1", req.message), keep="\u200c\u200d\u00a0\u202f"))
+        self.command.set_text(cut(shown(cmd)))
+        self.scroll.set_visible(bool(cmd))
+        self.scroll.get_vadjustment().set_value(0)
+        self.more.set_visible(False)                         # show_more() says otherwise
         names = [identity_name(i) for i in req.identities]
         many = len(names) > 1
         # Filling the list emits notify::selected, which would start a second session and cancel the
@@ -674,7 +717,6 @@ class Prompt:
         self.who_pick.set_visible(many)
         self.who_name.set_visible(not many)
         self.who_name.set_text(names[0] if names else "")
-        self.avatar.set_text(names[0][:1].upper() if names else "")
         self.who.set_visible(bool(names))
         (self.pw.remove_css_class if names else self.pw.add_css_class)("alone")
         self.status_rev.set_transition_duration(0)          # the new request starts without the line, at once
@@ -717,8 +759,6 @@ class Prompt:
             old.cancel()
             self.retire(old)
         ident = req.identities[self.who_pick.get_selected() if self.who_pick.get_visible() else 0]
-        name = identity_name(ident)
-        self.avatar.set_text(name[:1].upper())
         s = PolkitAgent.Session.new(ident, req.cookie)
         s.connect("request", self.on_request)
         s.connect("show-error", lambda s, text: self.on_said(s, text, True))

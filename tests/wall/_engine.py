@@ -105,7 +105,6 @@ class Area:
         self.dim_t0 = self.next_due = 0.0
         self.tag = self.labels = self.prof = None
         self.state, self.draws, self.said, self.drew = "ok", 0, [], None
-        self.last_fb = None
         self._say = self.said.append
         app.areas.append(self)
 
@@ -130,14 +129,17 @@ class Area:
         GL.glViewport(0, 0, w, h)
         scene = self.gl.pick(self.app.view())
         shown, self.drew = self.app.picture(self), None
-        self.gl.last = self.last_fb                 # as WallArea.do_snapshot
         try:
             self.gl.frame(self.app, scene, float(w), float(h), w / 2048, self.dim, 1.0)
             self.drew = shown
-            self.last_fb = (self.fb.fbo, (w, h))
         except Exception as e:  # noqa: BLE001  (as WallArea.on_render)
             self.app.draw_failed(self, scene, e)
         self.draws += 1
+
+    def keep(self) -> None:
+        if self.drew is not None:
+            w, h = self.size
+            self.gl.keep(self.app, float(w), float(h), w / 2048, self.dim, 1.0)
 
     def pixels(self):
         import numpy as np

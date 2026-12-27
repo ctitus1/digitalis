@@ -8,7 +8,7 @@
 //! cost heavy
 //! group solid
 //! use stage
-//! param cube   float 0.0 1.0 0.4   "Cube size"
+//! param cube   float 0.0 0.8 0.4   "Cube size"
 //! param build  float 0.0 1.0 0.35  "Rebuild rate"
 //! param react  float 0.0 1.0 0.6   "Music"
 
@@ -21,7 +21,7 @@ uniform vec3 uBoxLo, uBoxHi, uEye;
 
 const float TEX = 1024.0;               // the cells' texture, a side
 float cellSide() {
-    float s = 0.015 * pow(0.2 / 0.015, clamp(uP_cube, 0.0, 1.0));
+    float s = 0.015 * pow(0.2 / 0.015, uP_cube);
     // Never more cells than texels: the box, with a margin, at this side.
     vec3 e = uBoxHi - uBoxLo + 0.1;
     return max(s, pow(e.x * e.y * e.z / (TEX * TEX * 0.9), 1.0 / 3.0));
@@ -46,7 +46,7 @@ float buildAt(float h, out float fresh, out float drop) {
     if (uP_build <= 0.004) return 1.0;
     float T = 8.0 / uP_build;
     float B = clamp(0.45 * T, 2.5, 7.0), D = clamp(0.1 * T, 0.6, 1.2);
-    float u = mod(uTime + D + 0.75 * B, T);
+    float u = mod(uR_build / 8.0 * T + D + 0.75 * B, T);        // (its run: a new rate goes on from here)
     float grow;
     if (u < D) {                                                // sinking: the top goes first
         grow = 1.0 - smoothstep(0.0, 0.08, h - (1.05 - u / D * 1.15));

@@ -9,6 +9,7 @@ import colorsys
 import json
 import subprocess
 import sys
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -79,4 +80,41 @@ asking.ask("Shutdown is waiting for Text Editor", "It may have unsaved work.", s
 check("a question is one of ours, and goes when nobody answers", until(lambda: not cards(), 2))
 notify("No subject")
 check("without a subject it is one of ours all the same", until(cards, 2) and drawn("plain", "primary"))
+clear()
+
+# what a notification offers: mako draws no buttons, so a menu has them
+taken = []
+asker = threading.Thread(target=lambda: taken.append(asking.ask("Pair with phone?", "Key 12", (("accept", "Accept"), ("reject", "Reject")), wait=20)))
+asker.start()
+until(cards, 3)
+number = subprocess.run(["makoctl", "list"], capture_output=True, text=True).stdout.split(":")[0].split()[-1]
+s.dg_start("notifications", number)
+check("a menu lists every choice", until(lambda: s.card().get("top") == ["Accept", "Reject", "Dismiss"], 5) and s.has_keys())
+s.enter_keys(["reject", "Return"])
+asker.join(5)
+check(f"the pick reaches the app, and the card goes: {taken}", taken == ["reject"] and until(lambda: not cards(), 2))
+# Not s.open: right after the pick, GTK can take this one for inactive, though it gets what is typed.
+s.keys.press("super+ctrl+n")
+check(f"the menu of all of them has the earlier ones: {s.card().get('top')}", until(lambda: "Pair with phone?" in (s.card().get("top") or []), 5))
+check("and gets the keys", until(lambda: s.keys.press("p") or "p" in s.card()["query"], 3, 0.2))
+s.keys.press("Escape")
+until(lambda: not s.cards(), 3)
+notify("First")
+until(cards, 3)
+notify("Second")
+until(lambda: len(cards()) == 2, 3)
+s.keys.press("super+n")
+check("Super+N clears them", until(lambda: not cards(), 3))
+s.keys.press("super+shift+n")
+check("and the last one comes back, not the first", until(cards, 3) and "Second" in subprocess.run(["makoctl", "list"], capture_output=True, text=True).stdout)
+clear()
+s.dg_run("dnd", "on")
+notify("Unseen")
+check("Do not disturb hides them", until(cards, 3) and "notifications" not in s.layers() and s.dg_run("dnd", "get").stdout.strip() == "on")
+notify("Battery at 5%", "Save your work and plug in now.", urgency="critical", subject="Battery")
+check("but not a battery that is nearly empty", until(lambda: "notifications" in s.layers(), 3) and drawn("dnd", "error"))
+clear()
+notify("Unseen")
+s.dg_run("dnd", "off")
+check("and shows them again", until(lambda: "notifications" in s.layers(), 3))
 done()

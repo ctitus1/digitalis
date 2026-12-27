@@ -37,7 +37,8 @@ HERE = Path(__file__).resolve().parent
 for _p in (HERE.parent, HERE):                     # for common, and for lookmeta and meshbake
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
-from common import labels  # noqa: E402  (the names: SCENES, KINDS, RIGS, …)
+from common import labels, procs  # noqa: E402  (the names: SCENES, KINDS, RIGS, …)
+from common.find import fold  # noqa: E402
 
 _HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME") or _HOME / ".local" / "share") / "digitalis" / "wall"
@@ -77,6 +78,9 @@ CODEC_SHOWN = {"h264": "H.264", "h265": "H.265", "hevc": "HEVC", "vp9": "VP9", "
 
 
 # ───────────────────────────────────────────────────────────── ids and names
+ID_MAX = 48                      # characters, as REEL_ID; the index drops an id over 64
+
+
 def slug(text: str) -> tuple[str, list[str]]:
     """Return an id made of a file name's words, and the codec words left out of it.
 
@@ -85,19 +89,21 @@ def slug(text: str) -> tuple[str, list[str]]:
     plain = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     words = [w for w in re.split(r"[^a-z0-9]+", plain.lower()) if w]
     kept = [w for w in words if w not in CODEC_WORDS]
-    return "-".join(kept or words)[:48].strip("-") or "item", [w for w in words if w in CODEC_WORDS]
+    return "-".join(kept or words)[:ID_MAX].strip("-") or "item", [w for w in words if w in CODEC_WORDS]
 
 
 def unique_id(base: str, taken, extra: list[str] = ()) -> str:
-    """Return base, or base with its left-out words (sea-hevc), or base-2, base-3 and so on."""
+    """Return base, or base with its left-out words (sea-hevc), or base-2, base-3 and so on.
+
+    Like base (slug), it has ID_MAX characters at most.
+    """
     if base not in taken:
         return base
-    if extra and (cand := f"{base}-{'-'.join(extra)}") not in taken:
-        return cand
-    n = 2
-    while f"{base}-{n}" in taken:
+    cand, n = "-".join([base, *extra]), 1
+    while cand in taken or len(cand) > ID_MAX:
         n += 1
-    return f"{base}-{n}"
+        cand = f"{base[:ID_MAX - 1 - len(str(n))].rstrip('-')}-{n}"
+    return cand
 
 
 def humanise(ident: str) -> str:
@@ -139,12 +145,17 @@ def not_there(src) -> str:
 
 
 NAME_MAX = 48
+JOINERS = "\u200c\u200d"
 
 
 def clean_name(name: str) -> str:
-    """Return a typed name as one line without control characters, at most NAME_MAX long."""
-    name = " ".join("".join(c if c.isprintable() else " " if c.isspace() else "" for c in str(name)).split())
-    return name if len(name) <= NAME_MAX else name[:NAME_MAX - 1].rstrip() + "…"
+    """Return a typed name as one line without control characters, at most NAME_MAX long.
+
+    The two joiners stay: emoji such as a family need them, and so do Persian and Hindi words.
+    """
+    name = unicodedata.normalize("NFC", str(name))           # macOS writes é in a file's name as two characters
+    name = " ".join("".join(c if c.isprintable() or c in JOINERS else " " if c.isspace() else "" for c in name).split()).strip(f" {JOINERS}")
+    return name if len(name) <= NAME_MAX else name[:NAME_MAX - 1].rstrip(f" {JOINERS}") + "…"
 
 
 # ───────────────────────────────────────────────────────────── which one
@@ -266,7 +277,8 @@ def _whole(raw, lib: dict) -> bool:
     """Return whether _clean_index left out nothing of the file."""
     if not isinstance(raw, dict) or not raw.keys() <= lib.keys():      # a misspelt table
         return False
-    return (all(isinstance(raw.get(t, {}), dict) and len(raw.get(t, {})) == len(lib[t]) for t in ("clips", "models"))
+    return (all(isinstance(raw.get(t, {}), dict) and len(raw.get(t, {})) == len(lib[t])
+                and all({**lib[t][k], **e} == lib[t][k] for k, e in raw.get(t, {}).items()) for t in ("clips", "models"))
             and isinstance(raw.get("ignored", []), list) and len(raw.get("ignored", [])) == len(lib["ignored"]))
 
 
@@ -289,6 +301,33 @@ def _keep_broken(data: bytes) -> None:
     print(f"digitalis: Part of library.json couldn't be read. It is kept as it was in {aside}", file=sys.stderr)
 
 
+TEXTS = {"name", "state", "src", "proxy", "proxy_why", "baked", "poster", "look", "strip", "token", "import", "error", "codec"}
+NUMBERS = {"used", "added", "dur", "fps", "w", "h", "tris"}
+TABLES = {"probe", "mesh"}
+
+
+def _fits(k: str, v) -> bool:
+    """Return whether an entry's value has the type that its readers count on."""
+    if k in NUMBERS:
+        return type(v) in (int, float) and abs(v) < 1e15        # false for nan too
+    if k == "pid":
+        return type(v) is int and 0 < v < 1 << 31               # 0 and -1 aren't one process
+    if k in TEXTS and isinstance(v, str):
+        try:
+            os.fsencode(v)                                      # half of a pair of escapes is no text
+        except UnicodeEncodeError:
+            return False
+    return isinstance(v, str if k in TEXTS else dict if k in TABLES else list if k == "layers" else object)
+
+
+def _entry(k: str, e: dict) -> dict:
+    """Return an entry without the values that don't fit, so that one of them doesn't stop the rest."""
+    out = {f: v for f, v in e.items() if _fits(f, v)}
+    for t in TABLES & out.keys():
+        out[t] = {f: v for f, v in out[t].items() if _fits(f, v)}
+    return {"name": humanise(k), **out}
+
+
 def _clean_index(raw) -> dict:
     lib = _empty()
     if not isinstance(raw, dict):
@@ -297,7 +336,7 @@ def _clean_index(raw) -> dict:
         got = raw.get(table)
         for k, v in (got.items() if isinstance(got, dict) else ()):
             if isinstance(k, str) and isinstance(v, dict) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", k):
-                lib[table][k] = v
+                lib[table][k] = _entry(k, v)
     ign = raw.get("ignored")
     lib["ignored"] = [s for s in ign if isinstance(s, str)] if isinstance(ign, list) else []
     return lib
@@ -358,11 +397,7 @@ def _alive(pid: int) -> bool:
 
 
 def _born(pid: int) -> int:
-    """Return when a process started, in clock ticks since boot, 0 if unknown. PIDs are reused."""
-    try:
-        return int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19])
-    except (OSError, ValueError, IndexError):
-        return 0
+    return int(procs.born(pid) or 0)
 
 
 def _importing(e: dict) -> bool:
@@ -443,10 +478,10 @@ def find(lib: dict, word: str) -> tuple[str, str] | None:
     for table in ("clips", "models"):
         if w in lib.get(table, {}):
             return table, w
-    low = w.lower()
+    low = clean_name(w).lower()
     for table in ("clips", "models"):
         for k, e in lib.get(table, {}).items():
-            if str(e.get("name", "")).lower() == low:
+            if clean_name(e.get("name", "")).lower() == low:
                 return table, k
     return None
 
@@ -454,18 +489,19 @@ def find(lib: dict, word: str) -> tuple[str, str] | None:
 def entry_at(lib: dict, word: str) -> tuple[str, str]:
     """Return (table, id) of the entry that a word names, in order to change it.
 
-    In an old index a video and a model can share an id. Then only clip:ID or model:ID will do,
+    In an old index a video and a model can share an id. Then only video:ID or model:ID will do,
     because nothing is guessed before a removal. Built-in models count even if the index lacks them.
     """
     word, token = named(str(word))
     kind, _, sid = word.rpartition(":")
+    kind = "clip" if kind == "video" else kind
     tables = [t for t in ("clips", "models") if kind in ("", t[:-1]) and (sid in lib[t] or t == "models" and sid in BUILTINS)
               and _meant(lib[t].get(sid, {}), token)]
     if not tables:
         raise ImportFailed(f"There's nothing called {word!r} in the library.\n  digitalis wall list shows what there is." if token is None else
                            f"{sid!r} is gone already, or another one has its ID now.\n  digitalis wall list shows what there is.")
     if len(tables) > 1:
-        raise ImportFailed(f"A video and a model share this ID.\n  Say clip:{sid} or model:{sid}.")
+        raise ImportFailed(f"A video and a model share this ID.\n  Write video:{sid} or model:{sid}.")
     return tables[0], sid
 
 
@@ -489,7 +525,13 @@ def reels() -> dict[str, dict]:
             continue
         if isinstance(r, dict):
             out[f.stem] = clean_reel(r, f.stem)
-    return out
+    # By name, and "List 2" before "List 10".
+    return dict(sorted(out.items(), key=lambda kv: ([(int(x or 0), y) for x, y in re.findall(r"(\d*)(\D*)", fold(kv[1]["name"]))], kv[0])))
+
+
+# The types in an item of a playlist. `dur` is a number or a word (media.Reel.length).
+ITEM_TYPES = {**dict.fromkeys(("kind", "scene", "clip", "model", "path", "look", "rig", "floor", "fit", "transition"), str),
+              "looks": list, "layers": (list, str), "params": dict, "every": (int, float)}
 
 
 def clean_reel(r: dict, rid: str = "") -> dict:
@@ -497,8 +539,19 @@ def clean_reel(r: dict, rid: str = "") -> dict:
 
     A scene under another name, or a former one, gets its ID. One that isn't there keeps its name.
     """
-    items = [{**i, "scene": labels.wall_id(i["scene"]) or i["scene"]} if "scene" in i else i
-             for i in r.get("items", []) if isinstance(i, dict)] if isinstance(r.get("items"), list) else []
+    items = [{k: v for k, v in i.items() if isinstance(v, ITEM_TYPES.get(k, object))}
+             for i in r["items"] if isinstance(i, dict)] if isinstance(r.get("items"), list) else []
+    for i in items:
+        if "scene" in i:
+            i["scene"] = labels.wall_id(i["scene"]) or i["scene"]
+        if isinstance(i.get("layers"), str):
+            i["layers"] = i["layers"].split("+")
+        if "dur" in i and (d := clean_dur(i["dur"])) != i["dur"]:
+            i["dur"] = d                    # "2m" is 120.0
+            if d is None:
+                del i["dur"]
+        if "every" in i and not 2 <= i["every"] <= 3600:       # as resolve() has it
+            del i["every"]
     return {"name": clean_name(r.get("name") or rid) or rid,
             "order": r.get("order") if r.get("order") in ("loop", "shuffle") else "loop",
             "transition": r.get("transition") if r.get("transition") in TRANSITION_IDS else "cut",
@@ -870,7 +923,7 @@ REMOVED = "It was removed while it was being added."     # Taken's message; the 
 def _os_words(e: OSError) -> str:
     """Return a failed write in plain words."""
     if e.errno in (errno.ENOSPC, errno.EDQUOT):
-        return "There's no room left on the disk."
+        return "There's no space left on the disk."
     return f"The library couldn't be saved: {e.strerror or e}."
 
 
@@ -993,6 +1046,14 @@ def _rate(s: str) -> float:
         return 0.0
 
 
+def _count(text) -> int:
+    """Return a number of ffprobe's, 0 for one that it doesn't know."""
+    try:
+        return max(0, int(text))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def probe(path: Path, claim: Nobody | None = None) -> dict:
     """Return what a video file holds, from ffprobe. Blocks for up to 20 s.
 
@@ -1021,13 +1082,13 @@ def probe(path: Path, claim: Nobody | None = None) -> dict:
     dur = 0.0
     for src in (v.get("duration"), fmt.get("duration")):
         with contextlib.suppress(TypeError, ValueError):
-            dur = dur or float(src)
-    frames = int(v.get("nb_read_packets") or v.get("nb_frames") or 0)
+            dur = dur or (x if (x := float(src)) < 1e9 else 0.0)        # not nan or inf
+    frames = _count(v.get("nb_read_packets")) or _count(v.get("nb_frames"))
     if not fps and frames and dur:
         fps = frames / dur
     pix = str(v.get("pix_fmt") or "")
-    bits = int(v.get("bits_per_raw_sample") or (10 if "10" in pix else 12 if "12" in pix else 8))
-    w, h = int(v.get("width") or 0), int(v.get("height") or 0)
+    bits = _count(v.get("bits_per_raw_sample")) or (10 if "10" in pix else 12 if "12" in pix else 8)
+    w, h = _count(v.get("width")), _count(v.get("height"))
     # DVD and TV recordings have pixels that aren't square. Within 1 %, it is rounding.
     sar = _rate(str(v.get("sample_aspect_ratio") or "").replace(":", "/")) or 1.0
     if stretched := abs(sar - 1) > 0.01:
@@ -1040,7 +1101,7 @@ def probe(path: Path, claim: Nobody | None = None) -> dict:
         w, h = h, w
     if not (w and h):
         raise ImportFailed("This video doesn't say how large its picture is.")
-    if dur <= 0:
+    if dur < 0.001:
         raise ImportFailed("This video doesn't say how long it is, so it can't be looped.")
     # Compare the packets with what the header promises. A download that stopped can still have its
     # whole index, if that comes first (faststart). It would fail on every loop.
@@ -1710,12 +1771,13 @@ def _retry(sid: str, progress, path) -> str:
 
 def _copy_in(path: Path, part: Path, claim: Nobody) -> None:
     """Copy a file (a reflink if the disk can) and keep its time. Takes 10 minutes at most."""
-    with _Child(["cp", "--reflink=auto", "--preserve=timestamps", str(path), str(part)], "the copy", 600, claim=claim) as child:
+    with _Child(["cp", "--reflink=auto", "--preserve=timestamps", str(path), str(part)], "the copy", 600, claim=claim,
+                env=os.environ | {"LC_ALL": "C.UTF-8"}) as child:
         for _line in child.lines():
             pass
     if child.rc != 0:
         full = "No space left" in child.tail
-        raise ImportFailed("There's no room on the disk for a copy." if full else
+        raise ImportFailed("There's no space on the disk for a copy." if full else
                            "The file couldn't be copied into the library.", "" if full else _last(child.tail, path))
 
 
@@ -1881,13 +1943,14 @@ def mesh_facts(head: dict) -> dict:
     def num(*paths) -> int:
         for path in paths:
             v = get(*path, default=None)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
+            if type(v) in (int, float) and abs(v) < 1e15:       # false for nan too
                 return int(v)
         return 0
+    notes = get("notes")
     return {"tris": num(("tris",), ("lod0_tris",), ("lod0", "tris")), "verts": num(("verts",), ("lod0", "verts")),
             "source_tris": num(("source_tris",), ("tris_src",)), "lod1_tris": num(("lod1_tris",), ("lod1", "tris")),
             "edges": num(("edges", "count"), ("edges",)), "samples": num(("samples",), ("samples", "count")),
-            "up": str(get("up", default="")), "notes": [str(n) for n in get("notes", default=[]) or []][:4]}
+            "up": str(get("up", default="")), "notes": [str(n) for n in notes[:4]] if isinstance(notes, list) else []}
 
 
 def mesh_strip(sid: str, item: dict, claim: Nobody | None = None) -> Path:

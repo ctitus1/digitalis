@@ -74,9 +74,10 @@ class Control:
             if line.strip():
                 try:
                     req = json.loads(line)
-                    reply = self._ctl_handle(conn, req) if isinstance(req, dict) else {"error": "not an object"}
-                except ValueError:
+                except (ValueError, RecursionError):
                     reply = {"error": "not JSON"}
+                else:
+                    reply = self._ctl_handle(conn, req) if isinstance(req, dict) else {"error": "not an object"}
                 if reply is not None:
                     self._ctl_send(conn, reply)
         return True
@@ -130,7 +131,9 @@ class Control:
             return self.status()
         if "bench" in req:
             secs = req["bench"].get("secs", 20) if isinstance(req["bench"], dict) else 20
-            secs = max(1.0, min(120.0, float(secs)))
+            if type(secs) not in (int, float):
+                return {"error": "secs is a number, from 1 to 120"}
+            secs = float(max(1, min(120, secs)))
             # Offscreen, the look draws into a texture of its own, and one blit copies it to GTK's
             # framebuffer. Each is timed, which shows where a frame's time goes.
             self.bench_offscreen = bool(isinstance(req["bench"], dict) and req["bench"].get("offscreen"))
@@ -159,13 +162,15 @@ class Control:
     def status(self) -> dict:
         """Return the answer to {"status"}: what plays, at which rate, and what went wrong.
 
-        `backend` is the video decoder: gst-va, ffmpeg-vaapi or ffmpeg-sw.
+        `backend` is the video decoder: gst-va, ffmpeg-vaapi or ffmpeg-sw. `by_processor`: the graphics
+        have no driver, and the rate is lower for it.
         """
         kind = self.reel.kind() if self.scene == "reel" and self.reel is not None else self.scene
         st = self.media.status() if self.media is not None and kind in MEDIA else {}
         return {"scene": self.scene, "shown": self.view(), "item": self.reel.item() if self.reel else self.item,
-                "preview": self.preview is not None, "fps": round(self.fps_seen, 1),
+                "preview": self.preview is not None, "fps": round(self.fps_seen, 1) if self.ticking else 0.0,
                 "backend": st.get("backend", ""),
+                "by_processor": self.spare is not None,
                 "loading": self._named(st["loading"]) if st.get("loading") else "",
                 "title": self.media.title if st else "",
                 "look": self.media.look.id if st and self.media.look else "",

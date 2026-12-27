@@ -17,11 +17,14 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from gi.repository import Gio, GLib
+from gi.repository import GLib
 
-from common.hypr import Events
+from common import modal
+from common.hypr import Events, dark
 from common.panels import CLOCK_MARK, HOVER_WORDS, OWN_MARK
-from common.tabs import TITLE_MARK
+from common.runfiles import is_bar
+from common.still import Bell, NextInput
+from common.tabs import TITLE_MARK, BarSpace
 
 from .core import PALETTE, RUN, hypr
 
@@ -60,12 +63,11 @@ def shown_window() -> str | None:
     pointer, or else the workspace's last one. None if focus is right or the workspace is empty.
     Blocks on Hyprland.
     """
-    mon = next((m for m in json.loads(hypr("j/monitors")) if m.get("focused")), None)
-    if not mon:
+    mons, act = json.loads(hypr("j/monitors")), json.loads(hypr("j/activewindow"))
+    mon = next((m for m in mons if m.get("focused")), None)
+    if not mon or act and modal.focus_is_right(act, mons):
         return None
     name = mon.get("specialWorkspace", {}).get("name") or mon["activeWorkspace"]["name"]
-    if json.loads(hypr("j/activewindow")).get("workspace", {}).get("name") == name:
-        return None
     c = json.loads(hypr("j/cursorpos"))
     there = [k for k in json.loads(hypr("j/clients")) if k["workspace"]["name"] == name and k.get("mapped", True)]
     there.sort(key=lambda k: (not k.get("floating"), k.get("focusHistoryID", 0)))
@@ -81,25 +83,14 @@ class Hover:
     """Follows the pointer along the bar and tells the UI thread when the module changes.
 
     Waybar has no hover events. loop() compares Hyprland's pointer position with the layout that
-    scanner() reads from Waybar's accessibility tree. events() listens to Hyprland.
-
-    The tree is read over GDBus and never over libatspi, which isn't thread-safe: GTK's main loop
-    serves its connection too, and both deadlock when the bar restarts. Each call has a timeout,
-    and only Waybar is asked, so another app that hangs can't stop a scan.
+    scanner() reads from Waybar's accessibility tree (BarSpace). events() listens to Hyprland.
     """
-
-    ROOT = "/org/a11y/atspi/accessible/root"
-    ACC, COMP = "org.a11y.atspi.Accessible", "org.a11y.atspi.Component"
-    LABEL, WINDOW = 29, 1                   # ATSPI_ROLE_LABEL, ATSPI_COORD_TYPE_WINDOW
-    TIMEOUT = 400                           # ms for each call
 
     def __init__(self, app: "Quick"):
         self.app = app
         self.frames: list[tuple[int, int, list]] = []       # (width, height, [(x0, x1, key, panel)])
         self.scanned = 0.0
-        self.a11y: Gio.DBusConnection | None = None
-        self.bar: str | None = None                         # Waybar's name on the accessibility bus
-        self.roles: dict[str, int] = {}                     # path -> role of its nodes
+        self.space = BarSpace()
         self.last = None
         self.mons: list[dict] = []                          # from look_around
         self.mons_at = 0.0
@@ -110,7 +101,8 @@ class Hover:
         self.covers_read = False
         self.covers_due = True                              # read the layers again
         self.closed: frozenset = frozenset()                # COVERS whose last event was closelayer
-        self.wake = threading.Event()                       # ends the pause of loop()
+        self.wake = Bell()                                  # ends the pause of loop()
+        self.input = NextInput()
         self.pressed_at = -1e9                              # the left button, anywhere
         self.pos: tuple[float, float] | None = None         # the last reading
         self.pos_at = 0.0
@@ -135,8 +127,8 @@ class Hover:
     def rescan(self) -> None:
         """Have scanner() read the bar's layout again.
 
-        One reading is about 115 calls and 8 to 25 ms, or TIMEOUT for each call while the bar is
-        busy. On this thread, a panel that follows the pointer would stutter.
+        One reading is 8 to 25 ms, or BarSpace.TIMEOUT for each call while the bar is busy. On this
+        thread, a panel that follows the pointer would stutter.
         """
         if not self.scanning:
             self.scanning = True
@@ -185,39 +177,6 @@ class Hover:
             return "mode", "display"
         return None
 
-    def call(self, dest: str, path: str, iface: str, method: str, args, rtype: str):
-        if self.a11y is None or self.a11y.is_closed():
-            session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-            addr = session.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None,
-                                     GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, self.TIMEOUT, None).unpack()[0]
-            self.a11y = Gio.DBusConnection.new_for_address_sync(
-                addr, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
-                None, None)
-        return self.a11y.call_sync(dest, path, iface, method, args, GLib.VariantType(rtype),
-                                   Gio.DBusCallFlags.NO_AUTO_START, self.TIMEOUT, None).unpack()
-
-    def find_bar(self) -> str | None:
-        """Return Waybar's name on the accessibility bus, found by its process ID, or None."""
-        want = set()
-        for p in os.listdir("/proc"):
-            if p.isdigit():
-                try:
-                    if Path(f"/proc/{p}/comm").read_bytes().strip() == b"waybar":
-                        want.add(int(p))
-                except OSError:
-                    pass
-        if not want:
-            return None
-        for name, _path in self.call("org.a11y.atspi.Registry", self.ROOT, self.ACC, "GetChildren", None, "(a(so))")[0]:
-            try:
-                pid = self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                                "GetConnectionUnixProcessID", GLib.Variant("(s)", (name,)), "(u)")[0]
-            except GLib.Error:
-                continue
-            if pid in want:
-                return name
-        return None
-
     SCAN_BACKOFF_S = 30.0     # the longest wait after failed scans
 
     def scan(self) -> None:
@@ -229,7 +188,7 @@ class Hover:
             self._scan()
             self.fails = 0
         except Exception as e:  # noqa: BLE001 - whatever the bus says, the loop goes on
-            self.bar = None
+            self.space.forget()
             self.fails += 1
             if self.fails == 1:
                 print(f"quick: can't read the bar's layout ({e}); trying again, less and less often",
@@ -240,41 +199,21 @@ class Hover:
 
     def _scan(self) -> None:
         glyphs = {m.get("glyph", "") for m in (PALETTE.get().get("modes") or {}).values()} - {""}
-        if self.bar is None:
-            self.roles = {}
-            self.bar = self.find_bar()
-            if self.bar is None:
-                return                                     # no bar yet
-        n, acc, comp = self.bar, self.ACC, self.COMP
-        win = GLib.Variant("(u)", (self.WINDOW,))
+        if not self.space.connect():
+            return                                         # no bar yet
         frames = []
         try:
-            for _, fpath in self.call(n, self.ROOT, acc, "GetChildren", None, "(a(so))")[0]:
-                _fx, _fy, fw, fh = self.call(n, fpath, comp, "GetExtents", win, "((iiii))")[0]
+            for window in self.space.kids(self.space.ROOT):
+                labels = self.space.leaves(window)
+                at, names = self.space.extents_and_names([window, *labels], labels)
                 spots = []
-
-                def walk(path: str, depth: int = 0, spots: list = spots) -> None:
-                    if depth > 14:
-                        return
-                    # A node's role never changes, so ask only once for each.
-                    role = self.roles.get(path)
-                    if role is None:
-                        role = self.roles[path] = self.call(n, path, acc, "GetRole", None, "(u)")[0]
-                    if role == self.LABEL:
-                        x, _y, w, _h = self.call(n, path, comp, "GetExtents", win, "((iiii))")[0]
-                        if x >= 0 and w > 0:
-                            name = self.call(n, path, "org.freedesktop.DBus.Properties", "Get",
-                                             GLib.Variant("(ss)", (acc, "Name")), "(v)")[0]
-                            c = self.classify(name or "", glyphs)
-                            if c:
-                                spots.append((x, x + w, c[0], c[1]))
-                        return
-                    for _, child in self.call(n, path, acc, "GetChildren", None, "(a(so))")[0]:
-                        walk(child, depth + 1, spots)
-                walk(fpath)
-                frames.append((fw, fh, spots))
+                for path in labels:
+                    x, _y, w, _h = at[path]
+                    if x >= 0 and w > 0 and (c := self.classify(names[path] or "", glyphs)):
+                        spots.append((x, x + w, *c))
+                frames.append((*at[window][2:], spots))
         except GLib.Error:
-            self.bar = None                 # the bar has restarted: find it at the next scan
+            self.space.forget()             # the bar has restarted: find it at the next scan
             return
         self.frames = frames
 
@@ -323,11 +262,12 @@ class Hover:
     def dragging() -> bool:
         """Return whether a window is being dragged or the overview is open.
 
-        The pointer then crosses the bar for another reason.
+        The pointer then crosses the bar for another reason. A mark from later than now is an old
+        one: the clock has been set back since.
         """
         for mark in (DRAG_MARK, OVERVIEW_MARK):
             try:
-                if time.time() - mark.stat().st_mtime < 1.5:
+                if 0 <= time.time() - mark.stat().st_mtime < 1.5:
                     return True
             except OSError:
                 pass
@@ -335,7 +275,10 @@ class Hover:
 
     DROP_S = 1.5              # so soon after a window drag, the bar opens nothing
 
-    STILL_S = (2.0, 30.0)     # after this rest, read every 35 ms, then every 150
+    # After a rest of 2 s, wait for the next input, at most REST_S. Without ext-idle-notify, read every
+    # 35 ms, and every 150 after 30 s.
+    STILL_S = (2.0, 30.0)
+    REST_S = 5.0
 
     @staticmethod
     def locked() -> bool:
@@ -354,10 +297,12 @@ class Hover:
         raw = json.loads(hypr("j/monitors"))
         self.mons = [logical(m) for m in raw]
         self.mons_at = now
-        dark = bool(raw) and all(not m.get("dpmsStatus", True) for m in raw)
-        asleep = dark or self.locked()
+        asleep = dark(raw) or self.locked()
         covered = {m["name"] for m in raw if m.get("dpmsStatus", True) and self.fullscreen(m)}
-        self.peek = self.peeking() & covered if covered else set()
+        peek = self.peeking() & covered if covered else set()
+        if gone := (self.peek & covered) - peek:    # Super+Z put the bar away, and its panel goes too
+            GLib.idle_add(lambda: (self.app.bar_gone(gone), False)[1], priority=GLib.PRIORITY_DEFAULT)
+        self.peek = peek
         if covered != self.full:                    # the panels change their layer
             self.full = covered
             GLib.idle_add(lambda: (self.app.over_fullscreen(), False)[1])
@@ -381,7 +326,7 @@ class Hover:
         """
         try:
             return {name for name, mon in json.loads(hypr("j/layers")).items()
-                    if any(ls.get("namespace") == "waybar" for ls in (mon.get("levels") or {}).get("3", ()))}
+                    if any(ls.get("namespace") == "waybar" and is_bar(ls.get("pid") or 0) for ls in (mon.get("levels") or {}).get("3", ()))}
         except (OSError, ValueError, AttributeError, TypeError):
             return set()
 
@@ -404,6 +349,17 @@ class Hover:
         if came & CLOSES:
             GLib.idle_add(lambda: (self.app.close(), False)[1], priority=GLib.PRIORITY_DEFAULT)
 
+    def pause(self, seconds: float, rests: bool) -> None:
+        """Wait before the next look. While the pointer rests, wait for the next input in its place.
+
+        REST_S ends that too: without any input, the screens go off and the session locks.
+        """
+        if rests and self.input.ask():
+            self.wake.wait(self.REST_S, self.input.fd)
+            self.input.heard()
+        else:
+            self.wake.wait(seconds)
+
     def loop(self) -> None:
         was_in, blocked, was_dragging = False, False, False
         last_xy, still_since = None, 0.0
@@ -424,8 +380,7 @@ class Hover:
                     if self.last is not None:
                         self.last = None
                         GLib.idle_add(lambda: (self.app.on_hover(None), False)[1], priority=GLib.PRIORITY_DEFAULT)
-                    self.wake.wait(1.0)
-                    self.wake.clear()
+                    self.pause(1.0, True)
                     continue
                 drag = self.dragging()
                 if drag and not was_dragging:
@@ -462,8 +417,8 @@ class Hover:
                             self.rescan()
                     elif inside and due:
                         self.rescan()
-                    elif not self.frames and now >= self.retry_at and now - self.scanned > 5.0:
-                        # No layout yet. A panel opened with a key needs it to drop under its module
+                    elif (not fr or abs(fr[0] - m["lw"]) > 2) and now >= self.retry_at and now - self.scanned > 5.0:
+                        # No layout yet, or one from before a change of the resolution. A panel opened with a key needs it to drop under its module
                         # (Quick.readout).
                         self.rescan()
                     was_in = inside
@@ -492,8 +447,7 @@ class Hover:
                 pause = 0.012 if hurry or still < self.STILL_S[0] else 0.035 if still < self.STILL_S[1] else 0.15
             else:
                 pause = 0.035 if (near or self.app.shown) and still < self.STILL_S[1] else 0.15
-            if self.wake.wait(pause):
-                self.wake.clear()
+            self.pause(pause, not hurry and still >= self.STILL_S[0])
 
     @staticmethod
     def fullscreen(m: dict) -> bool:
@@ -562,8 +516,8 @@ class Hover:
                         if any(ln.startswith(b"workspace>>") for ln in lines):
                             GLib.idle_add(lambda: (self.app.on_workspace(), False)[1])
                         if any(ln.startswith((b"fullscreen>>", b"workspace>>", b"focusedmon>>", b"activespecial>>"))
-                               for ln in lines):
-                            self.mons_at = 0.0          # look_around(): the bar may be visible again
+                               for ln in lines) or b"openlayer>>waybar" in lines:
+                            self.mons_at = 0.0          # look_around(): the bar may be visible again, or gone
                             self.wake.set()
                         if b"fullscreen>>1" in lines:
                             # After the fullscreen animation (windowsMove), which takes 320 ms.

@@ -28,7 +28,7 @@ All of this is in `lib/digitalis/bar.py`.
 - `end_stuck()` looks at Waybar for 12 s after a change of the screens. It kills one whose main thread waits in `futex` or `do_wait` for 3 s without any progress.
   It also kills one whose main thread works for 3 s without a rest while a screen has no bar.
 - Busy alone is no sign, and neither is Hyprland not answering. The 3 s are processor time, so a slow start on a busy machine isn't mistaken: a start takes 0.2 s.
-- `end_full()` restarts a Waybar with more than 600 open files, once the screens have settled. It has 49 at the start and 620 after 27 screens.
+- `end_full()` restarts a Waybar with more than 600 open files, 12 s after a change of the screens. It has 49 at the start and 620 after 27 screens.
 - `bar_strays()` finds the commands left behind before each start.
 
 ## Consequences

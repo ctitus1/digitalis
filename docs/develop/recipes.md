@@ -46,8 +46,8 @@ In `lib/digitalis/cli.py`:
      "bootseq": "bootseq:cmd_bootseq", "status": "status:cmd_status", "session": "session:cmd_session",
 +    "uptime": "status:cmd_uptime",
 @@
--NO_ARGS = ("menu", "power", "clip", "llm", "emoji", "keys", "win", "bootseq", "status", "peek", "btop", "lock", "sleep", "drift")
-+NO_ARGS = ("menu", "power", "clip", "llm", "emoji", "keys", "win", "bootseq", "status", "peek", "btop", "lock", "sleep", "drift", "uptime")
+-NO_ARGS = ("menu", "power", "llm", "emoji", "keys", "win", "bootseq", "status", "peek", "btop", "lock", "sleep", "drift", "version")
++NO_ARGS = ("menu", "power", "llm", "emoji", "keys", "win", "bootseq", "status", "peek", "btop", "lock", "sleep", "drift", "version", "uptime")
 ```
 
 In `lib/digitalis/commands.py`:
@@ -61,7 +61,7 @@ In `lib/digitalis/commands.py`:
 - `use()` takes the command, its arguments, the group in the help, what it changes, one line, and more if there is more to say.
   The help, completion and [All commands](../reference/commands.md) come from it.
 - A command that takes arguments isn't in `NO_ARGS`. It calls `usage("uptime")` for ones it doesn't know.
-- Raise `Fail` with a sentence that says what to do. `cli.py` prints it and exits with 1.
+- Raise `Fail` with a sentence that says what to do. `cli.py` prints it and exits with 1. After a key, it shows it as a notification.
 - `lib/digitalis` loads a module when its command is typed. A new module also needs a place in `docs/docs.toml`, which says what may import what.
 
 See it: `bin/digitalis uptime`. Test it: `tools/check core`.
@@ -101,23 +101,23 @@ In `lib/digitalis/bar_modules.py`:
 +
  def wb_mode() -> dict:
 @@
--WB_ONCE = {"gpu": wb_gpu, "mode": wb_mode, "perf": wb_perf, "claude": wb_claude, "kbd": wb_kbd}
-+WB_ONCE = {"gpu": wb_gpu, "mode": wb_mode, "perf": wb_perf, "claude": wb_claude, "kbd": wb_kbd, "uptime": wb_uptime}
+-WB_ONCE = {"gpu": wb_gpu, "mode": wb_mode, "perf": wb_perf, "claude": wb_claude, "kbd": wb_kbd, "screens": wb_screens}
++WB_ONCE = {"gpu": wb_gpu, "mode": wb_mode, "perf": wb_perf, "claude": wb_claude, "kbd": wb_kbd, "screens": wb_screens, "uptime": wb_uptime}
 ```
 
 In `templates/waybar-config.jsonc`:
 
 ```diff
--                     "pulseaudio", "custom/brt", "custom/kbd", "battery",
-+                     "pulseaudio", "custom/brt", "custom/kbd", "custom/uptime", "battery",
+-                     "pulseaudio", "custom/brt", "custom/kbd", "custom/screens", "battery",
++                     "pulseaudio", "custom/brt", "custom/kbd", "custom/screens", "custom/uptime", "battery",
 @@
 +  "custom/uptime": {
 +    "exec": "~/.local/bin/digitalis waybar uptime",
 +    "return-type": "json",
 +    "interval": 60,
-+    "signal": 11,
++    "signal": 12,
 +    "tooltip": false,
-+    "on-click": "~/.config/hypr/scripts/dg.sh quick system"
++    "on-click": "$DIGITALIS_ONCE ~/.config/hypr/scripts/dg.sh quick system"
 +  },
 +
    // the keyboard lighting, with its own panel (effect, brightness, speed)
@@ -126,21 +126,21 @@ In `templates/waybar-config.jsonc`:
 In `templates/waybar-style.css`:
 
 ```diff
--#bluetooth, #pulseaudio, #custom-brt, #battery, #custom-kbd, #custom-local, #clock, #custom-perf {
-+#bluetooth, #pulseaudio, #custom-brt, #battery, #custom-kbd, #custom-uptime, #custom-local, #clock, #custom-perf {
+-#bluetooth, #pulseaudio, #custom-brt, #battery, #custom-kbd, #custom-screens, #custom-local, #clock, #custom-dnd, #custom-mic, #custom-layout, #custom-perf {
++#bluetooth, #pulseaudio, #custom-brt, #battery, #custom-kbd, #custom-screens, #custom-uptime, #custom-local, #clock, #custom-dnd, #custom-mic, #custom-layout, #custom-perf {
 @@
--#bluetooth, #pulseaudio, #custom-brt, #battery, #custom-kbd, #custom-local, #clock, #custom-perf, #custom-more,
-+#bluetooth, #pulseaudio, #custom-brt, #battery, #custom-kbd, #custom-uptime, #custom-local, #clock, #custom-perf, #custom-more,
+-#bluetooth, #pulseaudio, #custom-brt, #battery, #custom-kbd, #custom-screens, #custom-local, #clock, #custom-dnd, #custom-mic, #custom-layout, #custom-perf, #custom-more,
++#bluetooth, #pulseaudio, #custom-brt, #battery, #custom-kbd, #custom-screens, #custom-uptime, #custom-local, #clock, #custom-dnd, #custom-mic, #custom-layout, #custom-perf, #custom-more,
 @@
--#custom-brt:hover, #battery:hover, #custom-kbd:hover, #custom-local:hover, #clock:hover { background-color: @overlay; }
-+#custom-brt:hover, #battery:hover, #custom-kbd:hover, #custom-uptime:hover, #custom-local:hover, #clock:hover { background-color: @overlay; }
+-#custom-brt:hover, #battery:hover, #custom-kbd:hover, #custom-screens:hover, #custom-local:hover, #clock:hover, #custom-dnd:hover, #custom-mic:hover, #custom-layout:hover { background-color: @overlay; }
++#custom-brt:hover, #battery:hover, #custom-kbd:hover, #custom-screens:hover, #custom-uptime:hover, #custom-local:hover, #clock:hover, #custom-dnd:hover, #custom-mic:hover, #custom-layout:hover { background-color: @overlay; }
 ```
 
 In `widgets/common/protocol.py`:
 
 ```diff
--BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC = 1, 2, 7, 8, 9, 10
-+BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC, BAR_UPTIME = 1, 2, 7, 8, 9, 10, 11
+-BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC, BAR_SCREENS = 1, 2, 7, 8, 9, 10, 11
++BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC, BAR_SCREENS, BAR_UPTIME = 1, 2, 7, 8, 9, 10, 11, 12
 @@
      Sig(BAR_REC, ("waybar",), "Read the recording's time again"),
 +    Sig(BAR_UPTIME, ("waybar",), "Read **UP** again"),
@@ -149,8 +149,8 @@ In `widgets/common/protocol.py`:
 In `widgets/common/tabs.py`:
 
 ```diff
--from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_OWN
-+from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_OWN, BAR_UPTIME
+-from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_MODE, BAR_OWN, BAR_SCREENS
++from common.protocol import BAR_CLAUDE, BAR_KBD, BAR_MODE, BAR_OWN, BAR_SCREENS, BAR_UPTIME
 @@
      Step("llm", "LLM Qwen3", 85),
 +    Step("uptime", "UP 88d 88h", 85, BAR_UPTIME),
@@ -166,8 +166,8 @@ In `widgets/common/panels.py`:
 In `lib/digitalis/commands.py`:
 
 ```diff
--        mode  gpu  ollama  perf  claude  kbd  media  net  system
-+        mode  gpu  ollama  perf  claude  kbd  uptime  media  net  system
+-        mode  gpu  ollama  perf  claude  kbd  screens  media  net  system
++        mode  gpu  ollama  perf  claude  kbd  screens  uptime  media  net  system
 ```
 
 - `READINGS` in `tabs.py` is the order in which readings give way on a narrow bar, the least useful first. A row has the reading at its
@@ -238,25 +238,25 @@ In `widgets/common/panels.py`:
 In `widgets/quick/panels/registry.py`:
 
 ```diff
- from .lighting import Lighting
+ from .screens import Screens
 +from .uptime import Uptime
 @@
--PANELS = {p.name: p for p in (Audio, Display, Network, Bluetooth, Power, Calendar, Media, System, AI, Lighting)}
-+PANELS = {p.name: p for p in (Audio, Display, Network, Bluetooth, Power, Calendar, Media, System, AI, Lighting, Uptime)}
+-PANELS = {p.name: p for p in (Audio, Display, Network, Bluetooth, Power, Calendar, Media, System, AI, Lighting, Screens)}
++PANELS = {p.name: p for p in (Audio, Display, Network, Bluetooth, Power, Calendar, Media, System, AI, Lighting, Screens, Uptime)}
 ```
 
 In `config/hypr/scripts/dg.sh`:
 
 ```diff
--    "quick calendar" | "quick lighting" | "quick system" | "quick ai" | "quick media" | "quick local")
-+    "quick calendar" | "quick lighting" | "quick uptime" | "quick system" | "quick ai" | "quick media" | "quick local")
+-    "quick calendar" | "quick lighting" | "quick screens" | "quick system" | "quick ai" | "quick media" | "quick local")
++    "quick calendar" | "quick lighting" | "quick screens" | "quick uptime" | "quick system" | "quick ai" | "quick media" | "quick local")
 ```
 
 In `lib/digitalis/commands.py`:
 
 ```diff
--        lighting for the keyboard, system, ai, media, or calendar for the time.
-+        lighting for the keyboard, uptime, system, ai, media, or calendar for the time.
+-        lighting for the keyboard, screens, system, ai, media, or calendar for the time.
++        lighting for the keyboard, screens, uptime, system, ai, media, or calendar for the time.
 ```
 
 - The row in `panels.py` has the name, the title, the width in pixels, the readings that drop it, and what it's for. Its place is that on the bar.
@@ -277,14 +277,14 @@ In `widgets/quick/panels/display.py`:
 
 ```diff
      return {"theme": "The mode", "wall": "The wallpaper", "fx": "The screen effect", "gaps": "The window gaps",
--            "perf": "Performance mode"}.get(cmd, cmd)
-+            "zones": "Drag zones", "perf": "Performance mode"}.get(cmd, cmd)
+-            "perf": "Performance mode", "night": "Night light"}.get(cmd, cmd)
++            "zones": "Drag zones", "perf": "Performance mode", "night": "Night light"}.get(cmd, cmd)
 @@
          self.gaps = Toggle(lambda on: self.dg("gaps", "on" if on else "off", held=self.gaps))
 +        self.zones = Toggle(lambda on: self.dg("zones", "on" if on else "off", held=self.zones))
 @@
--        self.errs = {k: note(bad=True) for k in ("theme", "wall", "fx", "gaps", "perf")}
-+        self.errs = {k: note(bad=True) for k in ("theme", "wall", "fx", "gaps", "zones", "perf")}
+-        self.errs = {k: note(bad=True) for k in ("theme", "wall", "fx", "night", "gaps", "perf")}
++        self.errs = {k: note(bad=True) for k in ("theme", "wall", "fx", "night", "gaps", "zones", "perf")}
 @@
                  switch_row("Window gaps", self.gaps), self.errs["gaps"],
 +                switch_row("Drag zones", self.zones), self.errs["zones"],

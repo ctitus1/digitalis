@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import errno
 import itertools
 import json
 import os
@@ -21,16 +22,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from .base import CONF, CURRENT, HOME, REPO, RUN, TEMPLATES, Fail, usage
+from .base import CONF, CURRENT, HOME, REPO, RUN, STATE_DIR, TEMPLATES, Fail, hw, usage
 from .checkout import Edit, checkout, edits
-from .proc import copies, have, in_session, pids_named, running_pid, sh, starting
+from .proc import copies, have, in_session, pids_named, ping, running_pid, sh, starting
 from .services import SERVICES, Service
 from .hypr import hypr_json, in_hyprland
-from .state import DRIFT_MODE, STATE_FILE, THEMES_FILE, load_state
+from .state import DRIFT_MODE, STATE_FILE, THEMES_FILE, broken, load_state
 from .palette import PALETTE, load_palette, read_toml
 from .iridium import drift_held
 from .own import OWN_MANIFEST, commands_of, entries, expand, failures, own_sources, replaced
-from .own_parts import BAR_LOCAL, MAKO_LOCAL, bar_held, bar_own
+from .own_parts import BAR_LOCAL, MAKO_LOCAL, bar_held, bar_own, not_there
 from .render import RENDERED, build_context, filled
 from .residents import stock_agent_up
 from .watch import STARTS, resident_wanted
@@ -38,10 +39,13 @@ from .menus import LOCAL_MENU, own_rows
 from .media import LOCAL_PANEL
 from .wall_core import wall_own_faults
 from .session import and_list
+from .local_conf import LOCAL
+from . import local_conf
 
-from common import binds
+from common import procs
 from common.labels import MODE_ALIASES, OWN_LOOKS
 from common.panels import HOVER_WORDS
+from common.runfiles import is_bar
 from common.settings import BY_KEY, checked
 
 # A program that needs longer is frozen, and one that is being started again is back by then.
@@ -49,6 +53,7 @@ ANSWER_S = 2.0
 # Waybar reads its settings this long after it starts, and a first login writes them at the same
 # time.
 LOGIN_S = 0.5
+ROOM = 1 << 20          # bytes. With less, the disk counts as full
 OFTEN = 3               # starts in the last hour that are worth a word
 HOUR_S = 3600
 
@@ -79,6 +84,7 @@ MEANS = {
     "auth": "Apps can't ask for your password.",
     "modal": "If a menu crashes while it's open, the shortcuts stay off.",
     "thaw": "A terminal can stay frozen after a change of workspace.",
+    "clip": "What you copy goes when its program closes, and Super+V has nothing new.",
     "osd": "Volume and brightness still change, but nothing shows it.",
     "quick": "Resting the pointer on the bar opens nothing.",
 }
@@ -107,27 +113,35 @@ def edit(path: Path, line: int = 0, column: int = 0) -> str:
     return f"nano {at}{short(path)}"
 
 
+def give_back(path: Path) -> str:
+    """Return the command that lets the user read and write a file or a folder again."""
+    mode = "u+rwx" if path.is_dir() else "u+rw"
+    try:
+        mine = path.stat().st_uid == os.getuid()
+    except OSError:
+        mine = False
+    return f"chmod {mode} {short(path)}" if mine else f'sudo chown {"-R " if path.is_dir() else ""}"$USER": {short(path)} && chmod {mode} {short(path)}'
+
+
 # ── the programs
 def stat_of(pid: int) -> tuple[str, float]:
     """Return a process's state letter and when it started, in seconds since the epoch.
 
     Return ("", 0.0) if it has ended.
     """
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
-    except OSError:
+    f = procs.stat(pid)
+    if not f:
         return "", 0.0
-    since_boot = time.clock_gettime(time.CLOCK_BOOTTIME) - int(fields[19]) / os.sysconf("SC_CLK_TCK")
-    return fields[0], time.time() - since_boot
+    since_boot = time.clock_gettime(time.CLOCK_BOOTTIME) - int(f[procs.BORN]) / os.sysconf("SC_CLK_TCK")
+    return f[procs.STATE], time.time() - since_boot
 
 
 def tree_of(service: Service, pid: int) -> Path:
     """Return the checkout that a program was started from."""
     try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        script = next(Path(a.decode()) for a in argv[1:] if a and not a.startswith(b"-"))
+        script = next(a for a in procs.argv(pid)[1:] if not a.startswith("-"))
         return Path(os.readlink(f"/proc/{pid}/cwd"), script).resolve().parents[service.script.count("/")]
-    except (OSError, StopIteration, UnicodeDecodeError, IndexError):
+    except (OSError, StopIteration, IndexError):
         return checkout()
 
 
@@ -152,14 +166,13 @@ def error_in(log: Path, before: bool = False) -> str:
 
 def answers(name: str) -> str:
     """Ask a program over its socket for a sign of life. Return running, frozen or unreachable."""
-    ask = {"menu.sock": b'{"op": "ping"}\n', "wall.sock": b'{"status": true}\n'}.get(name, b"ping")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(ANSWER_S)
             s.connect(str(RUN / name))
-            s.sendall(ask)
+            s.sendall(ping(name))
             s.recv(64)              # nothing, from older code, is a sign of life too
-    except TimeoutError:
+    except (TimeoutError, BlockingIOError):         # the second: its queue is full, so it takes nobody
         return "frozen"
     except (FileNotFoundError, ConnectionRefusedError):
         return "unreachable"
@@ -173,13 +186,13 @@ def wanted(service: Service) -> bool:
     if service.name == "drift":
         return load_state()["mode"] == DRIFT_MODE and not drift_held()
     try:
-        return resident_wanted(service.name) if service.watched else service.name in ("waybar", "idle")
+        return resident_wanted(service.name) if service.watched else service.name == "idle" or service.name == "waybar" and load_state()["bar"]
     except Fail:                    # the settings can't be read, which is a finding of its own
         return False
 
 
 def pid_of(service: Service, others: dict[str, list[int]]) -> int:
-    return running_pid(service.name) or 0 if service.script else next(filter(in_session, others[service.name]), 0)
+    return running_pid(service.name) or 0 if service.script else next((p for p in others[service.name] if in_session(p) and (service.name != "waybar" or is_bar(p))), 0)
 
 
 def look() -> list[Seen]:
@@ -239,6 +252,11 @@ def restart(service: Service, pid: int, hard: bool = False) -> str:
     return f"kill -9 {pid}" if hard else f"kill {pid}"
 
 
+def start(service: Service) -> str:
+    """Return the command that starts a program that doesn't run."""
+    return f"digitalis {'kbd ' + load_state()['kbd'] if service.name == 'kbd' else START.get(service.name) or service.command}"
+
+
 def keyboard_node() -> Path | None:
     """Return the device of the keyboard's lighting."""
     return next(Path("/dev/input/by-id").glob("usb-MSI_MysticLight_MS-1605*-hidraw"), None)
@@ -252,14 +270,11 @@ def missing_one(s: Service, starts: int) -> Finding:
         node = keyboard_node()
         if node and not os.access(node, os.W_OK):
             return Finding("permission", "The keyboard is there, but lighting it needs permission.", short(checkout() / "install/keyboard.sh"), (s.name,))
-        command = f"digitalis kbd {load_state()['kbd']}"
-    else:
-        command = f"digitalis {START.get(s.name) or s.command}"
     if why := error_in(log):
         what.append(f"It ended with {why}")
     elif starts >= OFTEN:
         what.append(f"It has stopped {starts} times in the last hour.")
-    return Finding("missing", " ".join(filter(None, what)), command, (s.name,), str(log) if log.exists() else "")
+    return Finding("missing", " ".join(filter(None, what)), start(s), (s.name,), str(log) if log.exists() else "")
 
 
 def lately() -> dict[str, int]:
@@ -341,6 +356,27 @@ def leftovers(seen: list[Seen]) -> list[Finding]:
 
 
 # ── the files
+def unwritable() -> list[Finding]:
+    """Return why settings can't be saved: no space, or a folder that isn't the user's to write in."""
+    found, told = [], set()
+    for folder in (CONF, STATE_DIR, CURRENT, RUN):
+        if not folder.is_dir():
+            continue
+        try:
+            fs, device = os.statvfs(folder), folder.stat().st_dev
+        except OSError:
+            continue
+        if fs.f_flag & os.ST_RDONLY or fs.f_bavail * fs.f_frsize < ROOM or fs.f_files and not fs.f_favail:
+            if device not in told:
+                told.add(device)
+                why = "is on a file system that is read-only" if fs.f_flag & os.ST_RDONLY else "has no room left"
+                command = f"findmnt -T {short(folder)}" if fs.f_flag & os.ST_RDONLY else "du -xhd 2 ~ 2>/dev/null | sort -h | tail -n 20"
+                found.append(Finding("space", f"{short(folder)} {why}, so no setting can be saved.", command, (short(folder),)))
+        elif not os.access(folder, os.W_OK | os.X_OK):
+            found.append(Finding("permission", f"{short(folder)} can't be written in, so no setting there can be saved.", give_back(folder), (short(folder),)))
+    return found
+
+
 def settings() -> list[Finding]:
     """Return what is wrong with state.json and themes.json."""
     found = []
@@ -350,8 +386,9 @@ def settings() -> list[Finding]:
         except FileNotFoundError:
             continue
         except OSError as e:
-            found.append(Finding("settings", f"{path.name} can't be read ({e.strerror}), so {lost}.",
-                                 f'sudo chown "$USER": {short(path)} && chmod u+rw {short(path)}', (path.name,)))
+            # A folder, or a link that leads round in a circle, isn't put right by a permission.
+            command = give_back(path) if e.errno in (errno.EACCES, errno.EPERM) else f"mv {short(path)} {short(path)}.broken"
+            found.append(Finding("settings", f"{path.name} can't be read ({e.strerror}), so {lost}.", command, (path.name,)))
             continue
         except ValueError as e:
             line, column = getattr(e, "lineno", 0), getattr(e, "colno", 0)
@@ -359,9 +396,12 @@ def settings() -> list[Finding]:
             found.append(Finding("settings", f"{path.name} isn't valid JSON, so {lost}.{where} The next setting you change starts it afresh, "
                                  f"and keeps this one as {path.name}.broken.", edit(path, line, column), (path.name,)))
             continue
+        if why := broken(path):
+            found.append(Finding("settings", f"{path.name} {why}, so {lost}. The next setting you change starts it afresh, "
+                                 f"and keeps this one as {path.name}.broken.", edit(path), (path.name,)))
+            continue
         if path != STATE_FILE:
             continue
-        raw = raw if isinstance(raw, dict) else {}
         wrong = [k for k, v in raw.items() if k in BY_KEY and checked(BY_KEY[k], v) is None]
         mode = raw.get("mode")
         if isinstance(mode, str) and load_state()["mode"] != MODE_ALIASES.get(mode, mode):
@@ -420,7 +460,11 @@ def packages() -> list[Finding]:
 
 def fonts() -> list[Finding]:
     """Return the fonts of install/fonts.sh that aren't there: icons are boxes without them."""
-    gone = [f for f in ("JetBrainsMono Nerd Font", "Symbols Nerd Font", "Barlow Semi Condensed") if sh("fc-list", "-q", f) is not None and sh("fc-list", "-q", f).returncode]
+    r = sh("fc-list", ":", "family", capture=True)
+    if r is None or r.returncode:
+        return []
+    there = {name.strip() for line in r.stdout.splitlines() for name in line.split(",")}
+    gone = [f for f in ("JetBrainsMono Nerd Font", "Symbols Nerd Font", "Barlow Semi Condensed") if f not in there]
     if not gone:
         return []
     return [Finding("fonts", f"{and_list(gone)} {'is' if len(gone) == 1 else 'are'} missing, so some icons are boxes.", short(checkout() / "install/fonts.sh"), tuple(gone))]
@@ -460,7 +504,7 @@ def colours() -> list[Finding]:
 
 def additions() -> list[Finding]:
     """Return the mistakes in what the user adds: templates, settings for notifications and the bar, commands."""
-    if not (own_sources() or MAKO_LOCAL.exists() or BAR_LOCAL.exists()):
+    if not (own_sources() or MAKO_LOCAL.exists() or os.path.lexists(BAR_LOCAL)):
         return []
     try:
         _jobs, faults = filled(build_context(load_palette(), load_state()["mode"]))
@@ -470,6 +514,8 @@ def additions() -> list[Finding]:
     found = [Finding("own", f.what + ("" if f.what.endswith((".", "?")) else "."), edit(f.path, f.line), (short(f.path),)) for f in dict.fromkeys(faults)]
     found += [Finding("own-command", f"Your command {name} failed when the colours last changed: {why}.", edit(OWN_MANIFEST), (short(OWN_MANIFEST),))
               for name, why in failures().items() if name in wanted]
+    found += [Finding("own-reading", f"Your reading {name} shows nothing: there is no {program}.", edit(BAR_LOCAL), (short(BAR_LOCAL),))
+              for name, program in not_there()]
     if bar_held():
         mine = [short(f) for f in bar_own()]
         found.append(Finding("own-bar", f"The bar runs without {and_list(mine)}, because it ended twice with {'it' if len(mine) == 1 else 'them'}. "
@@ -494,48 +540,24 @@ def own_panel() -> list[Finding]:
                 and isinstance(st.value, ast.Constant) and (of := HOVER_WORDS.get(str(st.value.value).strip()))):
             return [Finding("own-panel", f"Your panel's word is {st.value.value}, which a reading of Digitalis begins with. Yours opens there in place of its panel, {of}. "
                             f"Take another word, then run {again}.", edit(LOCAL_PANEL, st.lineno), (short(LOCAL_PANEL),))]
+    try:                                                     # what the panels found as they ran it (panels/base.py)
+        said = json.loads((RUN / "own-panel.json").read_text())
+        if said.get("why") and said["file"] == LOCAL_PANEL.stat().st_mtime_ns:
+            line = said.get("line", 0)
+            return [Finding("own-panel", f"Your panel has a mistake: {said['why']}{f', in line {line}' if line else ''}. After the repair, run {again}.",
+                            edit(LOCAL_PANEL, line), (short(LOCAL_PANEL),), short(RUN / "quick.log"))]
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
     return []
 
 
-def twice() -> list[Finding]:
-    """Return the keys that have a built-in shortcut and one of the user's own, since both run, and unbinds that miss.
-
-    It reads the files, so it also works outside the desktop.
-    """
-    known: dict[str, str] = {}
-    folder, own = checkout() / "config/hypr", CONF / "hypr/local.conf"
-    for file in (folder / "hyprland.conf", folder / "binds.conf"):
-        with contextlib.suppress(OSError):
-            known |= dict(re.findall(r"^\$(\w+)\s*=\s*([^#\n]*?)\s*(?:#.*)?$", file.read_text(), re.M))
-    # Those that only send an event are listeners, made to run beside another.
-    built_in = [b for b in binds.lines(folder / "binds.conf", dict(known)) if b.flags is not None and ("d" in b.flags or b.dispatcher != "event")]
-    all_of, theirs, taken = built_in, [], []
-    for b in binds.lines(own, known):
-        if b.flags is not None:
-            theirs.append(b)
-        elif b.mask == 0 and b.key == "" and not b.does:            # unbind = all
-            built_in, theirs = [], []
-        else:                                                       # Hyprland tells T from t here
-            if not any((x.mask, x.key) == (b.mask, b.key) for x in [*built_in, *theirs]):
-                taken.append(b)
-            built_in, theirs = ([x for x in there if (x.mask, x.key) != (b.mask, b.key)] for there in (built_in, theirs))
-    found, told = [], set()
-    for b in theirs:
-        if not (same := [x for x in built_in if x.chord == b.chord]):
-            continue
-        s = binds.stroke({m for bit, m in binds.MODS if b.mask & bit}, b.key)
-        keys = "+".join([*s.mods, binds.name(s.key).text])
-        told.add(b.chord[:2])
-        spelt = " An unbind has to spell the key in just that way." if any(x.chord[:2] == b.chord[:2] for x in taken) else ""
-        found.append(Finding("key", f"{keys} is bound twice, and both run: “{same[0].does}” from Digitalis and “{b.does}” from {short(b.file)}. To keep only yours, "
-                             f"put this line above it: unbind = {same[0].written}.{spelt}", edit(b.file, b.line), (keys,)))
-    # An unbind that takes nothing off, because Digitalis spells the key in another way, perhaps since an update.
-    left = {b.chord[:2]: b for b in built_in}
-    for b in taken:
-        if (x := left.get(b.chord[:2])) and x in all_of and b.chord[:2] not in told:
-            found.append(Finding("key", f"unbind = {b.written} in {short(b.file)} takes nothing off, so “{x.does}” still runs. Write it as Digitalis does: unbind = {x.written}",
-                                 edit(b.file, b.line), (b.written,)))
-    return found
+def own_hyprland() -> list[Finding]:
+    """Return the mistakes in the user's Hyprland settings that Hyprland doesn't show. It works outside the desktop too."""
+    said = local_conf.mistakes()
+    found = [Finding(m.id, f"{local_conf.place(m.file, m.line)}: {m.what}", edit(m.file, m.line), (short(m.file),)) for m in said]
+    # A file that leads back to itself is read again and again, and so would each of its shortcuts be.
+    return found if any(m.id == "loop" for m in said) else found + [
+        Finding(m.id, m.what, edit(m.file, m.line), (short(m.file),)) for m in local_conf.twice()]
 
 
 def menu_rows() -> list[Finding]:
@@ -557,18 +579,47 @@ def hyprland() -> list[Finding]:
     said = hypr_json("configerrors")
     if not isinstance(said, list):
         return [Finding("hyprland", "Hyprland doesn't answer.", "hyprctl version")]
-    errors = [e.strip() for e in said if isinstance(e, str) and e.strip() not in ("", "no errors")]
-    # An error in a sourced file comes a second time, quoted by an error for the line that sources
-    # it.
-    errors = [e for e in errors if not any(e != other and e.endswith(other) for other in errors)]
+    # Each error comes a second time, quoted by one for the line that sources its file.
+    lines = [line.rpartition("Config error in file ")[2].strip() for e in said if isinstance(e, str) for line in e.splitlines()]
+    errors = [e for e in dict.fromkeys(lines) if e not in ("", "no errors")]
     if not errors:
         return []
-    first = " ".join(errors[0].split())
+    at = re.match(r"(?:in file )?(/.+?)(?: at line (\d+))?: (.*)", errors[0])
+    path, line, why = (Path(at[1]), int(at[2] or 0), at[3]) if at else (LOCAL, 0, errors[0])
+    if line and (lost := unopened(path, line)):
+        return [lost]
+    if "Unclosed category" in why and (line := local_conf.open_brace(path)):
+        why = "this { has no }, so Hyprland doesn't read what comes after it as you mean it."
+    if "overshadowed" in why and (told := line_of(path, line).partition("=")[2].split(",")[:2])[1:]:
+        why = f"Digitalis has a gesture there already. Put this line above yours: gesture = {told[0].strip()}, {told[1].strip()}, unset"
+    if now := local_conf.rule_now(line_of(path, line)):
+        why = f"window rules are written in another way since Hyprland 0.53. This one is: {now}"
     many = f"Hyprland objects to {len(errors)} lines of its settings. The first:" if len(errors) > 1 else "Hyprland objects to a line of its settings:"
-    at = re.search(r"in file (\S+) at line (\d+)", first)
-    path, line = (Path(at[1]), int(at[2])) if at else (HOME / ".config/hypr/hyprland.conf", 0)
     command = "digitalis theme reload" if path.is_relative_to(CURRENT) else edit(path, line)
-    return [Finding("hyprland", f"{many} {first.removeprefix('Config error ')}", command, (short(path),))]
+    return [Finding("hyprland", f"{many} {local_conf.place(path, line)}: {why}", command, (short(path),))]
+
+
+def line_of(path: Path, line: int) -> str:
+    try:
+        return path.read_text(errors="replace").splitlines()[line - 1].strip()
+    except (OSError, IndexError):
+        return ""
+
+
+def unopened(path: Path, line: int) -> Finding | None:
+    """Return the fault of the file that a `source =` line of Digitalis's own names, or None. That line itself is right."""
+    name, _, value = line_of(path, line).partition("=")
+    if name.strip() != "source" or not path.resolve().is_relative_to(checkout().resolve()):
+        return None
+    file = Path(os.path.expanduser(value.split("#")[0].strip()))
+    if file.is_relative_to(CURRENT):
+        return Finding("hyprland", f"{short(file)} can't be read, and Hyprland takes its colours from there.", "digitalis theme reload", (short(file),))
+    if not file.exists():
+        file = file.resolve() if file.is_symlink() else file
+        return Finding("hyprland", f"{short(file)} isn't there. It can be empty, but Hyprland looks for it.", f"touch {short(file)}", (short(file),))
+    if not os.access(file, os.R_OK):
+        return Finding("hyprland", f"{short(file)} can't be read, so nothing in it counts.", f"{give_back(file)} && hyprctl reload", (short(file),))
+    return None
 
 
 def sound() -> list[Finding]:
@@ -620,7 +671,7 @@ def read_bytes(f: Path) -> bytes:
 # ── the report
 def examine() -> tuple[list[Finding], list[Seen]]:
     """Return what is wrong, causes before what they cause, and the programs."""
-    found = [*packages(), *fonts(), *settings(), *links(), *colours(), *additions(), *own_panel(), *twice(), *menu_rows(), *effects()]
+    found = [*packages(), *fonts(), *unwritable(), *settings(), *links(), *colours(), *additions(), *own_panel(), *own_hyprland(), *menu_rows(), *effects()]
     if not in_hyprland():
         return found, []
     seen = look()
@@ -649,6 +700,8 @@ def report(found: list[Finding], seen: list[Seen], files: list[Edit] | None = No
     notes = []
     if off := [records[x.name].called for x in seen if x.state == "stopped"]:
         notes.append(f"Stopped on purpose: {and_list(off)}.")
+    if hw().no_driver():
+        notes.append("The graphics have no driver, so the processor draws. docs/guides/troubleshooting.md says what makes it lighter.")
     if theirs := stand_ins():
         notes.append(f"Yours in place of the built-in ones: {and_list(theirs)}. An update doesn't change these.")
     notes += unnamed()
@@ -665,10 +718,12 @@ def cmd_doctor(args: list[str]) -> None:
     found, seen = examine()
     files = edits(checkout())
     if args:
-        records = {s.name: s for s in SERVICES}
+        def again(x: Seen) -> str:
+            s = next(s for s in SERVICES if s.name == x.name)
+            return restart(s, x.pid) if x.pid else start(s) if x.state in ("missing", "stopped") else ""
         print(json.dumps({"ok": not found, "checkout": str(checkout()), "findings": [f._asdict() for f in found],
-                          "replaced": stand_ins(), "unnamed": unnamed(), "edited": [e._asdict() for e in files],
-                          "programs": [x._asdict() | {"restart": restart(records[x.name], x.pid) if x.pid else ""} for x in seen]},
+                          "replaced": stand_ins(), "unnamed": unnamed(), "no_graphics_driver": hw().no_driver(), "edited": [e._asdict() for e in files],
+                          "programs": [x._asdict() | {"restart": again(x)} for x in seen]},
                          ensure_ascii=False, indent=1))
     else:
         print(report(found, seen, files))

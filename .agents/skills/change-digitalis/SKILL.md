@@ -31,6 +31,7 @@ A built-in colour mode is a table in `palette/spec.toml`, a line of `MODES` in `
 
 ```sh
 tools/dev shot quick:audio --mode neon       # a picture of what you changed, in seconds. Open it
+tools/dev shot quick:audio --against main    # how much of the picture your change moved, and where
 tools/dev box 'COMMAND'                      # anything else, in a sealed session. --own takes the person's files along
 python3 tests/AREA/test_NAME.py              # the test beside your change
 tools/check                                  # lint, docs and every short test

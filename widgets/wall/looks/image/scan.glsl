@@ -71,13 +71,14 @@ void main() {
 //! pass points screen points 115200 blend=over
 //! vertex
 out vec4 vCol;
+flat out vec2 vDot;
 void main() {
     float id = float(gl_VertexID);
     float gx = mod(id, GW), gy = floor(id / GW);
     // A return's place jitters within its cell, less across the rows, so that they look like scan
     // lines.
     vec2 uv = (vec2(gx, gy) + 0.5 + (h22(vec2(gx, gy)) - 0.5) * vec2(0.8, 0.4)) / vec2(GW, GH);
-    if (h11(id * 0.618) > uP_density) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCol = vec4(0.0); return; }
+    if (h11(id * 0.618) > uP_density) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCol = vec4(0.0); vDot = vec2(1.0); return; }
     float l = srcLod(uv, 0.0).a;
     // The picture's rectangle on the screen (all of it, or its panel), slightly too large: the
     // parts that fall back move towards the eye's axis and would show the edge.
@@ -93,20 +94,20 @@ void main() {
     gl_Position = vec4(project(p), 0.0, 1.0);
     // Bright returns are larger as well as nearer: they close up into a surface, and dark ones thin
     // out.
-    gl_PointSize = clamp(mix(2.0, 3.7, l) * uPx * near * near, 1.2, 5.5 * uPx);
+    vDot = roundPoint(clamp(mix(2.0, 3.7, l) * uPx * near * near, 1.2, 5.5 * uPx));
+    gl_PointSize = pointSize(vDot);
     // A laser line goes down the picture every six seconds. What it has just passed is bright and cools.
     float since = fract(uTime / 6.0 - (1.0 - uv.y) * 0.8) * 6.0;
-    float hot = exp(-since * 1.6) * uShow;
+    // The line's front is soft over a few rows. A hard one is an edge across the whole picture.
+    float hot = exp(-since * 1.6) * smoothstep(0.0, 0.5, since) * uShow;
     float x = deepen(l);
-    vCol = vec4(mix(slate(0.10 + x), tone(0.32 + 0.62 * x + 0.3 * hot), smoothstep(0.02, 0.2, x * (1.0 + 2.0 * hot) + 0.05 * hot)),
+    vCol = vec4(mix(slate(0.10 + x), tone(0.32 + 0.62 * x + 0.3 * hot), smoothstep(0.02, 0.2, x * (1.0 + 1.2 * hot))),
                 clamp(0.4 + 0.8 * x + (0.1 + x) * hot, 0.0, 1.0) * uShow);
 }
 //! fragment
 in vec4 vCol;
+flat in vec2 vDot;
 void main() {
-    vec2 c = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(c, c);
-    if (r2 > 1.0) discard;
-    float a = vCol.a * smoothstep(1.0, 0.45, r2) * uDim;
+    float a = vCol.a * pointCover(vDot) * uDim;
     outColor = vec4(vCol.rgb * a, a);
 }

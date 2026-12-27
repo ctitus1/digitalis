@@ -93,16 +93,20 @@ for what, meanwhile in (("the card has gone", lambda: gone()), ("the volume is s
     check(f"a press answered once {what} steps on", spin(2, lambda: bool(applied)) and applied == ["external"])
     gone()
 
+gtk = osd.Gtk.Settings.get_default()
+for perf in (True, False):
+    check(f"performance mode {perf}: fades {not perf}", osd.resident.still(perf) == perf and gtk.get_property("gtk-enable-animations") != perf)
+
 applied.clear()
 answer.update(screens=None, after=0.0)
 press()
-check("no answer isn't “no second screen”", spin(1, lambda: app.shown) and app.value.get_label() == "—"
+check("no answer isn't “no second screen”", spin(1, lambda: app.shown) and not app.value.get_label()
       and "No second" not in app.note.get_label())
 gone()
 answer["screens"] = SCREENS[:1]
 osd.Path = lambda *_a: tmp / "none"                  # whatever is plugged into this machine
 press()
-check("none is", spin(1, lambda: app.shown) and app.value.get_label() == "NONE" and app.note.get_label() == "No second screen plugged in")
+check("none is", spin(1, lambda: app.shown) and not app.value.get_label() and app.note.get_label() == "No second screen plugged in")
 check("and nothing was applied", applied == [])
 gone()
 (tmp / "drm" / "card0-DP-3").mkdir(parents=True)
@@ -121,7 +125,7 @@ check(f"one on the card in use: no other GPU is offered {said!r}", said == "DP-3
 gone()
 answer["screens"] = [SCREENS[0], {**SCREENS[1], "disabled": True}]
 press()
-check("the other screen off says whose OFF it is", spin(1, lambda: app.shown) and (app.tab.get_label(), app.value.get_label()) == ("SECOND SCREEN", "OFF"))
+check("the other screen off has no figure", spin(1, lambda: app.shown) and (app.tab.get_label(), app.value.get_label()) == ("SCREENS", ""))
 gone()
 answer["screens"] = [SCREENS[0], {**SCREENS[1], "model": "LG TV SSCR2"}]
 press()

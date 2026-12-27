@@ -26,21 +26,22 @@ export EZA_COLORS="$_dg_eza"
 unset _dg_eza _dg_k _dg_a _dg_h _dg_f _dg_d _dg_w _dg_e
 if [ -n "$ZSH_VERSION" ]; then
   typeset -gA ZSH_HIGHLIGHT_STYLES
-  ZSH_HIGHLIGHT_STYLES[command]="fg=$_dg_text"
-  ZSH_HIGHLIGHT_STYLES[builtin]="fg=$_dg_text"
-  ZSH_HIGHLIGHT_STYLES[alias]="fg=$_dg_text"
-  ZSH_HIGHLIGHT_STYLES[function]="fg=$_dg_text"
+  # Whatever isn't named here keeps the plugin's own green, blue, yellow, cyan or magenta.
+  for _dg_k in command builtin alias function suffix-alias global-alias autodirectory arg0 reserved-word globbing history-expansion \
+      command-substitution-delimiter process-substitution-delimiter back-quoted-argument-delimiter \
+      rc-quote dollar-double-quoted-argument back-double-quoted-argument back-dollar-quoted-argument; do
+    ZSH_HIGHLIGHT_STYLES[$_dg_k]="fg=$_dg_text"
+  done
+  for _dg_k in single-quoted-argument double-quoted-argument dollar-quoted-argument comment; do ZSH_HIGHLIGHT_STYLES[$_dg_k]="fg=$_dg_dim"; done
   ZSH_HIGHLIGHT_STYLES[precommand]="fg=$_dg_text,underline"
   ZSH_HIGHLIGHT_STYLES[unknown-token]="fg=$_dg_error"
   ZSH_HIGHLIGHT_STYLES[path]="fg=$_dg_fg,underline"
-  ZSH_HIGHLIGHT_STYLES[single-quoted-argument]="fg=$_dg_dim"
-  ZSH_HIGHLIGHT_STYLES[double-quoted-argument]="fg=$_dg_dim"
-  ZSH_HIGHLIGHT_STYLES[comment]="fg=$_dg_dim"
+  ZSH_HIGHLIGHT_STYLES[redirection]="fg=$_dg_fg"
   # Tab's list shows folders and programs as eza prints them, after LS_COLORS. In zsh's own list,
   # folders are red, which marks an error here. The chosen one has the menus' ground.
   _dg_ls=(${(s.:.)LS_COLORS} ${(M)${(s.:.)EZA_COLORS}:#(di|ln|ex)=*} "ma=48;2;{{primary_soft|ansi}};38;2;{{fg|ansi}}")
   [ -n "$DIGITALIS_SLOTS" ] && _dg_ls[-1]="ma=48;5;236;38;5;15"
   zstyle ':completion:*' list-colors $_dg_ls
-  unset _dg_ls
+  unset _dg_ls _dg_k
 fi
 unset _dg_text _dg_error _dg_fg _dg_dim

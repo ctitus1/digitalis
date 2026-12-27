@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import struct
 import sys
 from pathlib import Path
 
@@ -112,7 +113,7 @@ def steady_icons() -> None:
 
 
 def ours() -> None:
-    """Give every window of this process the class `digitalis` as it is made.
+    """Give every window of this process the class `digitalis` as it is made, and have it obey performance mode.
 
     The GTK 4 user sheet (templates/gtk4-apps.css) applies to every GTK 4 program and ranks above
     the sheets of a widget. It gives other programs' windows the desktop's shapes, and leaves out
@@ -130,6 +131,8 @@ def ours() -> None:
     mark(tops, 0, 0, tops.get_n_items())
     _kept.append(tops)
     hold_screens()
+    from . import motion                    # late: it loads GTK
+    motion.follow()
 
 
 def hold_screens() -> None:
@@ -144,13 +147,73 @@ def hold_screens() -> None:
     display = Gdk.Display.get_default()
     if display is None:
         return
+    no_format_tables(display)
     screens = display.get_monitors()
 
     def hold(screens, at: int, _gone: int, new: int) -> None:
         _kept.extend(screens.get_item(i) for i in range(at, at + new))
+        free_hidden_windows()
     screens.connect("items-changed", hold)
     hold(screens, 0, 0, screens.get_n_items())
     _kept.append(screens)
+
+
+def no_format_tables(display) -> None:
+    """End GTK's subscription to the compositor's dmabuf formats. It keeps the ones it has.
+
+    Hyprland sends all programs a new table of them each time a real screen comes or goes.
+    """
+    # WORKAROUND(gtk<4.23.3, docs/decisions/0037-new-format-tables.md): for each table, GTK unmaps the
+    # memory page of another object of its own if that lies at the start of one. That ends the program,
+    # by chance. The subscription is in no API: it is found by what it consists of, a pointer to the
+    # display, the name "default" and the Wayland object. Without a match, nothing happens.
+    import ctypes
+    from gi.repository import GObject, Gtk
+    if (Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version()) >= (4, 23, 3):
+        return
+    pointer = ctypes.pythonapi.PyCapsule_GetPointer
+    pointer.restype, pointer.argtypes = ctypes.c_void_p, (ctypes.py_object, ctypes.c_char_p)
+    me = pointer(display.__gpointer__, None)
+    wayland = ctypes.CDLL("libwayland-client.so.0")
+    wayland.wl_proxy_get_class.restype, wayland.wl_proxy_get_class.argtypes = ctypes.c_char_p, (ctypes.c_void_p,)
+    destroy = wayland.wl_proxy_marshal_flags
+    destroy.restype, destroy.argtypes = ctypes.c_void_p, (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32)
+    with open("/proc/self/mem", "rb", buffering=0) as mem:          # an address that isn't one is an error here, not a crash
+
+        def words(at: int, n: int) -> tuple[int, ...]:
+            try:
+                return struct.unpack(f"{n}Q", os.pread(mem.fileno(), 8 * n, at))
+            except (OSError, OverflowError, struct.error):
+                return (0,) * n
+        for info in words(me, GObject.type_query(display.__gtype__).instance_size // 8):
+            owner, name, feedback = words(info, 3)
+            if owner == me and feedback and words(name, 1) == struct.unpack("Q", b"default\0") and \
+                    wayland.wl_proxy_get_class(feedback) == b"zwp_linux_dmabuf_feedback_v1":
+                destroy(feedback, 0, None, wayland.wl_proxy_get_version(ctypes.c_void_p(feedback)), 1)     # WL_MARSHAL_FLAG_DESTROY
+                ctypes.c_void_p.from_address(info + 16).value = None                                       # GTK destroys it at its end
+                return
+
+
+FILES_MANY = 150           # of 1024. Without the tables, a widget has 20 to 50
+
+
+def free_hidden_windows() -> None:
+    """Close what the graphics driver holds for windows that aren't shown, if that has become much.
+
+    The next opening can take 0.1 s longer, so this isn't done after each change of the screens.
+    """
+    # WORKAROUND(mesa 26.2, docs/decisions/0037-new-format-tables.md): a hidden window that has drawn
+    # with Vulkan keeps a file open for each new format table. A process may have 1024.
+    from gi.repository import GLib, Gtk
+
+    def free() -> bool:
+        if len(os.listdir("/proc/self/fd")) < FILES_MANY:
+            return False
+        for w in Gtk.Window.list_toplevels():
+            if w.get_realized() and not w.get_visible():
+                w.unrealize()
+        return False
+    GLib.timeout_add_seconds(1, free)
 
 
 def still_there(monitor) -> bool:

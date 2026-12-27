@@ -109,7 +109,7 @@ def test_every_command_is_one() -> None:
 def test_settings_that_are_half_wrong() -> None:
     dg.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     for text, words in (("{}", None), ('{"wall": "city", "mode": "sodium", "mine": 3}', None), ('{"fx": "tube", "gaps": 1}', "fx and gaps"),
-                        ('{"mode": "sodum"}', "for mode that"), ("", "Line 1, column 1"), ("\xff", "isn't valid JSON")):
+                        ('{"mode": "sodum"}', "for mode that"), ("", "Line 1, column 1"), ("\xff", "isn't valid JSON"), ("[]", "holds no settings")):
         dg.STATE_FILE.write_text(text, encoding="latin-1")
         found = doctor.settings()
         assert [words in f.what for f in found] == [True] * bool(words), (text, found)
@@ -117,8 +117,12 @@ def test_settings_that_are_half_wrong() -> None:
     dg.STATE_FILE.chmod(0)
     if os.getuid():
         found, = doctor.settings()
-        assert "can't be read (Permission denied)" in found.what and "chown" in found.command, found
+        assert "can't be read (Permission denied)" in found.what and found.command == "chmod u+rw ~/.config/digitalis/state.json", found
     dg.STATE_FILE.chmod(0o600)
+    dg.STATE_FILE.unlink()
+    dg.STATE_FILE.symlink_to(dg.STATE_FILE)
+    found, = doctor.settings()
+    assert found.command.startswith("mv "), found                   # no permission repairs that
     dg.STATE_FILE.unlink()
     dg.THEMES_FILE.write_text("{")
     found, = doctor.settings()
@@ -164,6 +168,13 @@ def test_what_hyprland_rejects() -> None:
             dg.hypr_json = lambda *_a, said=said: said
             found = doctor.hyprland()
             assert [words in f.what and f.command.startswith(command) for f in found] == [True] * bool(words), (said, found)
+        own = dg.CONF / "hypr/local.conf"
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_text("windowrulev2 = float,class:^(foo)$\ngesture = 3, up, dispatcher, exec, foot\n")
+        for line, why, says in ((1, "invalid field", "windowrule = float on, match:class ^(foo)$"), (2, "Gesture will be overshadowed by a previous gesture", "gesture = 3, up, unset")):
+            dg.hypr_json = lambda *_a, line=line, why=why: [f"Config error in file {own} at line {line}: {why}"]
+            assert says in doctor.hyprland()[0].what, doctor.hyprland()
+        own.unlink()
     finally:
         dg.hypr_json = real
 
@@ -227,6 +238,7 @@ def test_outside_a_session() -> None:
 
 
 def test_a_key_that_is_bound_twice() -> None:
+    from digitalis.local_conf import twice
     own = dg.CONF / "hypr/local.conf"
     own.parent.mkdir(parents=True, exist_ok=True)
     more = own.with_name("more.conf")
@@ -239,18 +251,69 @@ def test_a_key_that_is_bound_twice() -> None:
             ("submap = own\nbind = SUPER, T, exec, x\nsubmap = reset", [], ""), ("source = ./more.conf\n$b = B\nbind = SUPER, $b, exec, y", ["Super+B", "Super+B"], "web browser"),
             ("bind = SUPER, T, exec, x\nunbind = SUPER, T", [], ""), ("bind = , mouse:272, exec, x", [], "")):
         own.write_text(text + "\n")
-        found = doctor.twice()
-        assert [f.about[0].lower() for f in found] == [k.lower() for k in keys] and (not found or says in found[0].what), (text, found)
+        found = twice()
+        assert [f.what.partition(" is bound twice")[0].lower() for f in found] == [k.lower() for k in keys] and (not found or says in found[0].what), (text, found)
     own.write_text("unbind = SUPER, 3\nunbind = SUPER, code:14\nunbind = SUPER, F9\nunbind = SUPER, slash\n")
-    found, = doctor.twice()
+    found, = twice()
     assert found.what == "unbind = SUPER, 3 in ~/.config/hypr/local.conf takes nothing off, so “go to a workspace” still runs. Write it as Digitalis does: unbind = SUPER, code:12", found
     own.write_text("unbind = SUPER, 3\nbind = SUPER, 3, exec, x\n")
-    found, = doctor.twice()
+    found, = twice()
     assert "Super+3 is bound twice" in found.what and "unbind = SUPER, code:12." in found.what, found
     own.write_text("\n\nbind = SUPER, T, exec, x\n")
-    assert doctor.twice()[0].command == "nano +3 ~/.config/hypr/local.conf"
+    assert doctor.own_hyprland()[0].command == "nano +3 ~/.config/hypr/local.conf"
     own.unlink()
-    assert doctor.twice() == []
+    assert twice() == []
+
+
+def test_what_hyprland_does_not_say() -> None:
+    """A misspelt keyword, modifier or key makes no red bar."""
+    own = dg.CONF / "hypr/local.conf"
+    own.parent.mkdir(parents=True, exist_ok=True)
+    for text, says in (("bnidd = SUPER, Y, notes, exec, x", "Did you mean bindd?"), ("foo = 3", "no foo"), ("widnowrule = float on, match:class x", "windowrule?"),
+                       ("bindd = SUPR CTRL, N, notes, exec, x", "SUPR is no modifier, so “notes” is on Ctrl+N"), ("bind = SUPR, F9, exec, x", "is on plain F9, and no app gets that key. Did you mean SUPER?"),
+                       ("bind = SUPER, NoSuchKey, exec, x", "no key called NoSuchKey"), ("bindd = SUPER, Retrun, x, exec, x", "Did you mean Return?"),
+                       ("bind = SUPER+SHIFT, F9, exec, x\nbind = SUPER_ALT, return, exec, x\nbind = CTRLALT, code:49, exec, x\nbindl = , XF86Tools, exec, x\nbinde = MOD4 CTRL, mouse_left, exec, x", ""),
+                       ("$foo = 3\ngeneral:gaps_in = 4\ninput {\n  kb_layout = us\n  touchpad {\n    scroll = 1\n  }\n}\nexecr-once = x\nenvd = A,b\nhyprexpo-gesture = 3\n# foo = 3", ""),
+                       ("bind = SUPER+Y, exec, foot", "Write SUPER, Y, and then"), ("bind = SUPER SHIFT+Return, exec, foot", "Write SUPER SHIFT, Return, and then"),
+                       ("$mod = ALT", "$mod was read before your file"), ("$term = kitty", "DIGITALIS_TERMINAL=kitty"), ("$mod = SUPER\n$mine = 3", ""),
+                       ("bindd = SUPER, F9, gaps, exec, $dg gaps", "digitalis gaps only says what is on, so the shortcut does nothing. Write digitalis gaps toggle."),
+                       ("bind = SUPER, F9, exec, ~/.local/bin/digitalis fx  # the next one", "Write digitalis fx cycle."),
+                       ("bind = SUPER, F9, exec, digitalis perf toggle\nbind = SUPER, F10, exec, ghostty -e digitalis gaps", ""),
+                       ("$browser = firefox\nbind = SUPER, F9, exec, $browser", ""),
+                       ("bind = $mod SHIFT, F9, exec, sh -c '{ x; }'\nbnid = SUPER, Y, exec, x", "line 2: Hyprland has no bnid")):
+        own.write_text(text + "\n")
+        found = doctor.own_hyprland()
+        assert [says in f.what for f in found] == [True] * bool(says), (text, found)
+    # Hyprland reads such a file until it crashes: the doctor names it, and the watch doesn't have it read.
+    more = own.with_name("more.conf")
+    for text in ("source = ~/.config/hypr/local.conf", "source = ./more.conf"):
+        own.write_text(f"bind = SUPER, F9, exec, x\n{text}\n")
+        more.write_text("source = local.*\n")
+        found, = doctor.own_hyprland()
+        assert found.id == "loop" and found.command.startswith("nano +"), found
+    own.write_text("source = ./more.conf\nsource = ./more.conf\n")        # twice, but not in itself
+    more.write_text("general:gaps_in = 4\n")
+    assert doctor.own_hyprland() == []
+    own.unlink()
+    more.unlink()
+
+
+def test_a_place_that_takes_no_settings() -> None:
+    dg.CURRENT.mkdir(parents=True, exist_ok=True)
+    assert doctor.unwritable() == []
+    real = os.statvfs
+    full = lambda f: os.statvfs_result([4096, 4096, 100, 5, 5, 10, 10, 10, 0, 255])  # noqa: E731
+    try:
+        os.statvfs = full
+        found = doctor.unwritable()
+        assert [f.id for f in found] == ["space"] * len({f.stat().st_dev for f in (dg.CONF, dg.RUN)}) and "no room left" in found[0].what, found
+    finally:
+        os.statvfs = real
+    if os.getuid():
+        dg.STATE_DIR.chmod(0o500)
+        found, = doctor.unwritable()
+        dg.STATE_DIR.chmod(0o700)
+        assert found.command == "chmod u+rwx ~/.config/digitalis", found
 
 
 def test_a_row_of_the_menus_with_a_mistake() -> None:
@@ -281,6 +344,13 @@ def test_edited_files_are_a_note() -> None:
     mine = (REPO / "docs/reference/files.md").read_text().partition("## Your own files")[2].partition("\n## ")[0]
     for start, own in OWN_PLACES:
         assert own.split("*")[0] in mine and (any(REPO.glob(start + "*")) or (REPO / start).exists()), (start, own)
+
+
+def test_a_source_line_without_a_path_is_passed_over() -> None:
+    from pathlib import Path
+    from common import binds
+    for text in ("source =", "source = /", "source = ~/"):
+        assert binds.lines_of(f"{text}\nbind = SUPER, F9, exec, true\n", Path("/nonexistent/local.conf"), {})[0].key == "F9", text
 
 
 run(dict(globals()))

@@ -107,8 +107,10 @@ void main() {
 - It has no video or model to read, so it takes no `sources`, `needs` or `history`.
 - Move things by `uTime`, in seconds, and lengths by `uPx`, so that it's the same on every screen. After about four and a half hours, `uTime` starts again. `uShow` goes to 0
   around that moment: multiply what moves by it.
-- Don't multiply `uTime` by a slider: everything would jump while it's dragged. For something that comes now and then, cut the time into slots of a
-  few seconds, give each slot a number with `h11`, and let the slider say how many of them count.
+- For a speed with a slider, read `uR_speed`: the seconds times the slider `speed`, added up as it's moved. With `uTime * uP_speed`, everything would
+  jump while it's dragged.
+- For something that comes now and then, cut the time into slots of a few seconds, give each slot a number with `h11`, and let the slider say how many
+  of them count.
 - The layers go over it as over the built-in scenes.
 - The ID can't be a word that `digitalis wall` has already, such as `rain` or `list`.
 

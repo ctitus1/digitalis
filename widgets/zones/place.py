@@ -26,9 +26,10 @@ from common import env, xpopup  # noqa: E402
 hypr, hj, ask, batch = ipc.request, ipc.get, ipc.ask, ipc.batch     # for those that place windows
 
 # The windows without a title bar: keep these equal to the rules in templates/hypr-plugins.conf.
-# They are the boot sequence, the wallpaper manager, the drop-down terminal while it floats, and
-# picture-in-picture, which only its title shows (as browsers write it in English and German).
-NO_BAR = ("digitalis.boot", "digitalis.wallpaper")
+# They are the boot sequence, the wallpaper manager, the Screens window, the drop-down terminal while
+# it floats, and picture-in-picture. Only its title shows that one, as browsers write it in English
+# and German.
+NO_BAR = ("digitalis.boot", "digitalis.wallpaper", "digitalis.screens")
 NO_BAR_FLOATING = ("digitalis.dropdown",)
 PIP = re.compile(r"^(Picture.in.[Pp]icture|Bild.im.Bild)$")
 THAW_CLASS = "digitalis-thaw"           # widgets/thaw's 1 x 1 window, there for 10 ms
@@ -284,16 +285,16 @@ def hop(addr: str, back: str | None) -> tuple[list[str], list[str]]:
 # WORKAROUND(hyprland 0.53, docs/develop/windows.md#what-digitalis-adds): asked for less than an app's
 # smallest size, Hyprland takes it, and a frame later enlarges the window again and moves it by half of
 # that. It tells nobody the smallest size, so it shows only then. Its own resize by mouse knows it.
-def settle(addr: str, rect: tuple, back: tuple | None = None) -> None:
+def settle(addr: str, rect: tuple, back: tuple | None = None, wait: float = 0.4) -> None:
     """Move a floating window back if Hyprland enlarges it to its smallest size.
 
     `rect` is what it has just been asked to be. A window that would then leave the screen keeps its
-    right or lower edge instead. It takes up to 0.4 s, and ends as soon as something else has moved or
+    right or lower edge instead. It takes up to `wait` seconds, and ends as soon as something else has moved or
     sized the window. `back` is where a window belongs that several presses of a key may have moved.
     """
     (rx, ry, w, h), (x, y) = rect, back or rect[:2]
-    end = time.monotonic() + 0.4
-    last = end + 2
+    begun = time.monotonic()
+    end, last = begun + wait, begun + wait + 2
     while time.monotonic() < min(end, last):
         if (clients := hj("clients")) is None:              # a busy Hyprland: ask again
             time.sleep(0.05)
@@ -305,8 +306,8 @@ def settle(addr: str, rect: tuple, back: tuple | None = None) -> None:
         (xx, yy), (ww, hh) = k["at"], k["size"]
         if ww > w + 1 or hh > h + 1:
             dx, dy = max(0, ww - w) / 2, max(0, hh - h) / 2
-            if back:                                        # up to four presses, each by its half
-                ours = abs(x - xx) <= 4 * dx + 2 and abs(y - yy) <= 4 * dy + 2
+            if back:                                        # up to eight presses, each by its half
+                ours = abs(x - xx) <= 8 * dx + 2 and abs(y - yy) <= 8 * dy + 2
             else:
                 ours = abs(rx - dx - xx) <= 2 and abs(ry - dy - yy) <= 2
             if not ours:
@@ -317,9 +318,12 @@ def settle(addr: str, rect: tuple, back: tuple | None = None) -> None:
             if m and y + hh > m["y"] + m["lh"]:
                 y = max(m["y"], y + h - hh)
             if [x, y] != k["at"]:
-                batch(f"dispatch movewindowpixel exact {round(x)} {round(y)},address:{addr}")
+                try:
+                    batch(f"dispatch movewindowpixel exact {round(x)} {round(y)},address:{addr}")
+                except TimeoutError:                        # look whether it has arrived
+                    continue
             return
-        time.sleep(0.01)
+        time.sleep(0.01 if time.monotonic() - begun < 0.4 else 0.05)    # a busy app answers late
 
 
 # Where a window was before the keys resized it, until half a second after settle().
@@ -327,20 +331,156 @@ _kept: dict[str, list] = {}
 
 
 def resize_key(dx: int, dy: int) -> None:
-    """Resize the focused window by a step. The answer to the same request says what it was asked to be."""
-    w = next((a for a in ask(f"dispatch resizeactive {dx} {dy}", "j/activewindow") if isinstance(a, dict) and "at" in a), None)
+    """Resize the focused window by a step. The answer to the same request says what it was asked to be.
+
+    A floating window grows as far as the edge of the usable area, so that its title bar stays in reach.
+    """
+    was, mon = focused()
+    if was and mon and was["floating"] and (dx > 0 or dy > 0):
+        ax, ay, aw, ah = area(mon, g := Geo())
+        x, y, fw, fh = frame_rect(was, g)
+        dx, dy = min(dx, max(0, round(ax + aw - x - fw))), min(dy, max(0, round(ay + ah - y - fh)))
+        if not dx and not dy:
+            return
+    try:
+        w = next((a for a in ask(f"dispatch resizeactive {dx} {dy}", "j/activewindow") if isinstance(a, dict) and "at" in a), None)
+    except TimeoutError:                                    # a busy Hyprland does it all the same
+        w = was and {**was, "size": [was["size"][0] + dx, was["size"][1] + dy]}
     if not w or not w["floating"]:
         return
     addr = w["address"]
-    at = _kept[addr] = [*(_kept.get(addr) or w["at"])]     # a new list, so that only the last thread drops it
+    at = _kept[addr] = [*(_kept.get(addr) or (was or w)["at"])]     # a new list, so that only the last thread drops it
 
     def wait() -> None:
-        settle(addr, (*w["at"], *w["size"]), tuple(at))
+        settle(addr, (*w["at"], *w["size"]), tuple(at), wait=1.5)
         time.sleep(0.5)                                     # a look that came too late: the next press repairs it
         if _kept.get(addr) is at:
             del _kept[addr]
 
     threading.Thread(target=wait, daemon=True).start()
+
+
+STEP = 40                               # px that a key moves a floating window
+REPEAT = 0.12                           # s: a shorter pause is a key held down
+_moved = 0.0
+
+
+def focused() -> tuple[dict | None, dict | None]:
+    """Return the window with the focus and its screen, with its logical size."""
+    w, mons = ipc.answers("activewindow", "monitors")
+    if not w or not w.get("address"):
+        return None, None
+    return w, next((logical(m) for m in mons or [] if m["id"] == w["monitor"]), None)
+
+
+def beyond(mon: dict, side: str) -> dict | None:
+    """Return the screen next to this one on a side, the nearest first."""
+    mx, my = mon["x"] + mon["lw"] / 2, mon["y"] + mon["lh"] / 2
+    out = []
+    for m in (logical(m) for m in hj("monitors") or [] if m["id"] != mon["id"] and not m.get("disabled")):
+        dx, dy = m["x"] + m["lw"] / 2 - mx, m["y"] + m["lh"] / 2 - my
+        way = {"l": -dx, "r": dx, "u": -dy, "d": dy}[side]
+        across = abs(dy if side in "lr" else dx)
+        if way > 0 and way >= across * .5:
+            out.append((way + across, m["name"], m))
+    return min(out)[2] if out else None
+
+
+def beside(w: dict) -> list[dict]:
+    """Return the other windows that are visible on a window's workspace."""
+    return [k for k in hj("clients") or [] if k["workspace"]["id"] == w["workspace"]["id"] and k["address"] != w["address"]
+            and k.get("mapped", True) and not k.get("hidden") and ours_to_place(k)]
+
+
+def toward(w: dict, others: list[dict], side: str) -> dict | None:
+    """Return the nearest of the others on that side of a window, by their middles. A tile in the way counts by its edge."""
+    a, sign = (0 if side in "lr" else 1), (1 if side in "rd" else -1)
+    mid = lambda k, i: k["at"][i] + k["size"][i] / 2  # noqa: E731
+    found = []
+    for k in others:
+        along, across = sign * (mid(k, a) - mid(w, a)), abs(mid(k, 1 - a) - mid(w, 1 - a))
+        gap = k["at"][a] - w["at"][a] - w["size"][a] if sign > 0 else w["at"][a] - k["at"][a] - k["size"][a]
+        if along > 0 and (w["floating"] or gap >= 0) and across < (k["size"][1 - a] + w["size"][1 - a]) / 2:
+            found.append((along + across, k["address"], k))
+    return min(found)[2] if found else None
+
+
+def focus_key(side: str) -> None:
+    """Leave a floating window for the one on that side, for Super+arrow.
+
+    Hyprland's movefocus has run already. From a floating window it finds only floating ones.
+    """
+    w, _mon = focused()
+    if w and w["floating"] and not w.get("fullscreen") and (k := toward(w, beside(w), side)):
+        batch(f"dispatch focuswindow address:{k['address']}", f"dispatch alterzorder top,address:{k['address']}")
+
+
+def move_key(side: str) -> None:
+    """Move the focused window one way, for Super+Alt+arrow (l, r, u or d).
+
+    A tile changes places with the one there, on the same screen. A floating window goes a step, at
+    most to the edge. From the edge, either goes on to the screen beside it. A key held down moves no
+    tile, and carries nothing over to another screen.
+    """
+    global _moved
+    held, _moved = time.monotonic() - _moved < REPEAT, time.monotonic()
+    w, mon = focused()
+    if not w or not mon or w.get("fullscreen"):
+        return
+    a = f"address:{w['address']}"
+    if w["floating"]:
+        ax, ay, aw, ah = area(mon, g := Geo())
+        x, y, fw, fh = frame_rect(w, g)
+        dx, dy = {"l": (-STEP, 0), "r": (STEP, 0), "u": (0, -STEP), "d": (0, STEP)}[side]
+        # Never past the edge, but one that is past it already may come back.
+        dx = max(dx, min(0, ax - x)) if dx < 0 else min(dx, max(0, ax + aw - x - fw))
+        dy = max(dy, min(0, ay - y)) if dy < 0 else min(dy, max(0, ay + ah - y - fh))
+        if round(dx) or round(dy):
+            hypr(f"dispatch movewindowpixel {round(dx)} {round(dy)},{a}")
+            return
+    elif held:
+        return
+    elif toward(w, [k for k in beside(w) if not k["floating"]], side):
+        hypr(f"dispatch swapwindow {side}")
+        return
+    if not held and (to := beyond(mon, side)):
+        hypr(f"dispatch movewindow mon:{to['name']}")
+
+
+def stepped(w: dict, taken: list, mon: dict | None) -> tuple[int, int] | None:
+    """Return a place 32 px or more further on for a window that would lie exactly on another, or None if it doesn't."""
+    (x, y), (ww, wh) = w["at"], w["size"]
+    if not mon or not any(abs(ox - x) <= 24 and abs(oy - y) <= 24 for ox, oy in taken):
+        return None
+    ax, ay, aw, ah = area(logical(mon), Geo())
+    for i in range(1, 12):
+        nx, ny = x + 32 * i, y + 32 * i
+        if nx + ww > ax + aw or ny + wh > ay + ah:
+            break
+        if not any(abs(ox - nx) <= 24 and abs(oy - ny) <= 24 for ox, oy in taken):
+            return nx, ny
+    return None
+
+
+# A tile narrower or lower than this can't be used. A new window goes to the largest tile instead.
+SMALL = (280, 160)
+
+
+def unsqueeze(new: dict, clients: list) -> None:
+    """Move a new tile that came out too small to use beside the largest one, which it halves.
+
+    Hyprland halves the focused tile each time, down to nothing.
+    """
+    tiles = [k for k in clients if k["workspace"]["id"] == new["workspace"]["id"] and not k["floating"] and k.get("mapped", True)
+             and not k.get("hidden") and not k.get("fullscreen") and k["address"] != new["address"] and not k.get("grouped")]
+    if new.get("grouped") or (new["size"][0] >= SMALL[0] and new["size"][1] >= SMALL[1]) or len(tiles) < 2 or not Geo().dwindle:
+        return
+    big = max(tiles, key=lambda k: k["size"][0] * k["size"][1])
+    if big["size"][0] * big["size"][1] < 2 * new["size"][0] * new["size"][1]:
+        return
+    act = (hj("activewindow") or {}).get("address")
+    still, back = hop(big["address"], act if act != big["address"] else new["address"])
+    batch(f"dispatch setfloating address:{new['address']}", *still, f"dispatch settiled address:{new['address']}", *back)
 
 
 def float_to(addr: str, rect: tuple) -> None:
@@ -351,7 +491,56 @@ def float_to(addr: str, rect: tuple) -> None:
     # One batch, so that it glides from where it was.
     batch(*([f"dispatch setfloating {a}"] if k and not k["floating"] else []),
           f"dispatch resizewindowpixel exact {w} {h},{a}", f"dispatch movewindowpixel exact {x} {y},{a}")
-    threading.Thread(target=settle, args=(addr, rect)).start()     # not a daemon: `digitalis snap` waits for it
+    threading.Thread(target=settle, args=(addr, rect, None, 1.5)).start()     # not a daemon: `digitalis snap` waits for it
+
+
+def put_back(addr: str, home: dict) -> None:
+    """Put a window back to where it was before a drag: its `at`, `size`, `floating` and `workspace`.
+
+    A tile goes back beside the window that took over its place. If that was more than one, the tile can
+    only be one side of the whole workspace again, and otherwise goes where the pointer is.
+    """
+    a = f"address:{addr}"
+    (x, y), (w, h) = home["at"], home["size"]
+    if home["floating"]:
+        if not next((k["floating"] for k in hj("clients") or [] if k["address"] == addr), False):
+            return                                  # a tile, seen too late: this would squeeze the others
+        batch(f"dispatch resizewindowpixel exact {w} {h},{a}", f"dispatch movewindowpixel exact {x} {y},{a}")
+        return
+    clients = next((r for r in ask("dispatch event digitalis:snap", f"dispatch setfloating {a}", "j/clients") if isinstance(r, list)), [])
+    tiles = [k for k in clients if k["workspace"]["id"] == home["workspace"]["id"] and not k["floating"] and k.get("mapped", True)
+             and not k.get("hidden") and k["address"] != addr]
+    took = [k for k in tiles if min(x + w, k["at"][0] + k["size"][0]) - max(x, k["at"][0]) > 12
+            and min(y + h, k["at"][1] + k["size"][1]) - max(y, k["at"][1]) > 12]
+    if len(took) == 1 and Geo().dwindle and (at := part_of(took[0], x, y, w, h, Geo())):
+        still, back = hop(took[0]["address"], addr)
+        batch(*still, f"dispatch layoutmsg preselect {at[0]}", f"dispatch settiled {a}", f"dispatch splitratio exact {at[1]:.4f}", *back)
+        return
+    if len(took) > 1 and Geo().dwindle:
+        x0, y0 = min(k["at"][0] for k in tiles), min(k["at"][1] for k in tiles)
+        all_of = {**took[0], "at": (x0, y0), "size": (max(k["at"][0] + k["size"][0] for k in tiles) - x0, max(k["at"][1] + k["size"][1] for k in tiles) - y0)}
+        if at := part_of(all_of, x, y, w, h, Geo()):
+            first, before = at[0] in "lu", [f"dispatch settiled {a}"]
+            one = min(tiles, key=lambda k: k["at"])
+            if len(tiles) == 2 and (its := part_of(all_of, *one["at"], *one["size"], Geo())) and its[0] in "lu":
+                # movetoroot changes the window for the other branch. From here, that keeps the order of the two.
+                still, back = hop(one["address"], addr)
+                before = [*still, f"dispatch layoutmsg preselect {'r' if its[0] == 'l' else 'd'}", *before, f"dispatch splitratio exact {its[1]:.4f}", *back]
+            return retile(addr, "h" if at[0] in "lr" else "v", first, at[1] / 2 if first else 1 - at[1] / 2, tuple(before))
+    batch(f"dispatch settiled {a}")
+
+
+def part_of(k: dict, x: float, y: float, w: float, h: float, g: Geo) -> tuple[str, float] | None:
+    """Return the side of a tile that a rectangle was, and the ratio of that split as `splitratio` takes it."""
+    (kx, ky), (kw, kh) = k["at"], k["size"]
+    near = lambda *pairs: all(abs(p - q) <= 12 for p, q in pairs)  # noqa: E731
+    between = 2 * (g.gi + g.border)                         # from one's content to the other's
+    across, down = 2 * (w + between) / (kw + between), 2 * (h + between + above(k, g)) / (kh + between + above(k, g))
+    if near((y, ky), (h, kh)):
+        return ("l", across) if near((x, kx)) else ("r", 2 - across) if near((x + w, kx + kw)) else None
+    if near((x, kx), (w, kw)):
+        return ("u", down) if near((y, ky)) else ("d", 2 - down) if near((y + h, ky + kh)) else None
+    return None
 
 
 HALVES = {"l": (0, 0, .5, 1), "r": (.5, 0, .5, 1), "u": (0, 0, 1, .5), "d": (0, .5, 1, .5)}
@@ -376,6 +565,29 @@ def fitted(w: dict, mon: dict, g: Geo) -> tuple[int, int, int, int] | None:
         return None
     fw, fh = aw * .62 if fw > aw + 1 else fw, ah * .7 if fh > ah + 1 else fh
     return content((round(ax + (aw - fw) / 2), round(ay + (ah - fh) / 2), fw, fh), w, g)
+
+
+def covers(w: dict, mon: dict) -> bool:
+    """Return whether a floating window is as large as its screen, as a borderless fullscreen game is."""
+    return w["size"][0] >= mon["lw"] - 1 and w["size"][1] >= mon["lh"] - 1
+
+
+def inside(w: dict, mon: dict, g: Geo) -> tuple[int, int, int, int] | None:
+    """Return the nearest rectangle for a floating window that is partly off the usable area, or None.
+
+    One that covers the whole screen stays.
+    """
+    if covers(w, mon):
+        return None
+    if r := fitted(w, mon, g):
+        return r
+    ax, ay, aw, ah = area(mon, g)
+    x, y, fw, fh = frame_rect(w, g)
+    # The outer gaps are free: only what is past the screen or under the bar comes back.
+    gt, gr, gb, gl = g.gaps
+    if x >= ax - gl - 1 and y >= ay - gt - 1 and x + fw <= ax + aw + gr + 1 and y + fh <= ay + ah + gb + 1:
+        return None
+    return content((round(min(max(x, ax), ax + aw - fw)), round(min(max(y, ay), ay + ah - fh)), fw, fh), w, g)
 
 
 def half_of(w: dict, mon: dict, g: Geo) -> tuple | None:
@@ -455,7 +667,7 @@ def half_key(side: str) -> None:
     """
     f = HALVES[side]
     try:
-        if time.time() - (env.runtime_dir() / "overview").stat().st_mtime < 1.5:
+        if 0 <= time.time() - (env.runtime_dir() / "overview").stat().st_mtime < 1.5:
             return                                      # the overview is open, so the windows stay
     except OSError:
         pass

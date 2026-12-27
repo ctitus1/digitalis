@@ -31,6 +31,7 @@ Further down are the [mouse and touchpad](#mouse-and-touchpad), and the keys tha
 | `Super+/` or `Super+F1` | This cheat sheet |
 | `Super+N` | Clear all notifications |
 | `Super+Shift+N` | Bring back the last notification |
+| `Super+Ctrl+N` | Notifications and what they offer |
 <!-- /facts -->
 
 `Super` alone means a tap: pressed and let go with nothing else. `Ctrl+Shift+Esc` brings btop's window here if it's open somewhere else.
@@ -41,12 +42,14 @@ Further down are the [mouse and touchpad](#mouse-and-touchpad), and the keys tha
 | Shortcut | Action |
 |---|---|
 | `Super+T` | Next mode |
-| `Super+Shift+T` | Digitalis menu |
+| `Super+Shift+T` or `Super+I` | Digitalis menu |
 | `Super+W` | Wallpaper on or off |
 | `Super+Shift+W` | Next wallpaper |
 | `Super+Alt+W` | Wallpaper manager |
 | `Super+X` | Next screen effect |
 | `Super+Shift+X` | Screen effect off |
+| `Super+Alt+scroll up` or `Super+Alt+PgUp` | Zoom in at the pointer |
+| `Super+Alt+scroll down` or `Super+Alt+PgDn` | Zoom out |
 | `Super+Alt+G` | Window gaps |
 | `Super+Shift+G` | Performance mode |
 <!-- /facts -->
@@ -64,18 +67,18 @@ performance mode the effect waits until that ends.
 | `Super+F` | Fullscreen |
 | `Super+Shift+F` | Maximise |
 | `Super+G` | Float or tile |
-| `Super+Left`, `Right`, `Up`, `Down` or `Super+H`, `K` | Go to the window that way |
+| `Super+Left`, `Right`, `Up`, `Down` | Go to the window that way |
 | `Super+Shift+Left`, `Right`, `Up`, `Down` | Snap to a half: same arrow again to maximise |
-| `Super+Alt+Left`, `Right`, `Up`, `Down` | Swap with the window that way |
+| `Super+Alt+Left`, `Right`, `Up`, `Down` | Move the window that way |
 | `Super+Ctrl+Left`, `Right`, `Up`, `Down` | Resize the window |
 | `Super+=` or `Super+Ctrl+E` | Even out the tiles |
 | `Super+J` | Flip the split: side by side or stacked |
-| `Alt+Tab` | Next window |
-| `Alt+Shift+Tab` | Previous window |
+| `Alt+Tab` | Last window: hold Alt for more |
+| `Alt+Shift+Tab` | The other way round |
 | `Super+Ctrl+G` | Tab group |
 | `Super+Alt+Tab` | Next tab in the group |
 | `Super+C` | Centre a floating window |
-| `Super+O` | Keep a floating window on every workspace |
+| `Super+O` | Keep a window on every workspace |
 | `Super+Alt+P` | Keep its own size inside the tile |
 | `Super+left drag` | Move a window |
 | `Super+right drag` or `Super+Shift+left drag` | Resize a window |
@@ -85,7 +88,9 @@ performance mode the effect waits until that ends.
 - `Super+Shift+F` fills the space under the bar and keeps the gaps. `Super+F` covers the bar too.
 - `Super+Ctrl+G` starts a [tab group](../guides/windows.md#put-several-windows-in-one-tile), or breaks up the one you're in.
 - `Super+Alt+P` leaves the window its own size in the middle of its tile. Hyprland calls this pseudotiling.
-- `Alt+Tab` stays on this workspace. Hold `Alt` and press `Tab` again to go on.
+- `Alt+Tab` goes to the window used last on this workspace, and a second tap back. Hold `Alt` and tap `Tab` to go further back.
+- `Super+Alt+Left` swaps a tile with the one there, and moves a floating window a step. At the edge, it goes on to the
+  [screen beside it](windows.md#floating-windows).
 
 ## Workspaces and screens
 
@@ -93,19 +98,24 @@ performance mode the effect waits until that ends.
 | Shortcut | Action |
 |---|---|
 | `Super+1` … `Super+0` | Go to a workspace |
+| `Super+Shift+Tab` | Back to the last workspace |
 | `Super+Alt+1` … `Super+Alt+0` | Take the window to a workspace |
+| `Super+Shift+1` … `Super+Shift+0` | Send the window to a workspace |
+| `Super+Shift+PgDn` | Take the window to the next workspace |
+| `Super+Shift+PgUp` | Take the window to the previous workspace |
 | `Super+scroll down` or `Super+]` or `Super+PgDn` | Next workspace |
 | `Super+scroll up` or `Super+[` or `Super+PgUp` | Previous workspace |
 | `Super+S` | Scratchpad |
-| `Super+Alt+S` | Send the window to the scratchpad |
-| `` Super+Alt+` `` | Put the window in the drop-down |
+| `Super+Alt+S` | Send the window to the scratchpad or back |
+| `` Super+Alt+` `` | Put the window in the drop-down or back |
 | `Super+P` | What the second screen shows |
 <!-- /facts -->
 
 `0` is workspace 10. Next and previous go through the workspaces that exist. The number of the workspace you're on takes you back to the one before.
 
-You go along with a window that you take to a workspace. The scratchpad and the drop-down take the window and leave you where you are. `Super+P` shows
-how the [second screen](../guides/second-screen.md) is used, and each further press picks the next way.
+You go along with a window that you take to a workspace, and stay where you are if you send it. The scratchpad takes the window out of sight, and the
+drop-down opens with it. From either, the same key brings it back to the workspace behind. `Super+P` shows how the
+[second screen](../guides/second-screen.md) is used, and each further press picks the next way.
 
 ## Capture
 
@@ -128,6 +138,7 @@ The first two and the recording stop a recording that is running. The whole scre
 | Shortcut | Action |
 |---|---|
 | `Super+L` or `Super+Shift+L` | Lock |
+| `Super+Shift+Space` | Next keyboard layout |
 | `Super+Esc` or `Ctrl+Alt+Del` or `Power` | Power menu |
 | `Super+Ctrl+Esc` | Keyboard stuck? Take it back |
 | `Super+Shift+R` | Reload Hyprland's settings |
@@ -139,7 +150,7 @@ cut, as on any computer.
 
 ## Media keys
 
-These work on the lock screen too, and show their state on [a small card](panels.md#the-volume-card). Volume up stops at 100%, and the brightness keys
+These work on the lock screen too, and show their state on [a small card](panels.md#the-volume-card). Volume up ends a mute and stops at 100%, and the brightness keys
 are for the built-in screen.
 
 <!-- facts: keys section="Media keys" -->
@@ -164,8 +175,7 @@ key off and the other keys for the same thing:
 python3 tools/docs json keys super+t
 ```
 
-Most are commands of [`digitalis`](commands.md). The two for notifications are `makoctl dismiss --all`, which clears them, and `makoctl restore`, which
-brings the last one back. Only dragging windows about needs the mouse.
+Most are commands of [`digitalis`](commands.md). For the last notification it is `makoctl restore`. Only dragging windows about needs the mouse.
 
 ## Mouse and touchpad
 
@@ -180,6 +190,7 @@ brings the last one back. Only dragging windows about needs the mouse.
 | Double-click the gap between tiles | Evens out the tiles on this workspace |
 | Drag a [title bar](windows.md#title-bars) | Moves the window |
 | Double-click a title bar | Maximises the window, or restores its size |
+| Right-click the wallpaper | Opens the Digitalis menu |
 | Swipe up with 3 fingers | Opens the [overview](windows.md#overview). Down closes it |
 | Swipe sideways with 3 fingers | Goes to the next workspace that way |
 
@@ -197,7 +208,9 @@ Scrolling direction and speed are set [in your own file](../guides/shortcuts-and
 | `Home`, `End`, `Ctrl+A` | In the search text: its start, its end, all of it |
 | `Ctrl+V`, `Shift+Insert` | Paste into the search |
 | `Ctrl+Backspace` | Delete a word |
-| `Backspace` in an empty search | Back to the menu this one came from |
+| `Backspace` in an empty search, right-click | Back to the menu this one came from |
+| `Enter`, `Shift+Enter` in the clipboard history | Paste it, only copy it |
+| `Delete` in the clipboard history | Forget this entry |
 | `Esc` | Close |
 
 The wheel moves the selection as well. The launcher and the cheat sheet have the same keys.
@@ -217,12 +230,13 @@ A panel has the keyboard once you've clicked its reading.
 | Key | Does |
 |---|---|
 | Arrow keys, `Tab`, `Shift+Tab` | Another card. `Down` from the last row goes to the strip, `Up` comes back |
+| `Home`, `End` | The first card, the last |
 | `PgUp`, `PgDn` | Look into the workspace before or after |
 | `Enter`, `Space` | Go there. In a search `Space` is a space |
 | `Backspace`, `Ctrl+Backspace` | Take back a letter, or the whole search |
 | `Delete`, `Ctrl+W`, `Ctrl+Q` | Close the window |
 | `Alt+1` … `Alt+0` | Move the window to a workspace. `0` is workspace 10 |
-| `Alt+S`, `` Alt+` `` | Move it to the scratchpad, or into the drop-down terminal |
+| `Alt+S`, `` Alt+` `` | Move it to the scratchpad, or into the drop-down terminal. From there, back to the workspace |
 | `Esc` | Let go of a drag, clear the search, or leave |
 
 `Super` may stay held with the `Alt` keys.
@@ -234,12 +248,17 @@ A panel has the keyboard once you've clicked its reading.
 | `S`, `C`, `W` | **SELECTION**, **SCREEN**, **WINDOW** |
 | `V` | **SCREENSHOT** or **RECORD** |
 | `P` | Show the pointer in the picture, or hide it |
+| `A`, `B`, `T`, `H` | On a screenshot: draw an arrow or a box, write, black something out. The same key puts the tool away |
+| `Ctrl+Z` | Take the last of them back |
+| `M` | Record no sound, what the computer plays, or the microphone. It's remembered |
 | `G` | Record with the GPU or the CPU. It's remembered |
 | Arrow keys | Move the selection |
 | `Ctrl` + arrows | Change its size |
 | `Shift` as well | 10 times as far |
+| `Ctrl+A` | The whole screen |
 | `Enter` or `Space` | Take it, or start recording |
-| `Esc` | Cancel |
+| `Ctrl+C` | Copy it, and save no file |
+| `Esc` | Cancel, or put the drawing tool away |
 
 With nothing drawn yet, `Enter` or an arrow puts a rectangle in the middle to start from.
 
@@ -249,21 +268,23 @@ Type to search, or on **PLAYLISTS** to name a new one.
 
 | Key | Does |
 |---|---|
-| Arrow keys, `Home`, `End` | Go through the pictures or the effects |
+| Arrow keys, `Page Up`, `Page Down`, `Home`, `End` | Go through the pictures or the effects |
 | `Tab`, `Shift+Tab` | Next pane or control, and back |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next tab, and back. `Ctrl+PgDn` and `Ctrl+PgUp` too |
 | `Enter`, `Space` | Take the picture. On a playlist `Enter` plays it, on an effect it saves at once |
 | Hold `P` | See the wallpaper through the manager. Tapped, it's a letter |
 | `Ctrl+F` | To the search, or the playlist's name |
 | `Ctrl+O` | Add files |
-| `F2` | Rename |
-| `R` | Add to a playlist |
+| `F2` | Rename. `Enter` or a click in another pane saves the name |
+| `R` | Add to a playlist. With more letters after it, it's a search |
+| Right click, `Menu`, `Shift+F10` | What can be done with a picture, a playlist or an item in it |
 | `Alt+Up`, `Alt+Down` | Move the item in its playlist |
 | `Delete` | Remove what is selected. In a playlist the next item is selected then, so twice removes two |
 | `Ctrl+Z` | Undo |
 | `Esc` | Cancel the renaming, clear the search, leave the field, close |
+| `Ctrl+W` | Close |
 
-A drag at the header moves the window, and a wider one shows more pictures. The wheel scrolls past a slider without moving it.
+A drag at the header moves the window, a double-click there makes it as large as the screen, and a wider one shows more pictures. The wheel scrolls past a slider without moving it.
 
 ## In a terminal
 
@@ -272,6 +293,7 @@ Ghostty and kitty share these with Terminator.
 | Shortcut | Does |
 |---|---|
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | Copy, paste |
+| `Ctrl+C` | Copy marked text. With nothing marked, interrupt the program |
 | Middle-click | Paste what is selected, without copying it first |
 | `Ctrl+Shift+T` | New tab |
 | `Ctrl+Shift+O`, `Ctrl+Shift+E` | Split one above the other, side by side |

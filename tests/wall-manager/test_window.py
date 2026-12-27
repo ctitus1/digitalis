@@ -39,7 +39,7 @@ for _ in range(100):
 wall_dir()
 import library as L  # noqa: E402
 import manager  # noqa: E402
-from gi.repository import Gdk, Gio, GLib  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 from manage import base, files, keys, pictures  # noqa: E402
 
 # `digitalis wall SCENE` sets state.json as the command would; every call is a line of ASKED
@@ -655,6 +655,83 @@ def test_a_change_meant_for_another() -> None:
     on_the_wallpaper("scene", "rain")
 
 
+def test_a_name_being_typed_is_kept() -> None:
+    """F2 right after the tab has the keyboard to the end, and a window closed meanwhile saves the name."""
+    on_the_wallpaper("mesh", "fox")
+    playlist("rain", "lidar")
+    real, app.finish = app.finish, lambda destroy=True: None
+    try:
+        for tab in ("reels", "meshes"):
+            app.show_tab(tab)                              # the list gets the keyboard a moment later
+            app.rename_start()
+            word = app.ref("fox") if tab == "meshes" else ""
+            turn()
+            assert app.in_text(), (tab, app.win.get_focus())
+            app.title_row_box.get_first_child().set_text("Typed")
+            app.closing(app.win)
+            if tab == "reels":
+                assert L.reels()["three"]["name"] == "Typed"
+            else:
+                assert ["wall", "rename", word, "Typed"] in asked(), asked()[-1]
+    finally:
+        app.finish = real
+        app.win.set_visible(True)
+        app.show_tab("reels")
+        on_the_wallpaper("scene", "rain")
+
+
+def test_a_name_being_typed_when_the_tab_goes() -> None:
+    """Another tab saves the name, and the field gives up the keyboard before it is removed."""
+    on_the_wallpaper("mesh", "fox")
+    playlist("rain", "lidar")
+    for tab, other in (("meshes", "reels"), ("reels", "meshes")):
+        app.show_tab(tab)
+        app.rename_start()
+        word, ent = app.ref("fox"), app.title_row_box.get_first_child()
+        ent.set_text(f"From {tab}")
+        turn()
+        there: list[bool] = []
+        sig = app.win.connect("notify::focus-widget", lambda _w, _p, ent=ent, there=there: there.append(ent.get_parent() is not None))
+        app.show_tab(other)
+        app.win.disconnect(sig)
+        turn()
+        assert there[:1] == [True], there
+        if tab == "meshes":
+            assert until(lambda word=word: ["wall", "rename", word, "From meshes"] in asked()), asked()[-1]
+        else:
+            assert L.reels()["three"]["name"] == "From reels" and app.edit_for[0] == "meshes", (L.reels()["three"]["name"], app.edit_for)
+    app.show_tab("reels")
+    on_the_wallpaper("scene", "rain")
+
+
+def test_a_name_being_typed_when_a_control_is_used() -> None:
+    """The field stays for a control beside it, and saves the name once the pane is made again."""
+    playlist("rain", "lidar")
+    app.show_tab("reels")
+    turn()
+    app.rename_start()
+    app.title_row_box.get_first_child().set_text("From a control")
+    app.tagged["order:shuffle"].grab_focus()
+    turn()
+    app.tagged["order:shuffle"].emit("clicked")
+    turn()
+    assert (r := L.reels()["three"])["order"] == "shuffle" and r["name"] == "From a control", (r["order"], r["name"])
+    on_the_wallpaper("mesh", "fox")
+    app.show_tab("meshes")
+    assert until(lambda: app.sel["meshes"] == "fox")
+    word = app.ref("fox")
+    app.rename_start()
+    app.title_row_box.get_first_child().set_text("From a click")
+    app.side.child_focus(Gtk.DirectionType.TAB_FORWARD)
+    f = app.win.get_focus()
+    turn()
+    app.pick("bunny", now=True)
+    assert until(lambda: ["wall", "rename", word, "From a click"] in asked()), (f, asked()[-1])
+    assert until(lambda: app.edit_for == ("meshes", "bunny") and not app.committing), app.edit_for
+    app.show_tab("reels")
+    on_the_wallpaper("scene", "rain")
+
+
 def test_playlist_pane() -> None:
     playlist("rain", "lidar")
     app.toggle_details()                                  # it built the pane of a model, and raised
@@ -680,13 +757,58 @@ def test_filter_that_fits_nothing() -> None:
     assert not app.nones["meshes"].get_visible() and app.filter.get_text() == ""
 
 
+def test_search_folds_what_is_typed() -> None:
+    """Accents and capitals don't count, and each word may be anywhere in the name."""
+    with L.editing() as lib:
+        lib["models"]["fox"]["name"] = "Große Übung"
+    app.reload(first=True)
+    app.show_tab("meshes")
+    try:
+        for q, hit in (("grosse", True), ("UBUNG", True), ("übung gro", True), ("grosse zz", False)):
+            app.filter.set_text(q)
+            assert ("fox" in [c.get_child().key for c in app.shown_tiles()]) is hit, q
+    finally:
+        app.filter.set_text("")
+        with L.editing() as lib:
+            lib["models"]["fox"]["name"] = "Fox"
+        app.reload(first=True)
+
+
+def test_a_tile_that_is_not_picked() -> None:
+    """Its menu removes and renames it. The wallpaper and the pick on it stay."""
+    on_the_wallpaper("mesh", "bunny")
+    app.show_tab("meshes")
+    assert until(lambda: app.sel["meshes"] == "bunny")
+    n = len(asked())
+    rows = dict(r[:2] for r in app.tile_rows("fox"))
+    rows["Remove from the library"]()
+    assert app.trash["id"] == "fox" and app.sel["meshes"] == "bunny" and app.edit["model"] == "bunny", app.sel
+    app.untrash()
+    rows["Rename"]()
+    assert app.edit_for == ("meshes", "fox") and app.in_text()
+    key(Gdk.KEY_Escape)
+    app.reload(first=True)
+    assert app.sel["meshes"] == "bunny" and asked()[n:] == [], asked()[n:]
+    on_the_wallpaper("scene", "rain")
+
+
+def test_playlists_by_name() -> None:
+    for i, name in enumerate(("List 10", "ärger", "List 2", "Zoo")):
+        L.save_reel(f"n{i}", {"name": name, "items": []})
+    try:
+        assert [r["name"] for k, r in L.reels().items() if k[0] == "n"] == ["ärger", "List 2", "List 10", "Zoo"]
+    finally:
+        for i in range(4):
+            L.remove_reel(f"n{i}")
+
+
 def test_foot_fits() -> None:
     def seen() -> int:
         return sum(h.get_visible() for h, *_ in app.key_hints)
     app.show_tab("reels")                                  # the tab whose note has a short form
     app.note_until = 0.0
     assert app.default_note != app.short_note
-    for w, whole in ((1400, True), (700, False), (700, False), (1400, True)):
+    for w, whole in ((1400, True), (500, False), (500, False), (1400, True)):
         app.win_w = w
         app.fit_keys()
         assert app.foot_note.get_text() == (app.default_note if whole else app.short_note), w

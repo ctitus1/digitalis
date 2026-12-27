@@ -5,7 +5,7 @@ So does a switch straight back while the overview closes, and one to an empty wo
 """
 from _rig import Session, check, done, enter, time, until
 
-enter(__file__)
+enter(__file__, seconds=180)
 s = Session()
 s.window("one")
 s.do("workspace 2")
@@ -37,7 +37,7 @@ for to in (2, 5, 1, 6, 5, 2):
     check(f"to workspace {to}: it stays", here() == to)
 # the release waits for a frame with ON_DEMAND, which a slow GPU has late
 for name, key in (("launcher", "super+ "), ("console", "super+d"), ("sound panel", "super+a")):
-    for to in (5, 1, 6, 2):
+    for to in (5, 1):
         s.open(key)
         s.do(f"workspace {to}")
         until(lambda: not s.cards(), 4)

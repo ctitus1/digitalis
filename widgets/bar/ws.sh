@@ -2,9 +2,9 @@
 # DIGITALIS · what a click or a scroll on a workspace tab does (templates/waybar-config.jsonc). In
 # the shell, not in digitalis: Python takes ~26 ms to start, and a touchpad scrolls in bursts.
 #
-#   ws.sh go N        a tab's click: workspace N. On the one you are on it does nothing (asked for
-#                     the workspace it is on, Hyprland goes back to the one before:
-#                     workspace_back_and_forth), unless the drop-down or the scratchpad is open over
+#   ws.sh go N        a tab's click: workspace N. On the one you are on it does nothing (with
+#                     workspace_back_and_forth in local.conf, Hyprland would go back to the one
+#                     before), unless the drop-down or the scratchpad is open over
 #                     it: that closes, and N is in front again (its tab is drawn as on show, not as
 #                     where you are, while the other is open: widgets/common/tabs.py)
 #   ws.sh step 1|-1   scrolling over the tabs: the next or the one before of the tabs the bar shows,

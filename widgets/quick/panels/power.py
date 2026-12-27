@@ -7,12 +7,17 @@ import time
 from gi.repository import Gio, GLib, Gtk
 
 from common import charge, hw, labels
+from common.apps import others_here
+from common.hw import read
 from common.settings import IDLE_DEFAULT, IDLE_LOCK, IDLE_SLEEP
 
-from .core import DG, bg, last_line, launch, out, read, Reader, run, state
-from .ui import G, box, choice_row, group, lbl, meter, note, rule, section, Seg
+from .core import CONF, DG, bg, last_line, launch, Reader, run, state
+from .ui import G, box, choice_row, group, lbl, meter, note, rule, section, Seg, switch_row, Toggle
 from .values import NONE, Choice, colour, put, say
 from .base import Panel
+
+# `digitalis lock`, and what is typed until it is up reaches no window.
+LOCK = str(CONF / "hypr/scripts/lock.sh")
 
 
 class Power(Panel):
@@ -48,25 +53,29 @@ class Power(Panel):
         self.profile = Seg([("power-saver", "POWER SAVER"), ("balanced", "BALANCED"), ("performance", "PERFORMANCE")],
                            self.set_profile, name="Power profile")
         self.profile.set_sensitive(False)          # until the active one is known
-        self.profile_note = note(bad=True)
+        self.profile_note = note()                 # red only after a failure
         self.profile_to = Choice(lambda p: run("powerprofilesctl", "set", p), self.profile_set, self.profile)
         self.has_profiles = shutil.which("powerprofilesctl") is not None
         self.profile_reader = Reader(self.read_profile, self.reading("profile", self.show_profile))
         # The idle timers (`digitalis idle`). Plugged in, nothing dims, locks or sleeps by default.
         span = lambda k: k.upper() if k == "never" else f"{k[:-1]} {'MIN' if k[-1] == 'm' else 'H'}"   # noqa: E731
-        self.ac_seg = Seg([("awake", "STAY AWAKE"), ("same", "SAME TIMERS")],
+        self.ac_seg = Seg([("awake", "STAY AWAKE"), ("same", "SAME TIMES")],
                           lambda v: self.idle_to["ac"](v), name="Plugged in")
         self.lock_seg = Seg([(k, span(k)) for k in IDLE_LOCK],
                             lambda v: self.idle_to["lock"](v), name="Lock after")
         self.sleep_seg = Seg([(k, span(k)) for k in IDLE_SLEEP],
                              lambda v: self.idle_to["sleep"](v), name="Sleep after")
         # Why a timer wasn't set, under its control, and each control's commands.
-        self.idle_notes = {k: note(bad=True) for k in ("ac", "lock", "sleep")}
+        self.stay = Toggle(lambda on: self.idle_to["awake"]("on" if on else "off"))
+        stay_row = switch_row("Stay awake for now", self.stay, "Until you switch it off or log out")
+        stay_row.set_margin_top(4)                 # two lines of text, closer to the row above than one is
+        self.idle_notes = {k: note(bad=True) for k in ("ac", "lock", "sleep", "awake")}
         self.idle_to = {k: Choice(lambda v, k=k: run(DG, "idle", k, v), lambda res, k=k: self.idle_set(k, res), seg)
-                        for k, seg in (("ac", self.ac_seg), ("lock", self.lock_seg), ("sleep", self.sleep_seg))}
+                        for k, seg in (("ac", self.ac_seg), ("lock", self.lock_seg), ("sleep", self.sleep_seg), ("awake", self.stay))}
         self.arm: dict[str, float] = {}            # action -> when its first press armed it
         self.clicked: dict[str, float] = {}        # action -> its last press of any kind
         self.pressed: dict[str, float] = {}        # action -> its last press by the pointer
+        self.act_note = note()                     # who else is logged in, while one of them asks
         acts = group("Session")
         self.act_btns = {}
         for key, gl, text in (("lock", G["lock"], "LOCK"), ("suspend", G["sleep"], "SLEEP"),
@@ -98,7 +107,8 @@ class Power(Panel):
                   choice_row("Sleep after", self.sleep_seg, keys), self.idle_notes["sleep"],
                   # Without a battery, the machine is always plugged in, and its timers always count
                   # (lib/digitalis/watch.py).
-                  *((choice_row("Plugged in", self.ac_seg, keys), self.idle_notes["ac"]) if self.bat else ()), rule(), acts):
+                  *((choice_row("Plugged in", self.ac_seg, keys), self.idle_notes["ac"]) if self.bat else ()),
+                  stay_row, self.idle_notes["awake"], rule(), acts, self.act_note):
             self.body.append(w)
         self.show_idle()
         if self.bat:
@@ -116,7 +126,9 @@ class Power(Panel):
         Gio.bus_get(Gio.BusType.SYSTEM, None, bus_there)
 
     def show_idle(self) -> None:
-        idle = {**IDLE_DEFAULT, **state().get("idle", {})}
+        st = state()
+        idle = {**IDLE_DEFAULT, **st.get("idle", {})}
+        self.stay.display(st["stay_awake"])
         for key, seg in (("ac", self.ac_seg), ("lock", self.lock_seg), ("sleep", self.sleep_seg)):
             seg.display(idle[key])
 
@@ -124,32 +136,12 @@ class Power(Panel):
         # `digitalis idle` saves the setting, writes hypridle's config, and restarts hypridle and
         # the charger's watcher.
         ok, said = res if isinstance(res, tuple) else (False, str(res))
-        self.show_idle()
-        self.idle_notes[key].set_text("" if ok else last_line(said) or "That didn't take. The old timing still applies.")
+        self.refresh()                               # the header says when it stays awake
+        self.idle_notes[key].set_text("" if ok else last_line(said) or
+                                      ("The time didn't change." if key in ("lock", "sleep") else "This setting didn't change."))
         self.idle_notes[key].set_visible(not ok)
 
-    @staticmethod
-    def read_profile() -> str:
-        """Return the active power profile, or "" if it is unknown.
-
-        Asks the daemon over D-Bus, 0.25 ms. `powerprofilesctl get` is a Python program that costs
-        65 ms of CPU, too much for every 2 s. It is the fallback.
-        """
-        try:
-            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-            for name, path in (("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"),
-                               ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles")):
-                try:
-                    p = bus.call_sync(name, path, "org.freedesktop.DBus.Properties", "Get",
-                                      GLib.Variant("(ss)", (name, "ActiveProfile")), GLib.VariantType("(v)"),
-                                      Gio.DBusCallFlags.NONE, 500, None).unpack()[0]
-                    if isinstance(p, str) and p:
-                        return p
-                except GLib.Error:
-                    continue
-        except GLib.Error:
-            pass
-        return out("powerprofilesctl", "get").strip()
+    read_profile = staticmethod(hw.power_profile)
 
     def set_profile(self, p: str) -> None:
         self.profile_reader.stale()
@@ -159,6 +151,7 @@ class Power(Panel):
         ok = isinstance(res, tuple) and res[0]
         self.profile_failed = not ok
         say(self.profile_note, "" if ok else "The power profile didn't change.")
+        self.profile_note.add_css_class("bad")
         self.profile_reader.stale()                # read what is on now, also after a failure
         self.profile_reader()
 
@@ -170,9 +163,10 @@ class Power(Panel):
             self.profile.set_sensitive(known)
         if not self.profile_failed:                # that note stays until the next try
             say(self.profile_note, "" if known else "Waiting for the power profile…")
+            self.profile_note.remove_css_class("bad")
 
     profile_failed = False    # the last choice failed, and its note stays
-    ARM_S = 3.0               # how long an action waits for the second press
+    ARM_S = 5.0               # an action waits this long for the second press
     ARM_GAP_S = 0.4           # a second press by key counts only after this pause
 
     def session(self, key: str) -> None:
@@ -192,6 +186,8 @@ class Power(Panel):
                 self.arm[key] = now
                 b.add_css_class("armed")
                 t.set_text("SURE?")
+                if key != "logout":
+                    bg(others_here, lambda others, at=now: self.show_others(key, at, others))
 
                 def disarm(at=now):
                     if self.arm.get(key) == at:      # no other press since
@@ -206,11 +202,17 @@ class Power(Panel):
         # SLEEP locks, and suspends only once the compositor says that it is locked.
         # `session end` closes the windows first, because Hyprland crashes if it exits with one
         # open. See session_end() in lib/digitalis/session.py.
-        cmd = {"lock": [DG, "lock"], "suspend": [DG, "sleep"], "logout": [DG, "session", "end", "logout"],
+        cmd = {"lock": [LOCK], "suspend": [DG, "sleep"], "logout": [DG, "session", "end", "logout"],
                "reboot": [DG, "session", "end", "reboot"], "poweroff": [DG, "session", "end", "poweroff"]}[key]
         GLib.timeout_add(220, lambda: (launch(*cmd), False)[1])
 
+    def show_others(self, key: str, at: float, others) -> None:
+        """Say below the armed button who else would lose work."""
+        if self.arm.get(key) == at and isinstance(others, list):
+            say(self.act_note, labels.others_lose(others))
+
     def disarm_all(self) -> None:
+        say(self.act_note, "")
         for key in list(self.arm):
             b, t, text = self.act_btns[key]
             b.remove_css_class("armed")
@@ -233,11 +235,14 @@ class Power(Panel):
             self.profile_reader()
         self.show_idle()
         if not self.bat:
-            self.sub("no battery")
+            self.say_state("no battery")
         if self.bat and not self.busy:
             # The first reading asks the embedded controller, about 100 ms. Not on the UI thread.
             self.busy = True
             bg(self.read_battery, self.reading("battery", self.show_battery))
+
+    def say_state(self, words: str) -> None:
+        self.sub(words + (f"{labels.SEP}staying awake" if state()["stay_awake"] else ""))
 
     def read_battery(self) -> dict:
         """Return the draw (`pw`, µW), energy (`en`, `full`, µWh), charge (%) and status.
@@ -294,4 +299,4 @@ class Power(Panel):
         self.level.set_visible(cap is not None)
         self.level.set_value(min(100.0, max(0.0, cap or 0)))
         colour(self.level, lev)
-        self.sub(words)
+        self.say_state(words)

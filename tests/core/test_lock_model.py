@@ -163,13 +163,13 @@ def world(row, silent) -> World:
         "select": types.SimpleNamespace(select=w.select), "session_locked": w.session_locked,
         "open": w.open, "end_recording": lambda: None, "single_instance": lambda _n: True, "lock_log": lambda: None,
         "lock_screens": lambda _say: [(["ours"], {}), (["plain"], {}), (["hyprlock"], {})],
-        "in_hyprland": lambda: True, "hypr_alive": lambda: True, "sh": lambda *_a, **_k: None, "hypr_ipc": w.ipc,
+        "outside": lambda: False, "in_hyprland": lambda: True, "hypr_alive": lambda: True, "sh": lambda *_a, **_k: None, "hypr_ipc": w.ipc,
         "notify": lambda *_a, **_k: w.said.append(1)}
     real = {k: getattr(lock, k) for k in names if k != "open"}
     vars(lock).update(names)
     try:
         lock.cmd_lock([])
-    except EOFError:
+    except (EOFError, lock.Fail):
         pass
     finally:
         vars(lock).update(real)

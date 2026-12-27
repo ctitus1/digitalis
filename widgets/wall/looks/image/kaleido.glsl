@@ -16,7 +16,7 @@
 // The picture's middle, folded in polar coordinates into `segments` mirrored wedges around the
 // screen's centre. It turns once in two minutes by default, in forty seconds at the fastest. A second,
 // larger fold turns the other way behind it, and shows where the first is dark: a well, not a flat
-// pattern. Music: the low mids turn it faster (musicClock), and a kick is a ripple of light that
+// pattern. Music: the low mids turn it faster (uRB_spin), and a kick is a ripple of light that
 // leaves the centre.
 
 //! pass show screen
@@ -29,7 +29,7 @@ float fold(vec2 c, float turn, float zoom) {            // the picture's lightne
 }
 void main() {
     vec2 c = (gl_FragCoord.xy - 0.5 * uScreen) / uScreen.y;
-    float r = length(c), turn = musicClock(0.3, uP_react) * uP_spin * 0.15;
+    float r = length(c), turn = uRB_spin[clockBand(0.3)] * 0.15;
     float wave = musicRing(r, 0.8, 0.08, 2.5, uP_react), zoom = uP_zoom * (1.0 + 0.12 * wave);
     float front = deepen(fold(c, turn, zoom)), back = deepen(fold(c, 0.4 - 0.6 * turn, zoom * 1.9));
     float x = front * mix(0.55, 1.0, smoothstep(0.1, 0.5, front)) * (1.0 + 0.6 * wave);

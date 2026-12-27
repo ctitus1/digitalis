@@ -39,11 +39,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 LIMIT_S = 180           # for one test
+SESSION_S = 300         # and for one that starts whole desktops
 SHORT_S = 20            # a short test that takes longer, beside others, should be marked as long
 TAIL = 15               # lines of a failure that are shown
 WIDE = 240              # characters of a line
 SESSIONS = 3            # whole desktops at once: each types at a person's pace, to a tenth of a second
-HEAVY_GB = 1.5          # what a test with a Hyprland or a wallpaper takes at most
+DESKTOP_GB = 2.2        # what each of them takes at most: 1.8 to 2.1 measured
+HEAVY_GB = 1.5          # and another test with a Hyprland or a wallpaper
 LIGHT_GB = 0.1          # and any other, with room to spare
 STILL_S = 30            # without a terminal, how often a run that has nothing to report says how far it is
 TIMES = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis-tests" / "seconds.json"      # of earlier runs
@@ -96,6 +98,9 @@ def steps() -> list[Step]:
         Step("ruff (settings in pyproject.toml)", ["ruff", "check", "--quiet", "--output-format", "concise", ".", "tools/dev", "tools/check"], ("ruff",), "sudo apt install pipx && pipx install ruff"),
         Step("comments (tools/comments.py FILE lists them, --lower keeps a gain)", [py, "tools/comments.py", "--ratchet"]),
         Step("Python compiles", [py, "-c", "import sys\nfor f in sys.argv[1:]: compile(open(f, 'rb').read(), f, 'exec')", *(p for p in python if (REPO / p).exists())]),
+        # Another python3 first in PATH, such as a virtual environment's, has no GTK, and the widget doesn't start.
+        Step("no program asks PATH for its python3", ["git", "grep", "-lE", "--untracked", "^#! ?/usr/bin/env python3", "--", "bin", "lib", "widgets", "boot", "install"],
+             judge=lambda _, said: said and f"{said}Begin these with #!/usr/bin/python3."),
         Step("shellcheck", ["shellcheck", "-S", "warning", "-f", "gcc", *(p for p in shell if (REPO / p).exists())], ("shellcheck",), "sudo apt install shellcheck"),
         Step("the docs say what the code does (python3 tools/docs write fills them)", [py, "tools/docs", "check"]),
         Step("the palette has its contrast, and is what spec.toml gives", [py, "palette/build.py", "--check"]),
@@ -103,7 +108,7 @@ def steps() -> list[Step]:
         Step("Hyprland accepts the installed config", ["Hyprland", "--verify-config", "-c", str(installed)], ("Hyprland", str(installed)), "log in to Digitalis once",
              judge=config_errors),
         # Without a Wayland display or GL, it says so and exits 0.
-        Step("every wallpaper shader compiles", [py, "widgets/wall/wall.py", "--compile-looks"], covers=("widgets/wall/", "widgets/common/"), heavy=True),
+        Step("every wallpaper shader compiles", [py, "widgets/wall/wall.py", "--compile-looks"], covers=("widgets/wall/", "widgets/common/", "templates/shaders/"), heavy=True),
     ]
 
 
@@ -173,7 +178,7 @@ def run_step(step: Step) -> Result:
 
 
 def run_test(test: str) -> Result:
-    return run(test, [sys.executable, test], f"python3 {test}")
+    return run(test, [sys.executable, test], f"python3 {test}", SESSION_S if test.startswith("tests/session/") else LIMIT_S)
 
 
 def heavy(test: str) -> bool:
@@ -197,10 +202,18 @@ def free_gb() -> float:
     return max(0, min(free)) / (1 << 30)
 
 
+def out_of_memory() -> bool:
+    """Return whether the kernel ended something in this program's cgroup, which has a limit."""
+    with contextlib.suppress(OSError, StopIteration):
+        own = next(x[3:] for x in Path("/proc/self/cgroup").read_text().splitlines() if x.startswith("0::"))
+        return bool(re.search(r"^oom_kill [1-9]", Path(f"/sys/fs/cgroup{own}/memory.events").read_text(), re.M))
+    return False
+
+
 def at_once(jobs: int = 0) -> tuple[int, int]:
     """Return how many heavy tests run beside each other, and how many light ones beside those. `jobs` is the most of both."""
     every = jobs or max(2, (os.cpu_count() or 4) // 3 + 1)
-    free = free_gb()
+    free = free_gb() * 0.8             # a test can start before the last one has let go of its share
     much = max(1, min(every - 1, int(free / HEAVY_GB)))
     return much, max(0, min(every - much, int((free - much * HEAVY_GB) / LIGHT_GB)))
 
@@ -208,7 +221,7 @@ def at_once(jobs: int = 0) -> tuple[int, int]:
 def desktops_at_once(jobs: int = 0) -> int:
     sys.path.insert(0, str(REPO / "tests/session"))
     import _room
-    return max(1, min(jobs or SESSIONS, SESSIONS, int(free_gb() / HEAVY_GB), _room.desktops()))
+    return max(1, min(jobs or SESSIONS, SESSIONS, int(free_gb() / DESKTOP_GB), _room.desktops()))
 
 
 def is_session(test: str) -> bool:
@@ -374,6 +387,7 @@ def main() -> int:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
         said = f"Stopped before the end: {every_one - done} of {every_one} not run or not finished"
+        said += ", because the memory limit was reached. --jobs 3 needs less" if out_of_memory() else ""
         said = json.dumps({"ok": False, "stopped": said}) if a.json else f"\n{said}. This proves nothing."
         with contextlib.suppress(OSError):
             os.write(1, f"{said}\n".encode())              # not print(): the signal can come in the middle of one

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "widgets" / "wall"))
-from pace import Pace  # noqa: E402
+from pace import Pace, Spare  # noqa: E402
 
 REAL = 1 / 239.995
 
@@ -29,6 +29,27 @@ def play(pace: Pace, start: float, secs: float, fps: float = 60.0, needs: float 
         due = pace.after(due, fps)
     gaps = [round((b - a) / REAL) for a, b in zip(shown, shown[1:])][len(shown) // 2:]
     return 100 * gaps.count(round(1 / fps / REAL)) / len(gaps), (shown[-1] - shown[0]) / (len(shown) - 1)
+
+
+def draw(spare: Spare, what: str, frame: float, secs: int, start: int = 0, used: float = 0.0, loads: float = 0.0) -> tuple[int, float]:
+    """Look once a second while each frame takes `frame` s of a processor. Return the time and what was used."""
+    used += loads
+    for now in range(start, start + secs):
+        spare.look(float(now), used, what)
+        used += frame * spare.fps
+    return start + secs, used
+
+
+def test_what_the_processor_can_spare() -> None:
+    """Without a graphics driver, the rate is one that leaves four fifths of the processors, and goes down once."""
+    for processors, frame, want in ((24, 0.023, 30), (8, 0.043, 30), (2, 0.023, 15), (2, 0.035, 10), (2, 0.07, 5), (1, 1.0, 5)):
+        spare = Spare(processors)
+        at, used = draw(spare, "rain", frame, 6, loads=3.0)
+        assert spare.fps == want, (processors, frame, spare.fps)
+        at, used = draw(spare, "rain", frame, 30, at, used)
+        assert spare.fps == want, ("it goes on down", processors, frame, spare.fps)
+        draw(spare, "signal", 0.001, 10, at, used, loads=9.0)
+        assert spare.fps == 30, "another scene costs less"
 
 
 def test_even() -> None:

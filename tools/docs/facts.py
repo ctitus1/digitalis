@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import tomllib
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from typing import NamedTuple
@@ -223,7 +224,9 @@ def in_a_terminal(dispatcher: str, argument: str, known: dict[str, str]) -> str:
         return f"hyprctl dispatch {dispatcher} {argument}".rstrip()
     for name in sorted(known, key=len, reverse=True) * 2:               # one can name another: $launcher is $menus launcher
         argument = argument.replace(f"${name}", known[name])
-    return re.sub(r"~/\.config/hypr/scripts/(?:dg|menu)\.sh|~/\.local/bin/digitalis", "digitalis", argument)
+    argument = argument.replace("~/.config/hypr/scripts/lock.sh bound", "digitalis lock")
+    # Two words are only in dg.sh.
+    return re.sub(r"~/\.config/hypr/scripts/(?:dg|menu)\.sh(?! (?:special|take) )|~/\.local/bin/digitalis", "digitalis", argument)
 
 
 @cache
@@ -551,6 +554,23 @@ def comments() -> dict[str, str]:
     return found
 
 
+def strings(tree: ast.AST) -> Iterator[str]:
+    """Yield the string constants of a program. ast.walk() takes twice as long, and this is most of a check."""
+    todo: list = [tree]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, str):
+                yield node.value
+            continue
+        for field in node._fields:
+            value = getattr(node, field, None)
+            if isinstance(value, list):
+                todo += [x for x in value if isinstance(x, ast.AST)]
+            elif isinstance(value, ast.AST) and not isinstance(value, (ast.Name, ast.expr_context)):
+                todo.append(value)
+
+
 @cache
 def shown() -> set[str]:
     """Return every text that a widget, the bar, a menu or a boot screen may show, also in capitals.
@@ -560,17 +580,17 @@ def shown() -> set[str]:
     """
     found = {k.action for k in keys()} | {k.section.upper() for k in keys()}
     found |= {n.name for n in (*modes(), *scenes(), *screen_effects(), *lighting())}
+    called = {p.name for p in panels()}
     for e in effects():
         found |= {e.name, *(p.label for p in e.params), *(str(c) for p in e.params for c in p.choices)}
     for name, source in comments().items():
         if name.startswith("templates/waybar"):
             found |= set(re.findall(r"[>\"]([A-Z]{2,})[<\"]", source))
         elif name.endswith(".py") and name.startswith(("widgets/", "lib/digitalis/", "boot/", "templates/")):
-            for node in ast.walk(ast.parse(re.sub(r"\{\{.*?\}\}", "", source) if name.startswith("templates/") else source)):
-                if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                    said = [line.strip() for line in node.value.split("\n")]
-                    found.update(said)
-                    found.update(s.upper() for s in said if s[:1].isupper() or name.startswith("widgets/") and s not in {p.name for p in panels()})
+            for constant in strings(ast.parse(re.sub(r"\{\{.*?\}\}", "", source) if name.startswith("templates/") else source)):
+                said = [line.strip() for line in constant.split("\n")]
+                found.update(said)
+                found.update(s.upper() for s in said if s[:1].isupper() or name.startswith("widgets/") and s not in called)
     return {s.rstrip(".:") for s in found if s}
 
 

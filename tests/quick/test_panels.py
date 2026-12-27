@@ -3,7 +3,10 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
+import threading
+import time
 
 from _rig import App, panels, run, spin, world
 
@@ -47,13 +50,16 @@ def test_no_device_no_slider() -> None:
 
 def test_a_colour_without_a_name() -> None:
     p = display.Display(App())
-    ran = []
+    ran, real = [], display.bg
     display.bg = lambda fn, done=None: ran.append(fn)
-    p.save()
-    assert ran == [] and p.name_entry.has_css_class("bad")
-    p.name_entry.set_text("teal")
-    p.save()
-    assert len(ran) == 1
+    try:
+        p.save()
+        assert ran == [] and p.name_entry.has_css_class("bad")
+        p.name_entry.set_text("teal")
+        p.save()
+        assert len(ran) == 1
+    finally:
+        display.bg = real
 
 
 def test_a_background_of_its_own_is_kept() -> None:
@@ -76,11 +82,44 @@ def test_a_background_of_its_own_is_kept() -> None:
         display.THEMES.unlink()
 
 
-def test_each_option_has_one_button() -> None:
-    for n in range(1, 11):
-        seg = ui.Seg([(str(i), str(i)) for i in range(n)], print, per_row=3)
-        rows = [[b.get_child().get_label() for b in strip] for strip in seg]
-        assert sum(rows, []) == list(seg.btns) == [str(i) for i in range(n)] and all(len(r) <= 3 for r in rows), rows
+def test_quick_clicks_run_in_their_order() -> None:
+    """The first command is slow: the last choice still comes last, and each step of a playlist counts."""
+    p, ran, first = display.Display(App()), [], threading.Event()
+
+    def slow(*cmd, **_k):
+        if not ran:
+            first.wait(5)
+        ran.append(cmd[1:])
+        return True, ""
+    real, display.run = display.run, slow
+    try:
+        for cmd in (("wall", "rain"), ("wall", "city"), ("wall", "lidar"), ("wall", "reel", "next"), ("wall", "reel", "next")):
+            p.wall.scenes.hold()
+            p.dg(*cmd, held=p.wall.scenes)
+        p.dg("fx", "crt")
+        assert p.wall.scenes.held()
+        first.set()
+        assert spin(lambda: len(ran) == 5 and not p.wall.scenes.held()), ran
+        assert [c for c in ran if c[0] == "wall"] == [("wall", "rain"), ("wall", "lidar"), *[("wall", "reel", "next")] * 2], ran
+    finally:
+        display.run = real
+
+
+def test_a_clicked_chip_stays_where_it_is() -> None:
+    """A click makes a video the latest one, and the chips keep their order until the panel closes."""
+    p = display.Display(App())
+    lib = {"clips": {f"c{i}": {"name": f"c{i}", "state": "ready", "used": i} for i in range(20)}, "models": {},
+           "reels": {f"r{i}": {"name": f"r{i}", "items": []} for i in range(20)}}
+    p.wall.library = lambda: lib
+    show = lambda c: (p.wall.show({"wall": "feed", "wall_on": True, "wall_feed": {"clip": c}}), list(p.wall.chips.chips))[1]     # noqa: E731
+    was = show("c19")
+    assert was == [*(f"c{i}" for i in range(19, 12, -1)), "+add"]
+    lib["clips"]["c15"]["used"] = 99
+    assert show("c15") == was
+    p.closed()
+    assert show("c15")[:2] == ["c15", "c19"]
+    p.wall.show({"wall": "reel", "wall_on": True, "wall_reel": {"name": "r17"}})
+    assert "r17" in p.wall.chips.chips and p.wall.chips.chips["r17"].has_css_class("on")
 
 
 def test_the_scenes_are_pictures() -> None:
@@ -175,6 +214,18 @@ def test_a_card_closing_while_the_panels_start() -> None:
             assert len(closed) == want, (there, closed)
     finally:
         hover.hypr = kept
+
+
+def test_a_window_dragged_before_the_clock_went_back() -> None:
+    """The bar opens nothing during a drag. A mark from 2 hours ahead kept its panels shut for 2 hours."""
+    hover.DRAG_MARK.parent.mkdir(parents=True, exist_ok=True)
+    hover.DRAG_MARK.touch()
+    try:
+        assert hover.Hover.dragging()
+        os.utime(hover.DRAG_MARK, (time.time() + 7200,) * 2)
+        assert not hover.Hover.dragging()
+    finally:
+        hover.DRAG_MARK.unlink()
 
 
 def test_a_body_higher_than_its_limit() -> None:

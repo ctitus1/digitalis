@@ -27,6 +27,7 @@ void main() { outColor = vec4(finish(stage(vUV, uP_react)), 1.0); }
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aNrm;
 out vec4 vCol;
+flat out vec2 vDot;
 const vec3 UP = vec3(0.14, 0.98, 0.14);
 void main() {
     vec3 n = octDecode(aNrm), p = aPos;
@@ -49,14 +50,13 @@ void main() {
     vec3 col = mix(uN6, uN10, front);
     col = mix(col, lightInk(0.2 + 0.7 * lv + 0.5 * low.g), smoothstep(0.08, 0.45, lv));
     float a = mix(0.22, 0.95, front) * uDim;
-    gl_PointSize = clamp(uPx * 4.0 / cp.w, 1.1 * uPx, 2.3 * uPx) * (0.95 + 0.4 * lv);
+    vDot = roundPoint(clamp(uPx * 4.0 / cp.w, 1.1 * uPx, 2.3 * uPx) * (0.95 + 0.4 * lv));
+    gl_PointSize = pointSize(vDot);
     vCol = vec4(col * a, a);
 }
 //! fragment
 in vec4 vCol;
+flat in vec2 vDot;
 void main() {
-    vec2 c = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(c, c);
-    if (r2 > 1.0) discard;
-    outColor = vCol * smoothstep(1.0, 0.45, r2);
+    outColor = vCol * pointCover(vDot);
 }

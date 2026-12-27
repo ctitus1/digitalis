@@ -13,6 +13,8 @@ from _rig import DG, SAY, TV, Session, check, done, enter, procs, running, said,
 
 LOCK_PY = Path.home() / "digitalis/widgets/lock/lock.py"
 enter(__file__, writable=("widgets/lock/lock.py",))
+with open(Path.home() / ".config/hypr/local.conf", "a") as f:       # as people write it, on keys of their own
+    f.write("\nbinddu = SUPER, F12, away, exec, $lock\nbind = SUPER, F11, exec, ~/.local/bin/digitalis lock\n")
 s = Session(without=("hyprlock",))
 
 
@@ -43,11 +45,11 @@ def settled() -> None:
     typed()
 
 
-def lock_and_type() -> None:
+def lock_and_type(key: str = "super+l") -> None:
     global t0
     settled()
     t0 = time.monotonic()
-    s.keys.press("super+l")
+    s.keys.press(key)
     s.do("event digitalis:modal-sync")                   # as if a window opened just then: the modal watcher looks
     for ch in "abcdefg":
         s.keys.press(ch)
@@ -94,6 +96,29 @@ for where, at in (("another window", f"{x + 300} {y + 300}"), ("an empty second 
 s.unplug(TV)
 os.kill(other, signal.SIGTERM)
 s.ask("dispatch movecursor 1000 700")
+
+for key in ("super+F12", "super+F11"):
+    lock_and_type(key)
+    check(f"locks with {key}, a key of the user's own", s.lock_up())
+    got = typed()
+    check(f"   nothing typed got to the window ({got!r})", not got)
+    s.keys.press("Escape")
+    check("   opens", s.unlock())
+
+for row, *words in (("Lock", "super+Escape", "lock"), ("Sleep", "super+Escape", "sleep"), ("Super+L on the cheat sheet", "super+slash", "lock")):
+    settled()
+    check(f"the card with {row} opens", s.open(words[0]))
+    s.enter_keys(words[1:])
+    s.keys.press("Return")
+    until(lambda: not s.cards(), 3, every=0.002)         # until then the card has the keys
+    for ch in "abcdefg":
+        s.keys.press(ch)
+        time.sleep(0.03)
+    check(f"{row}, picked: locks", s.lock_up())
+    got = typed()
+    check(f"   nothing typed got to the window ({got!r})", not got)
+    s.keys.press("Escape")
+    check("   opens", s.unlock())
 
 for app in ("a window", "an app that has the shortcuts for itself"):
     if app != "a window":

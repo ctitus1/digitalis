@@ -52,7 +52,7 @@ A check marks the item that's on now. *missing* means that its file or its effec
 
 | An item lasts | |
 |---|---|
-| **30 s**, **1 min**, **2 min**, **5 min** | Anything. 1 minute is the default |
+| **5 s**, **30 s**, **1 min**, **2 min**, **5 min** | Anything. 1 minute is the default |
 | **1 play**, **2 plays** | A video, by its own length. One play is the default from 20 seconds up |
 | **1 round** | A model with the camera Orbit (one turn) or Cinema (all seven shots) |
 
@@ -120,9 +120,13 @@ screen counts for itself:
 |---|---|
 | In view, plugged in | 60 |
 | In view, on battery | 30 |
+| In view, on graphics without a driver | 30, 15, 10 or 5: what a fifth of the processors can draw |
 | Behind another fullscreen window, which hides it | 2 |
 | Off, or locked | 0 |
 | In performance mode | A dimmed still |
+| Any, with the system's animations off | A still |
+
+The last one follows GNOME's own setting: `gsettings set org.gnome.desktop.interface enable-animations false`.
 
 A model that stands still, with nothing moving over it, isn't drawn again. A video is decoded at up to 60 fps, or 30 on battery.
 Videos, cameras and playlists stop while no screen gets 10. When you lock or the screens go off, listening to the sound stops as

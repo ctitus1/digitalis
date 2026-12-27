@@ -3,7 +3,8 @@
 #   overview [toggle|open|close] · shot [ui|region|screen|window|record|stop] · quick PANEL|close|hush KEY · hud
 #   snap l|r|u|d · equalize (both in widgets/zones)
 #   close (Super+Q): asks Hyprland to close the window, then digitalis does the rest
-#   special dropdown|scratch (Super+`, Super+S): only here, bin/digitalis has no such word
+#   special dropdown|scratch (Super+`, Super+S) and take dropdown|scratch (Super+Alt with them): only
+#   here, bin/digitalis has no such words
 # nc sends a word to the widget's socket in 1 ms. Python takes 26 ms to start, which is most of the
 # wait between Super+Tab and the overview. Everything else goes to digitalis, and so do these words if
 # the widget doesn't answer: digitalis then starts it. Keep them in step with lib/digitalis/residents.py.
@@ -11,23 +12,27 @@
 # Without XDG_RUNTIME_DIR, use the same private folder as bin/digitalis, never a guessable /tmp name.
 if [ -d "${XDG_RUNTIME_DIR:-}" ]; then run="$XDG_RUNTIME_DIR/digitalis"; else run="${XDG_CACHE_HOME:-$HOME/.cache}/digitalis/run"; fi
 say() { printf %s "$2" | nc -U -N -w 1 "$run/$1.sock" 2>/dev/null; }
+# The kernel takes a word for a widget that hangs, and nc succeeds. So ask for a sign of life after it.
+# Without one, digitalis looks closer: heard() in lib/digitalis/residents.py. It must not send the word
+# again, as a widget that is only busy still gets it.
+heard() { [ -n "$(printf ping | nc -U -N -w 1 "$run/$1.sock" 2>/dev/null)" ] && exit 0; export DIGITALIS_TOLD=1; }
 case "$*" in
-    overview | "overview toggle")  say overview toggle && exit 0 ;;
-    "overview open")               say overview open && exit 0 ;;
+    overview | "overview toggle")  say overview toggle && heard overview ;;
+    "overview open")               say overview open && heard overview ;;
     "overview close")              say overview close; exit 0 ;;       # not running: nothing to close
-    shot | "shot ui")              say snap "toggle shot" && exit 0 ;;
-    "shot region" | "shot area")   say snap "toggle shot area" && exit 0 ;;
-    "shot screen" | "shot full")   say snap screen && exit 0 ;;
-    "shot window")                 say snap window && exit 0 ;;
-    "shot record" | "shot rec")    say snap "toggle rec" && exit 0 ;;
+    shot | "shot ui")              say snap "toggle shot" && heard snap ;;
+    "shot region" | "shot area")   say snap "toggle shot area" && heard snap ;;
+    "shot screen" | "shot full")   say snap screen && heard snap ;;
+    "shot window")                 say snap window && heard snap ;;
+    "shot record" | "shot rec")    say snap "toggle rec" && heard snap ;;
     "shot stop")                   say snap stop; exit 0 ;;
     "snap l" | "snap r" | "snap u" | "snap d" | equalize)
-                                   say zones "$*" && exit 0 ;;
+                                   say zones "$*" && heard zones ;;
     "quick close")                 say quick close; exit 0 ;;
     "quick hush" | "quick hush "?*) [ $# -le 3 ] && { say quick "hush $3"; exit 0; } ;;
     "quick audio" | "quick display" | "quick network" | "quick bluetooth" | "quick power" | \
-    "quick calendar" | "quick lighting" | "quick system" | "quick ai" | "quick media" | "quick local")
-                                   say quick "toggle $2" && exit 0 ;;
+    "quick calendar" | "quick lighting" | "quick screens" | "quick system" | "quick ai" | "quick media" | "quick local")
+                                   say quick "toggle $2" && heard quick ;;
     close)                         # Super+Q: the window is asked to close at once (hyprctl: 2 ms, where
                                    # Python takes 26). digitalis then follows it and quits a program
                                    # that stays in the tray (lib/digitalis/closing.py).
@@ -106,12 +111,32 @@ case "$*" in
             esac
         fi
         exit 0 ;;                  # (a word for this script alone: bin/digitalis has no `special`)
+    "take scratch" | "take dropdown")
+                                   # Put the window there. From there, bring it back to the workspace
+                                   # behind, which Hyprland then shows, with the window in focus.
+        # A title can have lines that look like Hyprland's own, so nothing about the screens is read
+        # after it.
+        t=$(hyprctl --batch "monitors ; activewindow" 2>/dev/null | awk -v there="(special:$2)" '
+            win == "" && /^Monitor /             { id = $NF; sub(/\):$/, "", id) }
+            win == "" && /^\tactive workspace: / { n = $3; sub(/^[^(]*\(/, ""); sub(/\)$/, ""); behind[id] = n > 0 ? n : "name:" $0 }
+            win == "" && /^Window [0-9a-f]+ -> / { win = $2 }
+            win != "" && ws == ""  && /^\tworkspace: / { ws = $3 }
+            win != "" && mon == "" && /^\tmonitor: /   { mon = $2 }
+            END { if (win != "") print (ws == there ? behind[mon] : "") ",address:0x" win }')
+        case $t in
+            '') exit 0 ;;          # no window
+            ,*) case $2 in scratch) how=movetoworkspacesilent ;; *) how=movetoworkspace ;; esac
+                t="special:$2$t" ;;
+            *)  how=movetoworkspace ;;
+        esac
+        hyprctl dispatch $how "$t" >/dev/null 2>&1
+        exit 0 ;;
     hud)                           # the console toggles on SIGUSR1; the PID file may be stale, so ask /proc
         pid=''
         read -r pid 2>/dev/null < "$run/hud.pid"
         case "$pid" in
             '' | *[!0-9]*) ;;
-            *) tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -q '/hud\.py ' && kill -USR1 "$pid" 2>/dev/null && exit 0 ;;
+            *) tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" | grep -q '/hud\.py ' && kill -USR1 "$pid" 2>/dev/null && heard hud ;;
         esac ;;
 esac
 exec "$HOME/.local/bin/digitalis" "$@"

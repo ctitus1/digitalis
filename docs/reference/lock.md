@@ -13,7 +13,7 @@ go to your window again. Locking from the Power menu or a terminal doesn't hold 
 
 The lock screen says **LOCKED** beside the mode, with code falling behind it, the clock, the battery, your name and your picture. The picture is the
 one from your account settings, or else `~/.face`, or an initial. If its artwork is still being drawn, you may see another mode's, or a plain screen
-without the tab.
+without the tab. If animations are off in GNOME's accessibility settings, the code stands still.
 
 If the lock screen itself crashes, the session stays locked, because Hyprland holds the lock. Digitalis then starts a replacement. For a moment you
 may see a message from Hyprland, but never your desktop.
@@ -24,10 +24,11 @@ The field takes your login password. It also takes follow-up questions, such as 
 otherwise, and there's no button to reveal a password. `Ctrl+V` and `Shift+Insert` paste while it hides. A paste that arrives after the question has
 changed is dropped.
 
-A wrong password shakes the field, with the same words as at login. Check Caps Lock.
+With more than one keyboard layout, the name of the one that is on stands under the field. Click it or press `Super+Space` for the next one. The
+administrator's prompt has it too, for a click.
 
-> Sorry, that didn’t work.
-> Please try again.
+A wrong password shakes the field, and **Password not accepted. Try again.** stands under it. If Caps Lock is on, a line says so.
+If your account has no password, `Enter` in the empty field opens the screen.
 
 - `Esc` clears the field, or cancels a follow-up question. A question nobody answers expires after 2 minutes.
 - A check that hangs can be called off with `Esc` after 3 seconds. Once called off or expired, it can't unlock the session later.
@@ -60,25 +61,26 @@ The guide has [the times, and how to change them](../guides/lock-and-sleep.md#ch
 
 `Super+Esc` or `Ctrl+Alt+Del` opens the Power menu, and so does the power key, if you tap it. Held down, that key cuts the power.
 
-The menu names what is still open and asks once more, with **Cancel** selected:
-
-> **Restart with Files and Ghostty open?**
-> They'll be asked to close. Save first: not every app reminds you.
-
-The **POWER** panel has the same buttons and asks **SURE?** instead. **LOCK** and **SLEEP** never ask.
+The menu asks once more, with **Cancel** selected, and the **POWER** panel's buttons ask **SURE?** Save your work before you say yes: not every app
+reminds you. **LOCK** and **SLEEP** never ask. If somebody else is logged in, both say who, because restarting or shutting down ends that person's
+programs too.
 
 Each window is then asked to close, as if you had clicked its ×. If some are left after 5 seconds, a notification names their apps.
 
-- **Left-click it, and they're closed by force. Anything unsaved in them is lost.**
-- Right-click it, press `Super+N`, or do nothing for a minute, and the session stays. Apps that have closed by then stay closed.
+- Save, or close them yourself, and it goes on without another word.
+- Click the notification for the choices: see the app that is waiting, keep working, or go on anyway. **Go on anyway, and anything unsaved is lost.**
+- Right-click it, press `Super+N`, or leave it for three minutes, and the session stays. Apps that have closed by then stay closed.
 
 If Hyprland won't say which windows are open, nothing is closed. If the system refuses to restart or shut down, the session stays open, though apps
 may have closed already.
 
 ## Administrator password prompt
 
-When an app wants administrator rights, the **AUTHENTICATE** card says what for and as whom. Read that before you type. With several accounts, pick
-one. `Enter` confirms, `Esc` or **CANCEL** refuses. If several requests come at once, it asks them one by one and counts: **1 of 2**.
+When an app wants administrator rights, the **PASSWORD** card says what for and as whom. Read that before you type. With several accounts, pick
+one. `Enter` or **ALLOW** confirms, `Esc` or **CANCEL** refuses. If several requests come at once, it asks them one by one and counts: **1 of 2**.
+
+The corner names the app that asks. One that isn't installed for the whole system stands there with its path. A long command scrolls, also with
+`Page Down`, and signs that can't be seen are written out: `⏎` for a line break, `\u202e` for a mark that turns the text round.
 
 If the field is grey, the check couldn't start: cancel, and do again what brought it up. After a lock you may be asked a second time.
 

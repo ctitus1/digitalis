@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import NamedTuple
@@ -54,6 +55,20 @@ def git(tree: Path, *args: str, timeout: float | None = 60, env: dict | None = N
     clean |= {"LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0", "GIT_EDITOR": "true", **(env or {})}
     return subprocess.run(["git", "-C", str(tree), *args], env=clean, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           errors="surrogateescape", timeout=timeout)
+
+
+def version(text: str) -> str:
+    """Return the newest version that a CHANGELOG.md names, such as 0.3.0, or ""."""
+    found = re.search(r"^## \[(\d[^\]]*)\]", text, re.M)
+    return found[1] if found else ""
+
+
+def commit(tree: Path) -> str:
+    """Return the commit that a checkout stands on, or "" if git can't say."""
+    try:
+        return git(tree, "rev-parse", "--short=9", "HEAD", timeout=5).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 def edits(tree: Path) -> list[Edit]:

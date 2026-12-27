@@ -79,6 +79,8 @@ def test_the_application_sheets_name_only_colours_there_are() -> None:
 def test_every_gtk3_rule_is_raised_over_yarus() -> None:
     assert gt.raised("/* a, b { } */\na:hover, b > c {\n  color: red;  top: 0; }") == \
         "*:not(#dgt) a:hover, *:not(#dgt) b > c {color: red; top: 0;}\n"
+    # a tooltip is a window: no node is above it for *:not(#dgt) to match
+    assert gt.raised("tooltip.background { top: 0; }") == "tooltip:not(#dgt).background {top: 0;}\n"
     # the bar draws itself: of the theme it gets the tray's menus alone
     assert "button" not in gt.gtk3_rules(menus_only=True) and "menuitem" in gt.gtk3_rules(menus_only=True)
 

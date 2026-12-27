@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from _bar import Bar, enter_bar
-from _rig import DG, SAY, check, done, running, said, script, until
+from _rig import DG, SAY, SLOW, check, done, running, said, script, until
 
 enter_bar(__file__, 120)
 CONF = Path.home() / ".config"
@@ -92,7 +92,9 @@ MAKO_LOCAL.write_text("anchor=bottom-right\nanchr=top\n")
 check("a mistake is named with its line", f"{MAKO_LOCAL}, line 2" in dg("theme", "reload"))
 subprocess.run(["notify-send", "Still there"], check=False)
 # The one before may be up yet, in the other corner.
-check("and notifications still come, where they always did", until(lambda: any(right > 1000 and low < 300 for right, low in cards()), 10))
+came = until(lambda: any(right > 1000 and low < 300 for right, low in cards()), SLOW)
+there = subprocess.run("makoctl list; grep ^anchor ~/.config/mako/config", shell=True, capture_output=True, text=True).stdout
+check(f"and notifications still come, where they always did {'' if came else (cards(), there)}", came)
 
 (OWN / "waybar-style.css").write_text("/* DIGITALIS */ window#waybar { nonsense")
 pid = running("waybar")

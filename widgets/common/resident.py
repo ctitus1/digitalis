@@ -17,8 +17,9 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+from . import runfiles  # noqa: E402
 from .keep import keep  # noqa: E402
-from .runfiles import drop_pid, listen, write_pid  # noqa: E402, F401
+from .runfiles import drop_pid, listen  # noqa: E402, F401
 
 # GLib 2.80 moved its Unix functions to GLibUnix, and the old names print a warning.
 try:
@@ -38,6 +39,18 @@ UNSEEN = 1 / 255
 WARMING = "digitalis-warming"
 
 
+# What screen readers call each program. Without a name, they say python3 for all of them.
+SPOKEN = {"wall": "Wallpaper", "quick": "Bar panels", "hud": "System console", "snap": "Capture", "overview": "Window overview",
+          "menu": "Menus", "zones": "Drag zones", "auth": "Password prompt", "osd": "Volume and brightness"}
+
+
+def write_pid(name: str) -> None:
+    """Write this process's PID (runfiles.write_pid), and give the program its spoken name."""
+    runfiles.write_pid(name)
+    if name in SPOKEN:                      # a program with a window of its own names itself
+        GLib.set_prgname(SPOKEN[name])      # GTK gives them this, not the application name
+
+
 def on_signal(sig: int, handler, stay: bool = False) -> None:
     """Run handler() on the main loop when the signal comes, the first time only.
 
@@ -49,6 +62,25 @@ def on_signal(sig: int, handler, stay: bool = False) -> None:
         signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: (handler(), False)[1])
 
 
+_held = False                       # this process's own "no motion" hides GNOME's setting
+
+
+def still(perf: bool) -> bool:
+    """Return whether cards should be there at once: in performance mode, or with GNOME's animations off.
+
+    GTK's own transitions follow from here on. common/motion.py calls it for every widget, as `perf` changes.
+    """
+    global _held
+    s = Gtk.Settings.get_default()
+    if perf != _held:                   # a write without a change tells the listeners too
+        _held = perf
+        if perf:
+            s.set_property("gtk-enable-animations", False)
+        else:
+            s.reset_property("gtk-enable-animations")    # the user's own
+    return not s.get_property("gtk-enable-animations")
+
+
 def name_it(widget: Gtk.Widget, text: str) -> None:
     """Tell screen readers what a control that shows only a glyph is called.
 
@@ -56,6 +88,26 @@ def name_it(widget: Gtk.Widget, text: str) -> None:
     """
     widget.reset_relation(Gtk.AccessibleRelation.LABELLED_BY)
     widget.update_property([Gtk.AccessibleProperty.LABEL], [text])
+
+
+def no_tooltips(widget: Gtk.Widget) -> None:
+    """Turn off GTK's own tooltips inside a widget, such as "Show Text" on a password field.
+
+    On a layer, one comes up beside the card in GTK's look, or as an empty box. GTK turns it on again
+    each time it sets the text, so this happens at each change.
+    """
+    def off(w: Gtk.Widget, *_a) -> None:
+        if w.get_has_tooltip():
+            w.set_has_tooltip(False)
+    stack = [widget]
+    while stack:
+        w = stack.pop()
+        off(w)
+        w.connect("notify::has-tooltip", off)
+        c = w.get_first_child()
+        while c is not None:
+            stack.append(c)
+            c = c.get_next_sibling()
 
 
 class Steady:

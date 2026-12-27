@@ -78,6 +78,20 @@ class TitleScroller:
         xs.append(self.layout.get_extents()[1].width / self.P.SCALE)
         return xs
 
+    def cut(self, text: str, win: float) -> str:
+        """Return as much of the beginning of a text as fits in win px, with a … if that isn't all.
+
+        For Hebrew and Arabic, which Pango draws in their own order. frame() draws from left to right only.
+        """
+        import html
+        if self.width(html.escape(text)) <= win:
+            return text
+        n, most = 0, len(text)                      # the longest that fits is between these
+        while n < most:
+            mid = (n + most + 1) // 2
+            n, most = (mid, most) if self.width(html.escape(text[:mid].rstrip() + "…")) <= win else (n, mid - 1)
+        return text[:n].rstrip() + "…"
+
     @staticmethod
     def frame(text: str, xs: list[float], off: int, win: float, fl: float, fr: float) -> str:
         """Return markup for the part [off, off + win) of the text, in px.
@@ -107,6 +121,11 @@ class TitleScroller:
         return "".join(out)
 
 
+def right_to_left(text: str) -> bool:
+    import unicodedata
+    return any(unicodedata.bidirectional(ch) in ("R", "AL") for ch in text)
+
+
 def bar_hidden() -> bool:
     """Return whether nobody can see the bar.
 
@@ -128,7 +147,7 @@ def wb_media() -> None:
     """Stream what is playing to the bar as JSON lines, from `playerctl --follow`.
 
     A title longer than its room scrolls to its end and back while it plays. When paused, it shows
-    its start. Each step costs Waybar a layout, about 5% of a core in all, so nothing moves while
+    its start, as one in Hebrew or Arabic always does. Each step costs Waybar a layout, about 5% of a core in all, so nothing moves while
     the bar is hidden.
 
     On a full bar the word PLAYING goes first, then the title, and the buttons stay longest.
@@ -249,7 +268,7 @@ def wb_media() -> None:
                 room, room_at = room if r is None else r, time.monotonic() + MEDIA_ROOM
             xs = sc.edges(text)
             win = window(room)
-            cur = (status, text, xs, max(0.0, xs[-1] - win), win)
+            cur = (status, text, xs, 0.0 if right_to_left(text) else max(0.0, xs[-1] - win), win)
             off, direction, rest_until = 0, 1, time.monotonic() + MEDIA_HOLD
             step_at = rest_until
         elif status != cur[0]:
@@ -296,7 +315,7 @@ def wb_media() -> None:
                 room = r
                 status, text, xs, span, win = cur
                 win = window(room)
-                span2 = max(0.0, xs[-1] - win)
+                span2 = 0.0 if right_to_left(text) else max(0.0, xs[-1] - win)
                 if span2 > 0 and span <= 0:     # too long now: rest at the start first
                     off, direction, rest_until = 0, 1, now + MEDIA_HOLD
                     step_at = rest_until
@@ -375,7 +394,7 @@ def wb_media() -> None:
                         step_at = now + 1 / MEDIA_SPEED
             elif hidden:
                 step_at = max(step_at, now)     # continue from here when the bar shows again
-            view = html.escape(text) if span <= 0 else sc.frame(text, xs, off, win, *edges(now))
+            view = html.escape(sc.cut(text, win) if xs[-1] > win else text) if span <= 0 else sc.frame(text, xs, off, win, *edges(now))
             wants("title")
             text = f"{labels[status]} {view}" if worded(room) else MEDIA_MARK + view
             if "title" in away or room is not None and room < MEDIA_LEAST:

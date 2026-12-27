@@ -20,6 +20,7 @@ A program that runs as you can read your files and send any word to a widget, so
 - **A password never goes on a command line**, where every program can read it. Give it on standard input, as the network panel does with `nmcli --ask`, or through PAM.
 - **A password field belongs to one question.** `common/paste.py` takes a paste only if the field that asked is still the one in front.
 - **Text from outside is text.** A window's title goes through `GLib.markup_escape_text` before it stands in markup, or into a label without markup.
+  In the shell, read `hyprctl -j`, whose strings have no line breaks. In the plain answer, a title with some can pass for any other line.
 - **Files are private where they say something about you.** `write_atomic(path, text, mode=0o600)`, and folders with `0o700`. Never a name in `/tmp` that can be guessed.
 - **Logs hold no secrets.** No password, no title of a window, no name of a network, nothing that was typed.
 - **No network without a reason that shows.** Digitalis itself fetches only the cover of the song that plays, from the address the player gives, and asks Ollama at the address you set.

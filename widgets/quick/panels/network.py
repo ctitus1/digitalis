@@ -1,6 +1,7 @@
-"""NETWORK: Wi-Fi on and off, the networks in range, a password, and what is connected."""
+"""NETWORK: Wi-Fi on and off, the networks in range, a password, VPNs, and what is connected."""
 from __future__ import annotations
 
+import html
 import re
 import shutil
 import time
@@ -9,12 +10,16 @@ from gi.repository import Gio, GLib, Gtk
 
 from common.labels import SEP
 
-from .core import NMCLI, bg, last_line, out, Reader, run
-from .ui import G, Arm, box, button, clear, item, lbl, name_it, no_tooltips, note, section, Toggle
+from .core import NMCLI, bg, last_line, launch, out, Reader, run
+from .ui import G, Arm, box, button, item, Keyed, lbl, name_it, no_tooltips, note, press, section, set_item, Toggle
 from .base import Panel, Unread
 
 
 HIDDEN = "Hidden network"
+# nmcli's SECURITY where there is no password. OWE encrypts all the same.
+OPEN = {"", "--", "OWE", "OWE-TM"}
+# What a sign-in page answers in the place of. It is without TLS, which such a page couldn't do.
+SIGN_IN = "http://connectivity-check.ubuntu.com"
 
 
 def nm_split(line: str) -> list[str]:
@@ -37,6 +42,7 @@ class Network(Panel):
     name = "network"
     ahead = True
     interval = 5000
+    FEW = 10                                   # networks before "more"
     scan_done = -1e9                           # when the last scan's results were in
 
     def build(self) -> None:
@@ -52,19 +58,23 @@ class Network(Panel):
         self.problem: tuple[bool, str] | None = None
         self.asking: str | None = None             # the ssid whose password box is open
         self.typed_for: str | None = None          # the ssid that the box's text is for
-        self.rows: dict[str, tuple] = {}           # ssid -> (wrap, row, glyph, tag, note, arm)
-        self.order = None
+        self.all = False                           # every network is listed, not only FEW
         self.seen: list[str] = []                  # the order while the panel is open. See stable
         self.d: dict | None = None
         self.reader = Reader(self.read, self.reading("read", self.show))
-        # The password box moves under the row that asks. While it is open, rows are updated in
-        # place and the list isn't rebuilt, so a refresh keeps the text and the focus.
+        self.sign_in = item(G["web"], "This network has a sign-in page", "sign in", False, lambda: self.open_app("xdg-open", SIGN_IN), "on")[0]
+        self.rows = Keyed(self.list)               # ssid -> (wrap, (row, note, arm))
+        self.more = press(lbl("", "about"), self.show_all, "quick-more")
+        self.more.set_visible(False)
+        # The password box moves under the row that asks.
         self.pass_box = box(spacing=8, cls="quick-pass")
         self.pass_box.append(button("CONNECT", "quick-btn", self.connect_to))
         self.pass_entry: Gtk.PasswordEntry | None = None
         self.new_entry()
         self.wifi_head = section("WI-FI", self.rescan, self.wifi)
-        for w in (self.wifi_head, self.status, self.list):
+        self.vpn_head, self.vpn_list = section("VPN"), box(True)
+        self.vpns = Keyed(self.vpn_list)           # uuid -> the same
+        for w in (self.wifi_head, self.status, self.sign_in, self.list, self.more, self.vpn_head, self.vpn_list):
             self.body.append(w)
         self.foot("Connection editor", lambda: self.open_app("nm-connection-editor"), needs="nm-connection-editor")
 
@@ -96,8 +106,8 @@ class Network(Panel):
         bg(lambda: run("nmcli", "radio", "wifi", "on" if on else "off", env=NMCLI), done)
 
     @staticmethod
-    def saved_networks() -> dict[str, str]:
-        """Return the saved Wi-Fi profiles: SSID bytes in hex, as nmcli's SSID-HEX -> UUID.
+    def profiles() -> tuple[dict[str, str], dict[str, str]]:
+        """Return the saved Wi-Fi networks, SSID bytes in hex as nmcli's SSID-HEX -> UUID, and the VPNs, UUID -> name.
 
         Read over D-Bus each time, about 1 ms a profile. nmcli needs a process for each, and the
         connection editor can change an SSID at any time. Compare bytes, not text: an SSID needn't
@@ -106,6 +116,7 @@ class Network(Panel):
         """
         nm = "org.freedesktop.NetworkManager"
         found: dict[str, tuple[int, str]] = {}
+        vpns: dict[str, str] = {}
         try:
             bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
 
@@ -118,20 +129,23 @@ class Network(Panel):
                 except GLib.Error:                  # deleted just now
                     continue
                 con, ssid = s.get("connection", {}), bytes(s.get("802-11-wireless", {}).get("ssid", ()))
+                if con.get("type") in ("vpn", "wireguard") and con.get("uuid"):
+                    vpns[con["uuid"]] = con.get("id", "") or "VPN"
                 if ssid and con.get("uuid"):
                     key, used = ssid.hex().upper(), int(con.get("timestamp", 0))
                     if key not in found or used > found[key][0]:
                         found[key] = (used, con["uuid"])
         except GLib.Error:                          # no NetworkManager
             pass
-        return {key: uuid for key, (_used, uuid) in found.items()}
+        return {key: uuid for key, (_used, uuid) in found.items()}, vpns
 
     @classmethod
     def read(cls, rescan: bool = False) -> dict:
-        radio = out("nmcli", "-t", "-f", "WIFI", "g", env=NMCLI).strip()
-        if not radio:                          # no answer isn't "off"
+        said = out("nmcli", "-t", "-f", "WIFI,WIFI-HW,CONNECTIVITY", "g", env=NMCLI).strip().split(":")
+        if len(said) < 3:                      # no answer isn't "off"
             raise Unread("NetworkManager isn't answering. Still trying…")
-        on = radio == "enabled"
+        radio, switch, reach = said
+        on = radio == "enabled" and switch != "disabled"
         dev, eth = "", ""
         for line in out("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev", env=NMCLI).splitlines():
             f = nm_split(line)
@@ -141,6 +155,8 @@ class Network(Panel):
                 dev = f[0]
             elif f[1] == "ethernet" and f[2] == "connected":
                 eth = f[0]
+        saved, vpns = cls.profiles()
+        up = set(out("nmcli", "-g", "UUID", "con", "show", "--active", env=NMCLI).split()) if vpns else set()
         ip = ""
         for d in (eth, dev):
             if d and not ip:
@@ -165,11 +181,12 @@ class Network(Panel):
                     n["signal"] = max(n["signal"], int(f[2] or 0))
                 except ValueError:
                     pass
-                n["secure"] = n["secure"] or f[3] not in ("", "--")
+                n["secure"] = n["secure"] or not OPEN.issuperset(f[3].split())
                 n["enterprise"] = n["enterprise"] or "802.1X" in f[3]
                 n["used"] = n["used"] or f[0] == "*"
-        return {"on": on, "dev": dev, "eth": eth, "ip": ip, "saved": cls.saved_networks(), "rescan": rescan,
-                "nets": sorted(nets.values(), key=lambda n: (not n["used"], -n["signal"]))[:12]}
+        return {"on": on, "dev": dev, "eth": eth, "ip": ip, "saved": saved, "rescan": rescan, "locked": switch == "disabled", "reach": reach,
+                "vpns": {u: (name, u in up) for u, name in sorted(vpns.items(), key=lambda v: v[1].casefold())},
+                "nets": sorted(nets.values(), key=lambda n: (not n["used"], n["hex"] not in saved, -n["signal"]))}
 
     def opened(self) -> None:
         if time.monotonic() - self.got_at.get("read", -1e9) > self.FRESH_S:
@@ -192,9 +209,12 @@ class Network(Panel):
         """Return the networks in the order in which the open panel first had them.
 
         The signal changes all the time. Sorted by it, a row could move away just before a click on
-        it. The first reading is sorted, and a new network goes to the end.
+        it. The first reading is sorted, and a new network goes to the end. One whose password is
+        being typed stays, also if a scan misses it.
         """
         by = {n["ssid"]: n for n in nets}
+        if self.asking and self.asking not in by and self.d:
+            by |= {n["ssid"]: n for n in self.d["nets"] if n["ssid"] == self.asking}
         self.seen = [s for s in self.seen if s in by] + [n["ssid"] for n in nets if n["ssid"] not in self.seen]
         return [by[s] for s in self.seen]
 
@@ -211,6 +231,7 @@ class Network(Panel):
         for w in (self.wifi_head, self.list):
             w.set_visible(wifi)
         self.wifi.display(d["on"])
+        self.wifi.set_sensitive(not d.get("locked"))
         self.rescan.set_sensitive(d["on"])
         used = next((n for n in d["nets"] if n["used"]), None)
         parts = []
@@ -220,7 +241,14 @@ class Network(Panel):
             parts.append(f"{used['signal']}% signal")          # the header has its name
         if d["ip"]:
             parts.append(d["ip"])
-        idle = "Not connected" if d["on"] else "Wi-Fi is off"
+        # "limited" is also NetworkManager's word while it connects, so only with an address.
+        reach = d.get("reach") if d["ip"] else ""
+        if reach == "limited":
+            parts.append("no internet")
+        if any(on for _name, on in d.get("vpns", {}).values()):
+            parts.append("VPN")
+        self.sign_in.set_visible(reach == "portal")
+        idle = "Not connected" if d["on"] else "Wi-Fi is off" + (", by a key or a switch on the computer" if d.get("locked") else "")
         if not wifi:
             idle = f"Not connected{SEP}no Wi-Fi adapter"
             if parts:
@@ -238,68 +266,67 @@ class Network(Panel):
         d = self.d
         if not d:
             return
-        nets = d["nets"]
-        if not d["on"]:
-            self.asking = None                     # Wi-Fi went off with the password box open
-        # An empty list during a scan says so. It is rebuilt after the scan.
-        order = (tuple(n["ssid"] for n in nets), d["on"], not nets and self.rescan.has_css_class("spin"))
-        # Rebuild only for another set or order of networks, and never with the password box open.
-        # Until it closes, the present rows are updated in place, and new ones wait.
-        typing = self.asking is not None and self.asking in self.rows
-        if order != self.order and not typing:
-            self.rebuild(nets, order)
-        by_ssid = {n["ssid"]: n for n in nets}
-        for ssid, (_wrap, row, glyph, tag, nt, arm) in self.rows.items():
-            n = by_ssid.get(ssid)
-            if n is None:
-                continue
-            err = self.errors.get(ssid, "")
-            if ssid in self.pending:
-                text, cls = self.pending[ssid], ""
-            elif n["used"] and arm.on():
-                text, cls = "disconnect?", "warn"
-            elif err:
-                text, cls = "failed", "bad"
-            elif n["used"]:
-                text, cls = "connected", "on"
-            elif n["hex"] in d["saved"]:
-                text, cls = "saved", ""
-            else:
-                text, cls = (G["lock"] if n["secure"] else "open"), ""
-            glyph.set_text(G["wifi"][min(4, 1 + n["signal"] // 25)])
-            tag.set_text(text.upper())
-            for c in ("on", "warn", "bad"):
-                (tag.add_css_class if c == cls else tag.remove_css_class)(c)
-            (row.add_css_class if n["used"] else row.remove_css_class)("current")
+        nets = d["nets"] if d["on"] else []
+        few = nets if self.all or len(nets) <= self.FEW + 1 else nets[:self.FEW]
+        by = {n["ssid"]: n for n in few}
+        if self.asking not in by:                  # as when Wi-Fi went off
+            self.asking = None
+            self.place_pass()
+
+        def fill(key: str, parts: tuple, glyph: str, used: bool, rest: str) -> None:
+            row, nt, arm = parts
+            err = self.errors.get(key, "")
+            text, cls = (self.pending[key], "") if key in self.pending else ("disconnect?", "warn") if used and arm.on() else \
+                ("failed", "bad") if err else ("connected", "on") if used else (rest, "")
+            set_item(row, glyph, None, text, used, cls)
             nt.set_text(err)
             nt.set_visible(bool(err))
-        self.place_pass()
 
-    def rebuild(self, nets: list[dict], order) -> None:
-        self.unparent_pass()
-        clear(self.list)
-        self.rows = {}
-        for n in nets:
-            ssid = n["ssid"]
-            wrap = box(True)
-            row, tag = item("", shown_name(ssid) or HIDDEN, "", False, lambda s=ssid: self.pick(s))
-            if not shown_name(ssid):
-                row.get_child().get_first_child().get_next_sibling().add_css_class("standin")
-            nt = note(bad=True)
-            nt.add_css_class("under-row")
-            wrap.append(row)
-            wrap.append(nt)
-            self.list.append(wrap)
-            # The connected network asks once more. A stray click on a panel that only peeked would
-            # drop the connection, and with it a call or an SSH session.
-            arm = Arm(row, lambda _on: self.render(),
-                      lambda s=ssid: self.do(s, "disconnecting…", "nmcli", "dev", "disconnect", self.d["dev"]))
-            self.rows[ssid] = (wrap, row, row.get_child().get_first_child(), tag, nt, arm)
-        if not nets and self.d["on"]:
-            self.list.append(lbl("Looking for networks…" if order[2] else "No networks in range", "quick-empty"))
-        self.order = order
-        if self.asking not in self.rows:
-            self.asking = None
+        def fill_net(ssid: str, parts: tuple) -> None:
+            n = by[ssid]
+            fill(ssid, parts, G["wifi"][min(4, 1 + n["signal"] // 25)], n["used"],
+                 "saved" if n["hex"] in d["saved"] else G["lock"] if n["secure"] else "open")
+        self.rows.sync(list(by), lambda ssid: self.make_row(ssid, shown_name(ssid), lambda: self.pick(ssid), lambda: self.d["dev"]), fill_net,
+                       empty="" if not d["on"] else "Looking for networks…" if self.rescan.has_css_class("spin") else "No networks in range")
+        self.more.get_child().set_text(f"{len(nets) - len(few)} more networks")
+        self.more.set_visible(len(few) < len(nets))
+        self.place_pass()
+        vpns = d.get("vpns") or {}
+        # The name is part of the key, so that a new one makes a new row.
+        self.vpns.sync([(u, name) for u, (name, _on) in vpns.items()], lambda k: self.make_row(k[0], k[1], lambda: self.pick_vpn(k[0]), None),
+                       lambda k, parts: fill(k[0], parts, G["lock"], vpns[k[0]][1], "off"))
+        self.vpn_head.set_visible(bool(vpns))
+
+    def make_row(self, key: str, name: str, pick, dev) -> tuple[Gtk.Widget, tuple]:
+        """Build the row of a network, on the device that dev() names, or of a VPN without one."""
+        wrap = box(True)
+        row, _tag = item("", name or HIDDEN, "", False, pick)
+        if not name:
+            row.get_child().get_first_child().get_next_sibling().add_css_class("standin")
+        nt = note(bad=True)
+        nt.add_css_class("under-row")
+        wrap.append(row)
+        wrap.append(nt)
+        # The connected network asks once more. A stray click on a panel that only peeked would
+        # drop the connection, and with it a call or an SSH session.
+        arm = Arm(row, lambda _on: self.render(),
+                  lambda: self.do(key, "disconnecting…", "nmcli", *(("dev", "disconnect", dev()) if dev else ("con", "down", "uuid", key))))
+        return wrap, (row, nt, arm)
+
+    def pick_vpn(self, uuid: str) -> None:
+        if uuid in self.pending:
+            return
+        self.errors.clear()
+        name, on = self.d["vpns"][uuid]
+        if on:
+            self.vpns.rows[uuid, name][1][2].press()
+        else:
+            self.do(uuid, "connecting…", "nmcli", "con", "up", "uuid", uuid)
+
+    def show_all(self) -> None:
+        self.all = True
+        self.render()
+        self.rows.rows[self.seen[self.FEW]][1][0].grab_focus()       # the first new one, for the keyboard
 
     def unparent_pass(self) -> None:
         parent = self.pass_box.get_parent()
@@ -312,8 +339,7 @@ class Network(Panel):
         Each time, the box gets a new field: what was typed for one network can't go to another, and
         no password stays in a hidden field.
         """
-        want = self.rows.get(self.asking) if self.asking else None
-        ssid = self.asking if want is not None else None
+        want, ssid = self.rows.rows.get(self.asking), self.asking
         if ssid != self.typed_for:
             self.typed_for = ssid
             self.new_entry()
@@ -322,7 +348,7 @@ class Network(Panel):
             return
         if self.pass_box.get_parent() is not want[0]:
             self.unparent_pass()
-            want[0].insert_child_after(self.pass_box, want[1])
+            want[0].insert_child_after(self.pass_box, want[1][0])
             GLib.idle_add(lambda: (self.pass_entry.grab_focus(), False)[1])
 
     def pick(self, ssid: str) -> None:
@@ -336,7 +362,7 @@ class Network(Panel):
             self.asking = None
             self.render()
         elif n["used"]:
-            self.rows[ssid][5].press()
+            self.rows.rows[ssid][1][2].press()
         elif n["enterprise"] and n["hex"] not in d["saved"]:
             # 802.1X needs an identity and often a certificate. The connection editor asks for them.
             if shutil.which("nm-connection-editor"):
@@ -347,7 +373,7 @@ class Network(Panel):
         elif n["hex"] in d["saved"] and not (failed and n["secure"] and not n["enterprise"]):
             self.do(ssid, "connecting…", "nmcli", "con", "up", "uuid", d["saved"][n["hex"]])
         elif not n["secure"]:
-            self.do(ssid, "connecting…", "nmcli", "dev", "wifi", "connect", ssid)
+            self.join(ssid)
         else:
             self.asking = ssid
             self.render()
@@ -361,9 +387,15 @@ class Network(Panel):
             self.pass_entry.grab_focus()
             return
         self.asking = None
-        # The password goes in on stdin (--ask). Other processes can read a command line. nmcli
-        # stores it in the network's saved profile, if there is one.
-        self.do(ssid, "connecting…", "nmcli", "--ask", "dev", "wifi", "connect", ssid, stdin=pw + "\n")
+        self.join(ssid, pw)
+
+    def join(self, ssid: str, pw: str = "") -> None:
+        """Connect to a network that isn't saved, or whose password is a new one.
+
+        The password goes in on stdin (--ask). Other processes can read a command line. nmcli stores
+        it in the network's saved profile, if there is one.
+        """
+        self.do(ssid, "connecting…", "nmcli", *(("--ask",) if pw else ()), "dev", "wifi", "connect", ssid, own=True, stdin=pw + "\n" if pw else None)
 
     @staticmethod
     def explain(said: str, enterprise: bool = False, doing: str = "") -> tuple[str, bool]:
@@ -372,6 +404,8 @@ class Network(Panel):
         `doing` is the row's message during the command.
         """
         low = said.lower()
+        if "timed out after" in low:                # run() ended it
+            return "It took too long. Try again.", False
         if "secrets were required" in low or "no secrets" in low:
             return ("It didn't connect. Check the sign-in details saved for it.", False) if enterprise else \
                 ("It didn't connect. Check the password and enter it again.", True)
@@ -381,7 +415,16 @@ class Network(Panel):
             return "It's no longer in range.", False
         return last_line(said) or ("It didn't disconnect." if doing == "disconnecting…" else "It didn't connect."), False
 
-    def do(self, ssid: str, msg: str, *cmd: str, stdin: str | None = None) -> None:
+    @staticmethod
+    def own_only() -> bool:
+        """Return whether this user may keep networks only for themselves, as one without sudo.
+
+        A profile for everybody would then ask for an administrator's password.
+        """
+        return bool(re.search(r"settings\.modify\.system:(auth|no)\b", out("nmcli", "-t", "-f", "PERMISSION,VALUE", "general", "permissions", env=NMCLI)))
+
+    def do(self, ssid: str, msg: str, *cmd: str, own: bool = False, stdin: str | None = None) -> None:
+        """Run a command for a row, a network's or a VPN's. `own`: it makes a profile."""
         self.pending[ssid] = msg
         self.errors.pop(ssid, None)
         self.reader.stale()
@@ -390,21 +433,26 @@ class Network(Panel):
         def done(res) -> None:
             ok, said = res if isinstance(res, tuple) else (False, str(res))
             self.pending.pop(ssid, None)
+            here = self.app.shown and self.app.current == self.name
             if not ok:
                 n = next((n for n in (self.d or {}).get("nets", []) if n["ssid"] == ssid), None)
-                self.errors[ssid], refused = self.explain(said, bool(n and n["enterprise"]), msg)
+                self.errors[ssid], refused = self.explain(said, n is None or n["enterprise"], msg)
                 # The password was refused, as after a change on the router: ask for it here.
                 if refused and n and self.asking is None \
-                        and self.app.shown and self.app.current == self.name:
+                        and here:
                     self.asking = ssid
+                if not here:
+                    name = shown_name(ssid) or HIDDEN if n else self.d["vpns"].get(ssid, ("VPN",))[0]
+                    launch("notify-send", "-a", "Network", "-h", "string:desktop-entry:digitalis",
+                           "-h", "string:x-canonical-private-synchronous:digitalis-network", "--", name, html.escape(self.errors[ssid], quote=False))
             self.reader.stale()
             self.render()
             self.refresh()
-        bg(lambda: run(*cmd, stdin=stdin, timeout=45, env=NMCLI), done)
+        bg(lambda: run(*cmd, *(("private", "yes") if own and self.own_only() else ()), stdin=stdin, timeout=45, env=NMCLI), done)
 
     def closed(self) -> None:
         self.asking = None
         self.errors.clear()
         self.place_pass()
-        self.order = None
+        self.all = False
         self.seen = []                             # the next open sorts again

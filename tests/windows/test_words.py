@@ -106,6 +106,8 @@ def every_word(n: Nest, up: dict) -> None:
     """
     home = n.dir / "home"
     home.mkdir()
+    (n.conf / "digitalis").mkdir(parents=True, exist_ok=True)
+    (n.conf / "digitalis/quick.local.py").touch()                  # `quick local` needs one
     cli = [sys.executable, str(REPO / "bin/digitalis")]
     for said, (name, words) in KEYS.items():
         if shutil.which("nc"):

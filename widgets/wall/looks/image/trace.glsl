@@ -7,7 +7,7 @@
 //! motion clip
 //! cost medium
 //! group lines
-//! param gain    float 0.2 3.0 1.2 "Brightness"
+//! param gain    float 0.5 3.0 1.2 "Brightness"
 //! param persist float 0.0 1.0 0.3 "Persistence"
 //! param grid    bool  on          "Grid"
 //! param react   float 0.0 1.0 0.5 "Music"

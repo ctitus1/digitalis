@@ -61,8 +61,8 @@ def pair(new: dict | None = None):
     return up, tree
 
 
-def go(*args: str, lacking=(), terminal: bool = True) -> tuple[int, str]:
-    update.lacking, update.can_ask = lambda _text: list(lacking), lambda: terminal
+def go(*args: str, lacking=(), terminal: bool = True, sudo: bool = True) -> tuple[int, str]:
+    update.lacking, update.can_ask, update.may_install = lambda _text: list(lacking), lambda: terminal, lambda: sudo
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
         try:
@@ -101,6 +101,8 @@ def test_the_plain_way() -> None:
     assert code == 0 and "  Added\n    A key for x, see this.\n" in said and "old thing" not in said, said
     assert g(tree, "rev-parse", "HEAD") == g(up, "rev-parse", "HEAD") and not g(tree, "status", "--porcelain") and not (tree / "gone.txt").exists()
     assert installs() == ["--update"] and said.endswith("so there was nothing to restart.\n") and g(tree, "branch") == "* main", said
+    g(tree, "switch", "--detach", "main@{1}")            # the way back in docs/guides/troubleshooting.md
+    assert state(tree)[0] == was[0] and g(tree, "rev-parse", "HEAD") == was[1]
 
 
 def test_edits_are_carried_over() -> None:
@@ -193,6 +195,8 @@ def test_no_way_to_go_on() -> None:
     (root / "away").rename(up)
     code, said = go(lacking=["newthing"], terminal=False)
     assert code == 1 and "newthing" in said and "in a terminal" in said and state(tree) == was, said
+    code, said = go(lacking=["newthing"], sudo=False)
+    assert code == 1 and "administers" in said and "apt install --no-install-recommends newthing" in said and state(tree) == was, said
     g(tree, "switch", "-qc", "work")
     code, said = go()
     assert code == 1 and "on the branch work" in said and "switch main" in said and not installs(), said
@@ -230,6 +234,14 @@ def test_an_installer_that_stops() -> None:
     code, said = go()
     assert code == 0 and "Going on with it" in said and len(installs()) == 2, said
     assert "isn't finished" not in go()[1] and len(installs()) == 2
+
+
+def test_a_mark_that_a_power_cut_emptied() -> None:
+    for left in ("", "\0" * 41):
+        _up, tree = pair({"lib/a.py": "a = 2\n"})
+        (tree / ".git/digitalis-update").write_text(left)
+        code, said = go()
+        assert code == 0 and len(installs()) == 1 and not (tree / ".git/digitalis-update").exists(), said
 
 
 def test_an_edit_made_meanwhile() -> None:

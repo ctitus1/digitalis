@@ -5,13 +5,16 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
 
-from _sandbox import digitalis, run, sandbox, unreadable
+from _sandbox import digitalis, patched, run, sandbox, unreadable
 
 root = sandbox()
 dg = digitalis()
@@ -19,17 +22,11 @@ dg.RUN.mkdir(parents=True, exist_ok=True)
 
 
 @contextlib.contextmanager
-def patched(**names):
-    real = {k: getattr(dg, k) for k in names}
-    for k, v in names.items():
-        setattr(dg, k, v)
+def heard(**names):
+    """Yield what is printed meanwhile."""
     out = io.StringIO()
-    try:
-        with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
-            yield out
-    finally:
-        for k, v in real.items():
-            setattr(dg, k, v)
+    with patched(**names), contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        yield out
 
 
 def program(name: str, body: str) -> None:
@@ -45,10 +42,30 @@ def test_one_window_per_tool() -> None:
     for clients, inside, want in ((None, True, (0, 0)), (None, False, (1, 0)), ([], True, (1, 0)), ([btop], True, (0, 1))):
         opened.clear()
         told.clear()
-        with patched(hypr_json=lambda what, c=clients: c if what == "clients" else {"id": 1}, in_hyprland=lambda i=inside: i,
+        with heard(hypr_json=lambda what, c=clients: c if what == "clients" else {"id": 1}, in_hyprland=lambda i=inside: i,
                      hyprctl=lambda *a: told.append(a), terminal=lambda *a, **k: opened.append(a), quick_close=lambda: None):
             dg.cmd_btop([])
         assert (len(opened), len(told)) == want, (clients, inside, opened, told)
+
+
+def test_the_start_up_check_follows_the_mode() -> None:
+    """One of the keys that it shows changes the mode. The words and the colours are then the new one's."""
+    dg.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    pal, was = dg.load_palette()["mode"], dg.STATE_FILE.read_text() if dg.STATE_FILE.exists() else "{}"
+
+    def step(at: str) -> None:
+        if at == "1.000":                            # the checks are through
+            dg.STATE_FILE.write_text('{"mode": "blue"}')
+    dg.STATE_FILE.write_text('{"mode": "orange"}')
+    try:
+        with heard(kbd_boot=step, starts_before=lambda: dg.KEYS_SHOWN, boot_report=lambda: [("OK", "kernel", "7"), dg.mode_line(dg.load_state())]) as out:
+            dg.cmd_bootseq([])
+    finally:
+        dg.STATE_FILE.write_text(was)
+    before, after = (out.getvalue().split("\x1b[2J")[i] for i in (1, -1))
+    for text, mode, other in ((before, "orange", "blue"), (after, "blue", "orange")):
+        r, g, b = dg._rgb(pal[mode]["primary_text"])
+        assert text.count(dg.mode_name(pal[mode])) >= 2 and f"38;2;{r};{g};{b}m" in text and dg.mode_name(pal[other]) not in text, mode
 
 
 def test_output_that_is_not_utf8() -> None:
@@ -56,8 +73,8 @@ def test_output_that_is_not_utf8() -> None:
     program("odd", "printf 'caf\\351\\n'\n")
     assert dg.sh("odd", capture=True).stdout == "caf\ufffd\n"
     program("cliphist", "printf '12\\tcaf\\351\\n11\\tplain\\n'\n")
-    rows = dg.menu_clip()["rows"]
-    assert [r["label"] for r in rows] == ["caf\ufffd", "plain"] and rows[0]["do"][0][-1].startswith("12\t")
+    rows = dg.menu_clip()["rows"][:-1]
+    assert [r["label"] for r in rows] == ["caf\ufffd", "plain"] and rows[0]["do"][0][-1] == "12\t"        # no text: any account can read a command line
 
 
 def test_an_entry_picked_from_the_clipboard_history() -> None:
@@ -83,18 +100,99 @@ def test_an_entry_picked_from_the_clipboard_history() -> None:
 
 
 def pick_each(entries: dict[str, bytes]) -> None:
-    menu = dg.menu_clip()["rows"]
+    menu = dg.menu_clip()["rows"][:-1]
     assert [r["label"] for r in menu] == ["#!/usr/bin/perl", "one two", "Image"], menu
-    for n, row, how in zip(entries, menu, ("--type text/plain", "--type text/plain", ""), strict=True):
-        subprocess.run(row["do"][0][1:], check=True)
+    assert menu[2]["size"] == [3, 2] and subprocess.run(menu[2]["picture"], capture_output=True, check=True).stdout == entries["9"]
+    pick = lambda row: subprocess.run(row["do"][0][1:], check=False).returncode      # it tells how to paste: 0 text, 3 a picture, 4 nothing
+    for n, row, how, code in zip(entries, menu, ("--type text/plain", "--type text/plain", ""), (0, 0, 3), strict=True):
+        assert pick(row) == code, n
         assert ((root / "how").read_text().strip(), (root / "copied").read_bytes()) == (how, entries[n]), n
     (root / "entries/8").unlink()
     (root / "how").unlink()
-    subprocess.run(menu[1]["do"][0][1:], check=True)
+    assert pick(menu[1]) == 4
     assert not (root / "how").exists() and "That entry is gone" in (root / "told").read_text()
     program("cliphist", "exit 1\n")
-    subprocess.run(menu[1]["do"][0][1:], check=True)                  # one that couldn't be asked isn't one deleted
+    assert pick(menu[1]) == 4                  # one that couldn't be asked isn't one deleted
     assert not (root / "how").exists() and "couldn't be read" in (root / "told").read_text().splitlines()[-1]
+
+
+def test_a_picture_too_large_to_unpack() -> None:
+    """4 MB of PNG can be 40,000 pixels each way, and took 4.6 GB of memory to show. Its row has the word and the size."""
+    program("cliphist", "printf '2\\t[[ binary data 4 MiB png 40000x40000 ]]\\n1\\t[[ binary data 9 MiB png 7680x4320 ]]\\n'\n")
+    huge, screen = dg.menu_clip()["rows"][:-1]
+    assert not huge["picture"] and huge["label"] == "Image" and "40000 × 40000" in huge["hint"] and screen["picture"], (huge, screen)
+
+
+def test_a_card_whose_words_look_like_an_option() -> None:
+    """A wallpaper or a login program can be called so. notify-send then prints its usage, and no card comes."""
+    code = "from digitalis.proc import notify\nassert 'Usage' not in notify('--help') + notify('Wallpaper', '--help')"
+    env = {**os.environ, "PATH": "/usr/bin:/bin", "PYTHONPATH": str(dg.REPO / "lib"), "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}
+    subprocess.run([sys.executable, "-c", code], env=env, check=True)          # with no bus, no card for the person at the desk
+
+
+def test_old_pictures_leave_the_clipboard_history() -> None:
+    """cliphist counts entries only, and 500 screenshots are a gigabyte."""
+    if not (real := shutil.which("cliphist", path="/usr/bin:/usr/local/bin")):
+        return print("  skipped: no cliphist")
+    program("cliphist", f'exec {real} "$@"\n')
+    from clip import clip
+    keeper = clip.Keeper.__new__(clip.Keeper)
+    keeper.given, keeper.kinds, keeper.source, was = b"", [], None, clip.PICTURES
+    clip.PICTURES = 5
+    png = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000100000001000802000000d3103f31")
+    with tempfile.TemporaryDirectory(dir=root) as cache:
+        old, os.environ["XDG_CACHE_HOME"] = os.environ.get("XDG_CACHE_HOME"), cache
+        try:
+            for kind, data in (("text/plain", b"first"), *(("image/png", png + bytes([n]) * (2 << 20)) for n in range(4)), ("text/plain", b"last")):
+                keeper.kind, keeper.chunks, (keeper.pipe, theirs) = kind, [], os.pipe()
+                threading.Thread(target=lambda data=data, theirs=theirs: os.fdopen(theirs, "wb").write(data)).start()
+                while keeper.pipe is not None:
+                    keeper.read()
+            rows = [r["label"] for r in dg.menu_clip()["rows"][:-1]]
+            assert rows == ["last", "Image", "Image", "first"], rows
+        finally:
+            clip.PICTURES = was
+            os.environ.pop("XDG_CACHE_HOME") if old is None else os.environ.update(XDG_CACHE_HOME=old)
+
+
+LONG = "x" * 120
+CUT = "x" * 100 + "…"
+
+
+def test_an_entry_that_is_kept() -> None:
+    """It stands first, survives the wiping of the history, and can be let go. Used again, it has one row."""
+    if not (real := shutil.which("cliphist", path="/usr/bin:/usr/local/bin")):
+        return print("  skipped: no cliphist")
+    program("cliphist", f'exec {real} "$@"\n')
+    with tempfile.TemporaryDirectory(dir=root) as cache, heard(CLIP_KEPT=Path(cache) / "kept"):
+        old, os.environ["XDG_CACHE_HOME"] = os.environ.get("XDG_CACHE_HOME"), cache
+        try:
+            store = lambda text: dg.clip_history(False, "store", data=text.encode())
+            for text in ("one", LONG + "A", "three"):
+                store(text)
+            rows = lambda spec: [(r["label"], r["section"]) for r in spec["rows"][:-1]]
+            before = dg.menu_clip()
+            assert rows(before) == [("three", ""), (CUT, ""), ("one", "")]
+            after = dg.menu_clip_keep(*before["rows"][1]["keep"][1:])
+            assert rows(after) == [(CUT, "Kept"), ("three", "Copied"), ("one", "Copied")]
+            store(LONG + "A")
+            again = dg.menu_clip()
+            assert rows(again) == rows(after), "one text, two rows"
+            assert [s[1] for s in again["rows"][0]["forget"]] == ["env", "sh"], "it would come back once it's forgotten"
+            store(LONG + "B")
+            assert [r[0] for r in rows(dg.menu_clip())] == [CUT] * 2 + ["three", "one"], "another text is missing"
+            dg.clip_history(False, "wipe")
+            left = dg.menu_clip()
+            assert [(r["label"], r["kept"]) for r in left["rows"]] == [(CUT, True)] and "you keep" in dg.menu_clip_ask()["lead"]
+            free = dg.menu_clip_keep(*left["rows"][0]["keep"][1:])
+            assert rows(free) == [(CUT, "")]
+            row = dg.menu_clip_keep(*free["rows"][0]["keep"][1:])["rows"][0]
+            store(LONG + "A")
+            for _, *cmd in dg.menu_clip()["rows"][0]["forget"]:
+                subprocess.run(cmd, check=True, env={**os.environ, "PATH": f"{root}/bin:/usr/bin:/bin"})
+            assert row["kept"] and not dg.clip_list(True) and not dg.clip_list(False), "a forgotten one is still there"
+        finally:
+            os.environ.pop("XDG_CACHE_HOME") if old is None else os.environ.update(XDG_CACHE_HOME=old)
 
 
 def test_a_clipboard_history_that_fails_is_not_empty() -> None:
@@ -102,7 +200,7 @@ def test_a_clipboard_history_that_fails_is_not_empty() -> None:
                          ("exit 0\n", "Nothing copied")):
         said = []
         program("cliphist", script)
-        with patched(notify=lambda title, *a, said=said, **k: said.append(title)):
+        with heard(notify=lambda title, *a, said=said, **k: said.append(title) or "7"):
             assert dg.menu_clip() is None
         assert len(said) == 1 and want in said[0], (script, said)
 
@@ -125,7 +223,7 @@ def test_a_hue_that_fails_is_let_go() -> None:
     done = threading.Event()
 
     def body() -> None:
-        with patched(LiveHue=Live) as out:
+        with heard(LiveHue=Live) as out:
             dg.theme_live()
             assert "unknown token" in out.getvalue()
         done.set()
@@ -162,7 +260,7 @@ def test_iridium_ends_with_its_hyprland() -> None:
                 naps.append(s)
                 assert len(naps) < 5, "it goes on with no Hyprland"
             clock = type("t", (), {"sleep": staticmethod(nap), "monotonic": staticmethod(time.monotonic), "strftime": staticmethod(time.strftime)})
-            with patched(time=clock, hypr_alive=lambda alive=alive: alive, single_instance=lambda *a: True):
+            with heard(time=clock, hypr_alive=lambda alive=alive: alive, single_instance=lambda *a: True):
                 dg.drift_glide()
     finally:
         os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
@@ -170,7 +268,7 @@ def test_iridium_ends_with_its_hyprland() -> None:
         dg.STATE_FILE.unlink()
 
 
-ON = ["thaw", "modal", "wall", "quick", "hud", "snap", "overview", "menu", "zones"]      # with the settings as they come
+ON = ["thaw", "modal", "clip", "menu", "wall", "quick", "zones", "overview", "snap", "hud", "osd", "auth"]      # with the settings as they come
 
 
 def test_login_goes_on() -> None:
@@ -191,10 +289,10 @@ def test_login_goes_on() -> None:
         began.append(name)
         if name == "wall":
             raise KeyError("clips")
-    with patched(service=service, render_all=begin("render", OSError(28, "No space left on device")),
+    with heard(service=service, render_all=begin("render", OSError(28, "No space left on device")),
                  terminal=begin("bootseq"), apply_font_rendering=begin("fonts"), check_hyprland=lambda: None) as out:
         dg.cmd_session([])
-    assert began == ["render", "fonts", *ON, "bootseq"], began
+    assert began == ["render", "fonts", "bootseq", *ON], began
     assert "service wall: KeyError" in out.getvalue() and "No space left" in out.getvalue(), out.getvalue()
 
 
@@ -204,7 +302,7 @@ def test_login_goes_on_with_a_full_disk() -> None:
 
     def full(*_a) -> None:
         raise OSError(28, "No space left on device")
-    with patched(service=began.append, save_state=full, render_all=lambda *a, **k: None, terminal=lambda *a, **k: None,
+    with heard(service=began.append, save_state=full, render_all=lambda *a, **k: None, terminal=lambda *a, **k: None,
                  apply_font_rendering=lambda: None, check_hyprland=lambda: None):
         dg.cmd_session([])
     assert began == ON, began
@@ -222,7 +320,7 @@ def during_a_switch(command, *args) -> None:
             asks.set()
         return real(*a, **k)
     t = threading.Thread(target=command, args=args)
-    with patched(theme_lock=lock):
+    with heard(theme_lock=lock):
         with real():
             t.start()
             assert asks.wait(5)
@@ -235,7 +333,7 @@ def during_a_switch(command, *args) -> None:
 def test_a_render_takes_the_mode_a_switch_has_just_set() -> None:
     """`digitalis render` wrote the old mode's files over the new one's."""
     drawn = []
-    with patched(render_all=lambda mode, **k: drawn.append(mode), gtk_tool=lambda: None):
+    with heard(render_all=lambda mode, **k: drawn.append(mode), gtk_tool=lambda: None):
         during_a_switch(dg.cmd_render, [])
     assert drawn == ["purple"], drawn
 
@@ -243,7 +341,7 @@ def test_a_render_takes_the_mode_a_switch_has_just_set() -> None:
 def test_login_takes_the_mode_a_switch_has_just_set() -> None:
     """A mode switch runs as the session starts. The login waits for it and renders its mode."""
     drawn = []
-    with patched(service=lambda _name: None, render_all=lambda mode, **k: drawn.append(mode), terminal=lambda *a, **k: None,
+    with heard(service=lambda _name: None, render_all=lambda mode, **k: drawn.append(mode), terminal=lambda *a, **k: None,
                  apply_font_rendering=lambda: None, check_hyprland=lambda: None):
         during_a_switch(dg.cmd_session, [])
     assert drawn == ["purple"], drawn
@@ -257,7 +355,7 @@ def test_login_with_the_state_unread() -> None:
     drawn, began = [], []
     dg.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     dg.STATE_FILE.write_text('{"mode": "purple"}')
-    with patched(service=began.append, READ_AGAIN_S=0.1, render_all=lambda mode, **k: drawn.append(mode), terminal=lambda *a, **k: None,
+    with heard(service=began.append, READ_AGAIN_S=0.1, render_all=lambda mode, **k: drawn.append(mode), terminal=lambda *a, **k: None,
                  apply_font_rendering=lambda: None, check_hyprland=lambda: None), unreadable(dg.STATE_FILE):
         dg.cmd_session([])
     dg.STATE_FILE.unlink()
@@ -319,7 +417,7 @@ def test_net_rates_come_from_good_readings_only() -> None:
         put(plan[count[0]])
     put(plan[0])
     clock = type("t", (), {"monotonic": staticmethod(lambda: now[0])})
-    with patched(time=clock, default_iface=lambda: str(dev), wb_label=str,
+    with heard(time=clock, default_iface=lambda: str(dev), wb_label=lambda text, _dim=False: text,
                  FileWatch=waits(step)) as out, contextlib.suppress(KeyboardInterrupt):
         dg.wb_net()
     text = [json.loads(x)["text"] for x in out.getvalue().splitlines()]
@@ -345,7 +443,7 @@ def test_another_interface_starts_from_nothing() -> None:
         if len(lines) == 4:
             raise KeyboardInterrupt
     clock = type("t", (), {"monotonic": staticmethod(lambda: now[0])})
-    with patched(time=clock, default_iface=lambda: str(on[len(lines) > 2]), wb_label=str,
+    with heard(time=clock, default_iface=lambda: str(on[len(lines) > 2]), wb_label=lambda text, _dim=False: text,
                  FileWatch=waits(step)) as out, contextlib.suppress(KeyboardInterrupt):
         dg.wb_net()
     text = [json.loads(x)["text"] for x in out.getvalue().splitlines()]
@@ -375,7 +473,7 @@ def test_net_rate_after_a_missed_reading() -> None:
     for f in ("rx_bytes", "tx_bytes"):
         (dev / "statistics" / f).write_text(str(50 << 30))
     clock = type("t", (), {"monotonic": staticmethod(lambda: now[0])})
-    with patched(time=clock, default_iface=lambda: str(dev), wb_label=str,
+    with heard(time=clock, default_iface=lambda: str(dev), wb_label=lambda text, _dim=False: text,
                  FileWatch=waits(step)) as out, contextlib.suppress(KeyboardInterrupt):
         dg.wb_net()
     lines = [json.loads(x)["text"] for x in out.getvalue().splitlines()]
@@ -394,7 +492,7 @@ def test_a_second_peek_press_is_heard_at_once() -> None:
         return False
     olds = [(s, signal.getsignal(s)) for s in (signal.SIGUSR1, signal.SIGTERM, signal.SIGHUP)]
     try:
-        with patched(bar_surface=lambda: (4242, 1, "0x1"), covered=lambda: "eDP-1", single_instance=single):
+        with heard(bar_surface=lambda: (4242, 1, "0x1"), covered=lambda: "eDP-1", single_instance=single):
             dg.cmd_peek([])
     finally:
         signal.set_wakeup_fd(-1)
@@ -415,7 +513,7 @@ def test_both_peek_presses_at_once() -> None:
         return len(tries) == 3
     olds = [(s, signal.getsignal(s)) for s in (signal.SIGUSR1, signal.SIGTERM, signal.SIGHUP)]
     try:
-        with patched(bar_surface=lambda: (4242, 1, "0x1"), covered=lambda: "eDP-1", single_instance=lambda _n: False, tell=tell):
+        with heard(bar_surface=lambda: (4242, 1, "0x1"), covered=lambda: "eDP-1", single_instance=lambda _n: False, tell=tell):
             dg.cmd_peek([])
     finally:
         signal.set_wakeup_fd(-1)
@@ -439,7 +537,7 @@ def test_a_title_with_a_tab_or_a_newline() -> None:
     from common import mediawin
     real, mediawin.pick = mediawin.pick, lambda *a: seen.append(a[1:]) or a[0][0]
     try:
-        with patched(hypr_ipc=lambda c: json.dumps([{"address": "0x1", "pid": 1, "class": "vlc", "title": "a\ttab"}])):
+        with heard(hypr_ipc=lambda c: json.dumps([{"address": "0x1", "pid": 1, "class": "vlc", "title": "a\ttab"}])):
             assert dg.media_window()["address"] == "0x1" and seen == [("a\ttab", "", "vlc.instance7")], seen
     finally:
         mediawin.pick = real
@@ -477,7 +575,7 @@ def test_there_is_always_a_password_prompt() -> None:
                              'case "$asked" in *InvocationID*) echo "$1 $3" ;; *) echo "$1 $2" ;; esac\n')
         naps.clear()
         dg.notes.clear()
-        with patched(AUTH_AGENT=["agent"], time=clock, single_instance=lambda *a, **k: True):
+        with heard(AUTH_AGENT=["agent"], time=clock, single_instance=lambda *a, **k: True):
             dg.auth_watch()
         assert ((root / "agent.ran").read_text().count("x"), dg.notes, naps) == (runs, notes, waits), (rc, stock, dg.notes, naps)
 
@@ -494,7 +592,7 @@ def test_a_restarted_password_prompt_doesn_t_wait_for_the_old_watch() -> None:
     kid, = dg.children(agent.pid)
     for want in ("restart", "stock"):
         watch, asked, spawned = agent if want == "restart" else subprocess.Popen(["/usr/bin/sleep", "60"]), [], []
-        with patched(running_pid=lambda n, w=watch: w.pid if n == "auth-watch" and w.poll() is None else None,
+        with heard(running_pid=lambda n, w=watch: w.pid if n == "auth-watch" and w.poll() is None else None,
                      sh=lambda *a, to=asked, **k: to.append(a[2]),
                      spawn=lambda *a, w=watch, to=spawned, **k: to.append(w.poll() is not None)):
             dg.cmd_auth([want])

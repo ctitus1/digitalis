@@ -3,7 +3,7 @@
 //! about "A light behind the model, with the model's shadow cut out of its beams."
 //! sources mesh
 //! needs gbuffer
-//! scale 0.75
+//! scale 1.0
 //! motion always
 //! cost medium
 //! group optics

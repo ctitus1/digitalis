@@ -56,19 +56,20 @@ void main() {
     float beam = texture(uPass_glow, uv).r;
     float halo = textureLod(uPass_glow, uv, 4.0).r;
     // Scan lines: the beam's Gaussian across its line, wider and so flatter where it is bright.
-    float ly = uv.y * uP_lines;
+    // A line has 3.5 px at least: finer ones make moiré with the grille and the curve.
+    float lines = min(uP_lines, uScreen.y / 3.5);
+    float ly = uv.y * lines;
     float d = fract(ly) - 0.5;
     float wide = mix(0.2, 0.52, beam);
     float prof = exp(-d * d / (2.0 * wide * wide)) * mix(1.7, 1.0, beam);
-    // Lines thinner than 2 px would alias, so they fade into the plain picture.
-    float fine = smoothstep(1.5, 3.0, uScreen.y / uP_lines);
-    float lum = beam * mix(1.0, prof, fine) + halo * 0.12;
+    float lum = beam * prof + halo * 0.12;
     // The aperture grille: slits 3 px apart, a third of each a dark bar. Every other row of slots
     // is half a pitch over.
     float pitch = max(3.0, floor(2.4 * uPx + 0.5));
     float row = floor(gl_FragCoord.y / (pitch * 3.0));
     float gx = fract(gl_FragCoord.x / pitch + 0.5 * mod(row, 2.0));
-    float slotGap = 1.0 - 0.5 * step(fract(gl_FragCoord.y / (pitch * 3.0)), 0.16);
+    // The gap between slots goes on a coarse screen, where its rows would beat with the scan lines.
+    float slotGap = 1.0 - 0.5 * step(fract(gl_FragCoord.y / (pitch * 3.0)), 0.16) * smoothstep(3.5, 5.0, uScreen.y / lines);
     float mask = mix(1.0, (0.62 + 0.38 * smoothstep(0.0, 0.34, gx) * smoothstep(1.0, 0.66, gx)) * slotGap, 0.75);
     lum *= mask * 1.04;
     // The phosphor: dark, the accent, its head, then white where the beam overdrives.

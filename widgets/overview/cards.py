@@ -4,19 +4,27 @@ Nothing here draws (view.py) or talks to Hyprland (overview.py).
 """
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING
 
 import place
+from common import find
 from gi.repository import GLib
+
+from common import motion
 
 if TYPE_CHECKING:
     from gi.repository import Gdk
 
-SKIP = ("digitalis.boot", "digitalis.dropdown")
 GAP_X, GAP_Y, LABEL = 40, 26, 34          # px between cards; the title row under each
 SLOT_MIN = 120                            # px that a card's place has at least, for its title
+ROW_MIN = 90                              # px: with lower rows than this, all places are equal
+TIGHT_X, TIGHT_Y, CELL_MIN = 24, 12, 16   # px between equal places, and the least height of a card
+TINY = 8                                  # px between places without titles
 EDGE_X, TOP = 72, 78                      # px: side margins; the search line above the grid
 DESK_H, DESK_GAP, DESK_LABEL = 92, 18, 24 # px: the strip's tiles, gap and label row
+DESK_APART = 24                           # px more between two groups of tiles
+SCRATCH = "special:scratch"
 HINTS = 46                                # px: the hint line at the bottom
 OPEN, CLOSE, REFLOW, FADE, HOVER = .26, .22, .22, .18, .12   # s, each an ease-out curve
 OFF_SHAPE = .02                           # a picture this far off its window's aspect is outdated
@@ -85,6 +93,7 @@ class Tween:
 
     A new target starts from the present value, so that nothing jumps. Every change calls
     Tween.wake, which is Overview.kick(): the frame tick runs only while something moves.
+    While nothing should move (motion.still) it is there at once, or at `t` if it `waits`.
     """
     __slots__ = ("a", "b", "t0", "dur")
     wake = None
@@ -93,31 +102,36 @@ class Tween:
         self.a = self.b = v
         self.t0, self.dur = 0.0, 0.0
 
-    def to(self, b, dur: float, t: float | None = None, fresh: bool = False) -> None:
+    def to(self, b, dur: float, t: float | None = None, fresh: bool = False, waits: bool = False) -> None:
         if b == self.b and not fresh:
             return
         t = now() if t is None else t
+        dur, still = motion.length(dur), motion.still()
         self.a, self.b, self.t0, self.dur = self.at(t), b, t, dur
+        if still and not waits:
+            self.t0 = 0.0                  # the next frame's time can lie before now()
         if Tween.wake is not None:
             Tween.wake()
 
     def set(self, v) -> None:
         self.a = self.b = v
-        self.dur = 0.0
+        self.t0 = self.dur = 0.0
         if Tween.wake is not None:
             Tween.wake()
 
     def at(self, t: float):
-        if self.dur <= 0 or t >= self.t0 + self.dur:
+        if t >= self.t0 + self.dur:
             return self.b
-        p = max(0.0, (t - self.t0) / self.dur)
+        if t <= self.t0:
+            return self.a
+        p = (t - self.t0) / self.dur
         e = 1 - (1 - p) ** 3
         if isinstance(self.b, tuple):
             return tuple(x + (y - x) * e for x, y in zip(self.a, self.b, strict=False))
         return self.a + (self.b - self.a) * e
 
     def busy(self, t: float) -> bool:
-        return self.dur > 0 and t < self.t0 + self.dur
+        return t < self.t0 + self.dur
 
 
 class Card:
@@ -146,6 +160,7 @@ class Card:
         self.flip = False
         self.ground: str | None = None     # for what isn't drawn of a terminal: capture.ground()
         self.old: tuple | None = None      # (texture, flip, ground) before a resize, under the new one
+        self.asked_again = False           # its first picture failed, and redo asks for more
         self.redo = 0                      # times to take its picture again after a resize
         self.t: tuple | None = None        # where the grid puts it
         self.slot = 0.0                    # the width of its place there, for the title
@@ -154,7 +169,9 @@ class Card:
         self.alpha = Tween(0.0)
         self.lit = Tween(0.0)
         self.pic = Tween(0.0)              # the picture, over the placeholder
+        self.icon_at = 0.0                 # when its icon may stand in for a late picture
         self.dim = Tween(1.0)              # lower while its window is asked to close
+        self.veil = Tween(0.0)             # the ground's share, as on a window without focus
         self.r, self.a, self.hov, self.pic_a, self.d = tuple(self.real), 0.0, 0.0, 0.0, 1.0   # this frame's values
         self.closing = 0.0                 # time.monotonic() when it was asked to close
         self.gone = False                  # the window closed: fade out, then drop
@@ -171,12 +188,18 @@ class Card:
         self.d = self.dim.at(t)
         if self.old is not None and self.pic_a >= .999:
             self.old = None                # the new picture is fully in
-        return self.pos.busy(t) or self.alpha.busy(t) or self.lit.busy(t) or self.pic.busy(t) or self.dim.busy(t)
+        return self.pos.busy(t) or self.alpha.busy(t) or self.lit.busy(t) or self.pic.busy(t) or self.dim.busy(t) \
+            or self.veil.busy(t)
+
+    @property
+    def text(self) -> str:
+        """What a search looks in."""
+        return find.fold(f"{self.title} {self.cls}")
 
     @property
     def ghostty(self) -> bool:
         """Whether it is a Ghostty, also one that Digitalis starts under a name of its own."""
-        return self.cls == "com.mitchellh.ghostty" or self.cls.startswith("digitalis.") and self.cls != "digitalis.wallpaper"
+        return self.cls == "com.mitchellh.ghostty" or self.cls.startswith("digitalis.") and self.cls not in ("digitalis.wallpaper", "digitalis.screens")
 
     def off_shape(self) -> bool:
         """Return whether the picture has another shape than the window.
@@ -203,9 +226,11 @@ def listed(k: dict) -> bool:
     """Return whether a window gets a card.
 
     It has to be mapped and visible, with a class or a title. The menus of X11 apps get none, nor do
-    the start-up check, the drop-down terminal and thaw's helper.
+    the start-up check, the drop-down's own terminal while it is there, and thaw's helper.
     """
-    return bool(k.get("mapped", True) and not k.get("hidden") and k.get("class") not in SKIP
+    cls, ws = k.get("class"), (k.get("workspace") or {}).get("name")
+    skip = cls == "digitalis.boot" or (cls == "digitalis.dropdown" and ws == "special:dropdown")
+    return bool(k.get("mapped", True) and not k.get("hidden") and not skip
                 and (k.get("class") or k.get("title")) and place.ours_to_place(k))
 
 
@@ -244,9 +269,14 @@ def cover(cards: list[Card], spec: int | None) -> None:
 
 
 class Desk:
-    """A workspace in the strip. `ws` is 0 for the + tile, and negative for a named workspace."""
+    """A workspace in the strip. `ws` is 0 for the + tile, and negative for a named one or the scratchpad.
 
-    def __init__(self, ws: int, name: str = ""):
+    `screen` is (x, y, width, height) of the screen it is on, from the overview's own. `on` is that
+    screen's name if it is another one, and `first` whether a group of tiles begins here.
+    """
+
+    def __init__(self, ws: int, name: str = "", screen: tuple = (0, 0, 1, 1), on: str = ""):
+        self.screen, self.on, self.first = screen, on, False
         self.ws, self.new = ws, ws == 0
         self.name = name
         self.current = False
@@ -260,7 +290,7 @@ class Desk:
         """The number, or the shortened name, for a narrow tile."""
         if self.new:
             return "NEW"
-        return str(self.ws) if self.ws > 0 else (self.name.split(":", 1)[-1] or "?")[:10].upper()
+        return str(self.ws) if self.ws > 0 else SPECIAL_LABEL.get(self.name) or (self.name.split(":", 1)[-1] or "?")[:10].upper()
 
     @property
     def label(self) -> str:
@@ -290,12 +320,14 @@ def place_desks(desks: list[Desk], W: float, H: float, t: float | None = None, s
     """
     n = max(1, len(desks))
     asp = W / max(H, 1)
-    dw = min(DESK_H * asp, (W - 2 * EDGE_X - (n - 1) * DESK_GAP) / n)
+    gaps = (n - 1) * DESK_GAP + sum(DESK_APART for d in desks if d.first)
+    dw = min(DESK_H * asp, (W - 2 * EDGE_X - gaps) / n)
     dh = dw / asp
     top = H - HINTS - DESK_LABEL - dh
-    x = (W - n * dw - (n - 1) * DESK_GAP) / 2
+    x = (W - n * dw - gaps) / 2
     placed = t is not None and any(d.r[2] > 0 for d in desks)
     for d in desks:
+        x += DESK_APART if d.first else 0
         goal = on_grid((x, top, dw, dh), scale)
         if d.r[2] <= 0 and placed:
             # A tile that joins the strip grows from its middle while the others make room.
@@ -355,6 +387,9 @@ def arrange(cards: list[Card], W: float, H: float, bottom: float, scale: float =
     if best is None:
         best = (0, [list(range(n))], 40)
     _, split, h = best
+    if h < ROW_MIN or any(aw - GAP_X * (len(r) - 1) < SLOT_MIN * len(r) for r in split):
+        even(cards, asp, W, aw, ah, scale)
+        return
     # Never bigger than the window, but at least half the row's height: a sliver gets a card too.
     size = []
     for c, a in zip(cards, asp, strict=True):
@@ -372,3 +407,28 @@ def arrange(cards: list[Card], W: float, H: float, bottom: float, scale: float =
             c.t, c.slot = on_grid((x, y + (rh - ch), cw, ch), scale), w
             x += w + GAP_X
         y += rh + LABEL + GAP_Y
+
+
+def even(cards: list[Card], asp: list[float], W: float, aw: float, ah: float, scale: float) -> None:
+    """Place many cards in equal places, as many in each row as make the lowest one highest.
+
+    By their shapes, one row would get all the slivers of a full workspace, too narrow for a title.
+    If there are too many for titles, `slot` is 0 and view.py names only the lit card.
+    """
+    n = len(cards)
+    for gx, gy, label, least in ((TIGHT_X, TIGHT_Y, LABEL, SLOT_MIN), (TINY, TINY, 0, 0)):
+        best = None
+        for cols in range(1, n + 1):
+            rows = math.ceil(n / cols)
+            w, h = (aw - gx * (cols - 1)) / cols, (ah - gy * (rows - 1)) / rows - label
+            if h >= CELL_MIN and w >= least and (best is None or min(w / max(asp), h) > best[0]):
+                best = min(w / max(asp), h), cols, w, h
+        if best is not None:
+            break
+    _, cols, w, h = best or (0, n, aw / n - TINY, CELL_MIN)
+    rows = math.ceil(n / cols)
+    x0, y0 = (W - cols * w - (cols - 1) * gx) / 2, TOP + (ah - rows * (h + label) - (rows - 1) * gy) / 2
+    for i, (c, a) in enumerate(zip(cards, asp, strict=True)):
+        k = min(w / a, h)
+        c.t = on_grid((x0 + i % cols * (w + gx), y0 + i // cols * (h + label + gy) + h - k, a * k, k), scale)
+        c.slot = w if label else 0.0

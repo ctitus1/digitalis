@@ -73,7 +73,7 @@ void main() {
     // The streams: two layers in a column, falling down the face (rows counted downward).
     float colId = id.x + plane * 101.0;
     // A column's pace is one band's, so that a stream never drifts against itself.
-    float flow = musicClock(h11(colId * 0.37), uP_react) * 9.0 * uP_speed;
+    float flow = uRB_speed[clockBand(h11(colId * 0.37))] * 9.0;
     float hd0, hd1;
     float t0 = stream(colId, 0.0, -id.y, flow, rows, hd0);
     float t1 = stream(colId, 1.0, -id.y, flow * 0.8, rows, hd1) * 0.7;
@@ -102,7 +102,10 @@ void main() {
     // are a7 (dim), a9 (the accent), a11 (bright text) and a12 (nearly white).
     vec3 tail = uP_ink < 0.5 ? lightInk(0.12 + 0.68 * tr)
                              : cmap(0.45 + 0.55 * tr);
-    col = mix(col, uP_ink < 0.5 ? mix(uN7, uA7, 0.45) : cmap(0.35), ink * min(uP_rest * 2.4, 1.0) * shade);
+    // The setting first brings the resting code in, then turns it from the skin's grey to the accent.
+    float lift = smoothstep(0.35, 1.0, uP_rest);
+    vec3 still = uP_ink < 0.5 ? mix(mix(uN7, uA7, 0.45), uAcc, lift * 0.8) : cmap(0.35 + 0.3 * lift);
+    col = mix(col, still, ink * min(uP_rest * 2.4, 1.0) * shade);
     // The glow along a stream, soft across the column. Its tail is read at the pixel's own row, not
     // the cell's, so that no boxes show.
     float hg0, hg1;

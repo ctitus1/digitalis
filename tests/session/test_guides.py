@@ -73,9 +73,18 @@ until(lambda: "digitalis-quick" not in s.cards())
 base = own.read_text()
 binds = lambda: {b["description"] for b in s.json("binds")}
 option = lambda name: s.json(f"getoption {name}")
-works = {"open my journal": lambda: "open my journal" in binds(), "system monitor in a terminal": lambda: "system monitor in a terminal" in binds(), "unbind": lambda: "open Firefox" in binds() and "open Text Editor" in binds(),
+works = {"unbind = all": lambda: binds() - {""} == {"terminal", "launcher", "lock", "close the window", "go to the window that way"},
+         # Only the reading is to be seen: there is no touchpad here.
+         "gesture": lambda: True,
+         "open my diary": lambda: "open my diary" in binds(), "system monitor in a terminal": lambda: "system monitor in a terminal" in binds(),
+         "hwkeys.sh layout": lambda: [b["description"] for b in s.json("binds") if b["key"] == "Space" and b["modmask"] == 64] == ["next keyboard layout"],
+         "movefocus, r": lambda: {b["key"]: b["arg"] for b in s.json("binds") if b["dispatcher"] == "movefocus" and len(b["key"]) == 1} == dict(zip("HJKL", "ldur")),
+         "ibus-daemon": lambda: True,                # it runs from the next login
+         "unbind": lambda: "open Firefox" in binds() and "open Text Editor" in binds(),
          # Hyprland lists no window rules, so all there is to see is that it reports no error.
          "windowrule": lambda: True,
+         # It runs at a login only.
+         "exec-once": lambda: True,
          "natural_scroll": lambda: option("input:touchpad:natural_scroll")["int"] == 0 and option("input:sensitivity")["float"] > 0.2
          and option("input:touchpad:scroll_factor")["float"] == 1.0,
          "kb_layout": lambda: option("input:kb_layout")["str"] == "de",

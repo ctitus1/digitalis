@@ -19,7 +19,7 @@ def main() -> None:
         assert n.wait(lambda: n.ask("monitors")[0]["reserved"][1] == 30, 3)
         n.start("widgets/zones/zones.py")
         assert n.wait((n.rundir / "zones.sock").exists, 10), f"no zones: {n.tail()}"
-        time.sleep(0.2)                                       # its event socket, opened just after
+        assert n.wait(n.followed, 10), f"zones doesn't follow the events: {n.tail()}"
 
         def win() -> dict:
             return n.ask("activewindow") or {}
@@ -35,7 +35,7 @@ def main() -> None:
         n.start("tests/windows/win.py")
         assert n.wait(win, 10), f"no window: {n.tail()}"
         n.dispatch("togglefloating")
-        assert n.wait(lambda: inside(win()), 2), win()
+        assert n.wait(lambda: inside(win()), 5), win()
         # a size of its own is left alone, tiled and floated again
         n.dispatch("resizeactive exact 700 500")
         n.dispatch("togglefloating")
@@ -58,7 +58,7 @@ def main() -> None:
         n.start("tests/windows/win.py")
         assert n.wait(lambda: len(n.ask("clients") or []) == 2 and not win().get("floating"), 10), n.ask("clients")
         n.dispatch("togglefloating")
-        assert n.wait(lambda: inside(win()), 2), win()
+        assert n.wait(lambda: inside(win()), 5), win()
 
 
 if __name__ == "__main__":

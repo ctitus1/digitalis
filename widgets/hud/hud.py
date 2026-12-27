@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Show the system console, a full-screen layer with one card (Super+D).
 
 The session starts it hidden, and it stays resident, so it opens within a frame. While it is hidden,
@@ -14,18 +14,15 @@ Signals: SIGUSR1 shows or hides it, SIGUSR2 reads the stylesheets again, SIGTERM
 from __future__ import annotations
 
 import html
-import json
 import math
 import os
 import re
 import shutil
 import signal
 import socket
-import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from collections import deque
 from pathlib import Path
 
@@ -46,103 +43,52 @@ LayerShell = _env.layer_shell()
 import psutil  # noqa: E402
 
 HOME = Path.home()
-CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
-CURRENT = CONF / "digitalis" / "current"
-STATE = CONF / "digitalis" / "state.json"
-THEMES = CONF / "digitalis" / "themes.json"
 REPO = Path(os.environ.get("DIGITALIS_REPO", Path(__file__).resolve().parents[2]))
 DG = str(REPO / "bin" / "dg")             # bin/digitalis, from its bytecode cache
 RUN = _env.runtime_dir()
 SOCK = RUN / "hud.sock"
-from common import charge  # noqa: E402
+from common import cava, charge  # noqa: E402
 from common import dgpu  # noqa: E402
 from common import pixels  # noqa: E402
 from common import hw  # noqa: E402
+from common.hw import read  # noqa: E402
 from common.keep import keep  # noqa: E402
 from common.apps import app_name  # noqa: E402
 from common import labels  # noqa: E402
-from common import resident, words  # noqa: E402
-from common.settings import clean, saved_modes  # noqa: E402
+from common import resident, sheets, words  # noqa: E402
+from common.scrim import Scrim  # noqa: E402
+from common.current import CURRENT, THEMES, colours, mode_markup, state  # noqa: E402
+from common.jobs import Latest, launch, out  # noqa: E402
+from common.paint import rgb  # noqa: E402
+from common.settings import saved_modes  # noqa: E402
 from common import hypr  # noqa: E402
 from common import modal  # noqa: E402
-from common.ollama import url as ollama_url  # noqa: E402
+from common.ollama import get as ollama_get  # noqa: E402
 
 DISPLAY_GPU = hw.display_gpu()            # the one that draws the desktop
 DGPU_INFO = hw.discrete_gpu()             # a hybrid laptop's second one, or None
 DGPU = hw.pci_node(DGPU_INFO)             # its PCI node in sysfs
 NVIDIA = bool(DGPU_INFO and DGPU_INFO["vendor"] == "nvidia")
 MODES_A_ROW = 7                           # the built-in ones and CUSTOM. Saved ones start another row
-WIDTH = 1060                              # at most. See fit
+# Where the cards go for each number of columns: the card, its column, row and width. See fit.
+LAYOUTS = {
+    4: (("cpu", 0, 0, 2), ("mem", 2, 0, 1), ("power", 3, 0, 1),
+        ("media", 0, 1, 2), ("sound", 2, 1, 1), ("gpu", 3, 1, 1), ("ctl", 0, 2, 3), ("llm", 3, 2, 1)),
+    3: (("cpu", 0, 0, 2), ("mem", 2, 0, 1), ("gpu", 0, 1, 1), ("llm", 1, 1, 1), ("power", 2, 1, 1),
+        ("media", 0, 2, 2), ("sound", 2, 2, 1), ("ctl", 0, 3, 3)),
+    2: (("cpu", 0, 0, 2), ("mem", 0, 1, 1), ("power", 1, 1, 1), ("gpu", 0, 2, 1), ("llm", 1, 2, 1),
+        ("media", 0, 3, 2), ("sound", 0, 4, 2), ("ctl", 0, 5, 2)),
+}
+WIDTHS = {4: 1400, 3: 1060, 2: 1060}      # of the card, at most
+ROOM_FOR = {4: 1200, 3: 860}              # px of width, at least
 MARGIN = 40                               # around the card, for its shadow
+LOW_MARGIN = 24                           # on a screen of at most LOW
+LOW = 800
 NAMESPACE = "digitalis-hud"
 # The footer's hints: a key and its word.
 HINTS = (("TAB", "MOVE"), ("ENTER", "OPEN"), ("ESC", "CLOSE"), ("SUPER+SHIFT+T", "DIGITALIS MENU"))
 # As in lib/digitalis/proc.py, with kitty as the fallback.
 TERMINAL = os.environ.get("DIGITALIS_TERMINAL", "ghostty")
-# The colours before any palette has been rendered: those of the mode "orange".
-FALLBACK = {"primary": "#f17b00", "primary_soft": "#3e200b", "muted": "#868280", "overlay": "#2b2827",
-            "border": "#3a3736", "bg": "#171514", "fg": "#f0ece9", "warn": "#d6b73d", "error": "#ff969c",
-            "label": "SODIUM", "cmap": ["#4a4745", "#555250", "#5f5c5a", "#6a6765", "#74716f", "#7f7b79",
-                                        "#8e857f", "#a38c7e", "#bb9278", "#d4976f", "#ed9b64", "#ffa363",
-                                        "#ffb382", "#ffc39d", "#ffd2b6", "#ffe1cf"]}
-
-
-def rgb(h: str) -> tuple[float, float, float]:
-    h = h.lstrip("#")
-    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
-
-
-def read(p: Path, default: str = "") -> str:
-    try:
-        return p.read_text().strip()
-    except OSError:
-        return default
-
-
-class Cached:
-    """A JSON file, parsed only after a change. get() costs one stat, so each frame can call it."""
-
-    def __init__(self, path: Path):
-        self.path, self.key, self.val = path, None, {}
-
-    def get(self) -> dict:
-        try:
-            st = self.path.stat()
-        except OSError:
-            return {}
-        key = (st.st_mtime_ns, st.st_size, st.st_ino)
-        if key != self.key:
-            try:
-                val = json.loads(self.path.read_text())
-            except (OSError, ValueError):          # in the middle of a write: keep the last good one
-                return self.val
-            self.key, self.val = key, val if isinstance(val, dict) else {}
-        return self.val
-
-
-PALETTE = Cached(CURRENT / "palette.json")
-STATE_FILE = Cached(STATE)
-
-
-def state() -> dict:
-    return clean(STATE_FILE.get())
-
-
-def palette() -> dict:
-    pal = PALETTE.get()
-    modes = pal.get("modes") or {}
-    m = modes.get(clean(STATE_FILE.get(), mode=pal.get("mode"))["mode"]) or modes.get("orange")
-    return m if m and "cmap" in m else FALLBACK
-
-
-def mode_markup(mode: str, now: str | None = None) -> str:
-    """Return a mode's glyph and name as the bar's tab has them (◢ SODIUM), in its own accent.
-
-    IRIDIUM gets its accent only if it is the mode that is on, `now`.
-    """
-    return labels.mode_markup((PALETTE.get().get("modes") or {}).get(mode), mode, on=mode == now)
-
-
 def battery() -> tuple[float, str] | None:
     """Return the charge (%) of all batteries and a word for their state, or None without one.
 
@@ -196,15 +142,12 @@ def igpu_freq() -> str:
 
 # Ollama on this machine, or elsewhere through OLLAMA_HOST. Without it, there is no OLLAMA panel.
 HAS_OLLAMA = bool(shutil.which("ollama")) or bool(os.environ.get("OLLAMA_HOST"))
-# Not through the session's http_proxy, because the request is local.
-_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def ollama() -> list[dict] | None:
     """Return the models in memory, or None if Ollama doesn't answer. Blocks for up to 0.4 s."""
     try:
-        with _DIRECT.open(f"{ollama_url()}/api/ps", timeout=0.4) as r:
-            return json.load(r).get("models", [])
+        return ollama_get("ps", timeout=0.4).get("models", [])
     except Exception:  # noqa: BLE001
         return None
 
@@ -212,25 +155,9 @@ def ollama() -> list[dict] | None:
 def ollama_installed() -> int | None:
     """Return how many models are installed, or None if Ollama doesn't answer."""
     try:
-        with _DIRECT.open(f"{ollama_url()}/api/tags", timeout=0.4) as r:
-            return len(json.load(r).get("models", []))
+        return len(ollama_get("tags", timeout=0.4).get("models", []))
     except Exception:  # noqa: BLE001
         return None
-
-
-def launch(*cmd: str) -> bool:
-    """Start a program and return whether it started. A thread waits for its exit.
-
-    Without the thread, it would stay a zombie. child_env keeps this widget's graphics variables out
-    of it, or a terminal would pass the Intel-only Vulkan driver on.
-    """
-    try:
-        p = subprocess.Popen(list(cmd), start_new_session=True, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_env.child_env())
-    except OSError:
-        return False
-    threading.Thread(target=p.wait, daemon=True).start()
-    return True
 
 
 def run(*args: str) -> bool:
@@ -244,15 +171,8 @@ def terminal(*cmd: str, title: str = "") -> bool:
     Uses $DIGITALIS_TERMINAL, Ghostty by default, or else kitty. Both take these options.
     """
     term = TERMINAL if shutil.which(TERMINAL) else "kitty" if shutil.which("kitty") else None
-    return bool(term) and launch(term, *([f"--title={title}"] if title else []), "-e", *cmd)
-
-
-def out(*cmd: str, timeout: float = 1.5, strip: str | None = None) -> str:
-    try:
-        return subprocess.run(list(cmd), capture_output=True, text=True, timeout=timeout,
-                              env=_env.child_env()).stdout.strip(strip)
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    ask_not = ["-o", "confirm_os_window_close=0"] if term == "kitty" else ["--confirm-close-surface=false"]     # as in proc.py
+    return bool(term) and launch(term, *ask_not, *([f"--title={title}"] if title else []), "-e", *cmd)
 
 
 # What is playing, from playerctl. The separator is US (\x1f), because a title can hold a tab or a
@@ -263,7 +183,7 @@ MEDIA_FORMAT = "\x1f".join("{{markup_escape(%s)}}" % f for f in MEDIA_FIELDS)
 
 
 def read_media() -> str:
-    return out("playerctl", "metadata", "--format", MEDIA_FORMAT, strip="\n")
+    return out("playerctl", "metadata", "--format", MEDIA_FORMAT, timeout=1.5).strip("\n")
 
 
 def media_fields(line: str | None) -> list[str]:
@@ -299,41 +219,6 @@ def model_name(name: str) -> str:
 
 def count_word(n: int) -> str:
     return f"{n} model{'' if n == 1 else 's'}"
-
-
-# The row's own label is "battery". The mark shows that it is plugged in.
-BATTERY_ROW = {labels.BATTERY["Discharging"]: "in use", labels.BATTERY["Not charging"]: "not charging"}
-
-
-class Latest:
-    """Applies the newest value on a thread and drops the ones in between. See widgets/quick.
-
-    With a thread for each value, a slider's changes could finish in the wrong order.
-    """
-
-    def __init__(self, apply):
-        self.apply, self.val, self.busy = apply, None, False
-        self.lock = threading.Lock()
-
-    def __call__(self, v) -> None:
-        with self.lock:
-            self.val = v
-            if self.busy:
-                return
-            self.busy = True
-        threading.Thread(target=self._drain, daemon=True).start()
-
-    def _drain(self) -> None:
-        while True:
-            with self.lock:
-                v, self.val = self.val, None
-                if v is None:
-                    self.busy = False
-                    return
-            try:
-                self.apply(v)
-            except Exception:  # noqa: BLE001
-                pass
 
 
 class Poller:
@@ -422,18 +307,6 @@ def gpu_state() -> tuple[str, list[str], str]:
     return st, names, detail
 
 
-def busy_pct(a, b) -> float:
-    """Return how busy a CPU was between two psutil.cpu_times() readings, in %.
-
-    Counts as psutil.cpu_percent does: user time includes guest time, and iowait is idle. But that
-    keeps its last reading for each thread, so the first call on another thread says 0 %.
-    """
-    d = {f: max(0.0, getattr(b, f) - getattr(a, f)) for f in b._fields}
-    total = sum(d.values()) - d.get("guest", 0.0) - d.get("guest_nice", 0.0)
-    idle = d.get("idle", 0.0) + d.get("iowait", 0.0)
-    return round(100 * (total - idle) / total, 1) if total > 0 else 0.0
-
-
 class SysReader:
     """CPU, memory, temperature and network rates, read each second on the poller's thread."""
 
@@ -478,7 +351,7 @@ class SysReader:
 
     def __call__(self) -> dict:
         cpus = psutil.cpu_times(percpu=True)
-        per = [busy_pct(a, b) for a, b in zip(self.cpus, cpus, strict=False)]
+        per = [hw.busy_pct(a, b) for a, b in zip(self.cpus, cpus, strict=False)]
         self.cpus = cpus
         n, now = self.counted(), time.monotonic()
         dt, rx, tx = max(0.1, now - self.t), 0.0, 0.0
@@ -494,41 +367,25 @@ def power() -> tuple | None:
     return (*b, bat_watts()) if b else None
 
 
-def read_profile() -> str:
-    """Return the active power profile, or "" if it is unknown.
-
-    Asks the daemon over D-Bus. `powerprofilesctl get` is a Python program that takes 70 ms, and
-    every reading after it would wait. It is the fallback.
-    """
-    try:
-        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        for name, path in (("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"),
-                           ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles")):
-            try:
-                p = bus.call_sync(name, path, "org.freedesktop.DBus.Properties", "Get",
-                                  GLib.Variant("(ss)", (name, "ActiveProfile")), GLib.VariantType("(v)"),
-                                  Gio.DBusCallFlags.NONE, 500, None).unpack()[0]
-                if isinstance(p, str) and p:
-                    return p
-            except GLib.Error:
-                continue
-    except GLib.Error:
-        pass
-    return out("powerprofilesctl", "get", timeout=3)
-
-
 def asleep() -> bool:
     """Return whether the session is locked or every screen is off. False if Hyprland can't say."""
     try:
         lock, mons = hypr.answers("locked", "monitors", timeout=0.5)
-        return bool(lock.get("locked")) or bool(mons) and all(not m.get("dpmsStatus", True) for m in mons)
+        return bool(lock.get("locked")) or hypr.dark(mons)
     except (OSError, ValueError, AttributeError):
         return False
 
 
+def wpctl(*words: str) -> str:
+    return out("wpctl", *words, timeout=1.5).strip()
+
+
 def audio_state() -> tuple[str, str, str]:
-    return (out("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"), out("wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"),
-            out("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"))
+    """Return wpctl's answers: the output's level, the microphone's, and what the output is."""
+    # Without a microphone, WirePlumber gives the output for it.
+    mic = 'media.class = "Audio/Sink"' not in wpctl("inspect", "@DEFAULT_AUDIO_SOURCE@")
+    return (wpctl("get-volume", "@DEFAULT_AUDIO_SINK@"), wpctl("get-volume", "@DEFAULT_AUDIO_SOURCE@") if mic else "",
+            wpctl("inspect", "@DEFAULT_AUDIO_SINK@"))
 
 
 def volume(answer: str) -> tuple[int, bool] | None:
@@ -675,26 +532,14 @@ class Spectrum(Gtk.DrawingArea):
     def _spawn(self) -> None:
         if not self.INSTALLED:
             return
-        RUN.mkdir(mode=0o700, parents=True, exist_ok=True)
-        cfg = RUN / "hud-cava.conf"
-        cfg.write_text(f"[general]\nframerate=60\nbars={self.BARS}\nsleep_timer=2\n[input]\nmethod=pulse\n"
-                       "[output]\nmethod=raw\nraw_target=/dev/stdout\ndata_format=ascii\nascii_max_range=100\n"
-                       "channels=mono\nmono_option=average\n[smoothing]\nnoise_reduction=10\n")
         try:
-            # setpriv: cava has to end with this process, and one that hangs in its audio thread
-            # ignores SIGTERM.
-            # node.passive: its capture alone doesn't keep the speakers' sink running. The sound
-            # card can sleep when nothing plays, also while cava waits here unread. See on_data.
-            self.proc = subprocess.Popen(["setpriv", "--pdeathsig", "KILL", "cava", "-p", str(cfg)],
-                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                         env=_env.child_env({"PULSE_PROP": "node.passive=true"}))
+            self.proc = cava.start("hud", self.BARS, "channels=mono\nmono_option=average\n[smoothing]\nnoise_reduction=10\n")
         except OSError:
             self.proc = None
             return
         self.spawned_at = time.monotonic()
         self.born = 0.0
         self._aim([0.0] * self.BARS)
-        os.set_blocking(self.proc.stdout.fileno(), False)
         self._listen()
 
     def _listen(self, drain: bool = False) -> None:
@@ -831,16 +676,11 @@ class Spectrum(Gtk.DrawingArea):
             GLib.source_remove(self.watch)
             self.watch = None
         if self.proc:
-            self.proc.kill()                           # SIGKILL: a cava that hangs ignores SIGTERM
-            try:
-                self.proc.wait(timeout=1)              # or it stays a zombie
-            except subprocess.TimeoutExpired:
-                pass
-            self.proc.stdout.close()
+            cava.stop(self.proc)
             self.proc = None
 
     def draw(self, _area, cr, w: int, h: int) -> None:
-        src = palette()["cmap"]                        # costs a stat
+        src = colours()["cmap"]                        # costs a stat
         if src is not self.cmap_src:
             self.cmap, self.cmap_src = [rgb(c) for c in src], src
         cmap = self.cmap
@@ -875,7 +715,7 @@ class Spark(Gtk.DrawingArea):
         self.set_draw_func(self.draw)
 
     def draw(self, _area, cr, w: int, h: int) -> None:
-        pal = palette()
+        pal = colours()
         if pal is not self.pal:
             self.pal, self.cols = pal, (rgb(pal["primary"]), rgb(pal["border"]), [rgb(c) for c in pal["cmap"]])
         p, m, cmap = self.cols
@@ -959,7 +799,6 @@ class Hud(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=None, flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.css = Gtk.CssProvider()
-        self.hint_css = Gtk.CssProvider()            # snap.css, for the footer's keys
         # label -> when its message ends. Not `hold`: Gio.Application has that.
         self.held: dict = {}
         self.hints: dict = {}         # panel -> the label of its hint, "BTOP ›"
@@ -973,6 +812,8 @@ class Hud(Gtk.Application):
         self.css_stamp = None         # (mtime, inode, size) of the loaded stylesheets
         self.art_url = ""
         self.art: tuple = ("", None)  # URL and texture of the last cover
+        self.fitted: tuple | None = None             # the size that the card is laid out for. See fit
+        sheets.when_changed(lambda: setattr(self, "fitted", None))      # larger text needs another layout
         self.waiting: set = set()     # the readings that the card still waits for
         self.hold_id = 0
         self.vol_touched = 0.0
@@ -980,6 +821,7 @@ class Hud(Gtk.Application):
         self.timers: list[int] = []
         self.shown = False
         self._vol_sync = False
+        self.muted = False
         self.css_added = False
         self.connect("activate", self.build)
 
@@ -1103,6 +945,7 @@ class Hud(Gtk.Application):
             # close: another layer that takes the keyboard, a change of workspace and
             # Super+Ctrl+Escape close the console, as Esc does.
             modal.keyboard(win, LayerShell.KeyboardMode.EXCLUSIVE, close=self.hide)
+            self.scrim = Scrim(self, win)
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", lambda _c, kv, _k, _m: (self.hide(), True)[1] if kv == Gdk.KEY_Escape else False)
         win.add_controller(keys)
@@ -1111,9 +954,7 @@ class Hud(Gtk.Application):
         frame.set_layout_manager(Tight(orientation=Gtk.Orientation.VERTICAL))
         frame.add_css_class("hud-frame")
         # A fixed width, less on a small screen (fit). Every value is cut to it, so the size stays.
-        frame.set_size_request(WIDTH, -1)
-        for side in ("top", "bottom", "start", "end"):      # room for the card's shadow
-            getattr(frame, f"set_margin_{side}")(MARGIN)
+        frame.set_size_request(sheets.px(WIDTHS[3]), -1)
         title = Gtk.Box(spacing=12)
         title.add_css_class("hud-title")
         title.append(self.lbl("SYSTEM CONSOLE", "tab"))
@@ -1125,8 +966,9 @@ class Hud(Gtk.Application):
         frame.append(title)
         self.title_box = title
 
-        grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
+        grid = self.grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
         grid.add_css_class("hud-body")
+        self.panels: dict[str, Gtk.Box] = {}         # placed by arrange
 
         # CPU, two columns wide. `digitalis btop` shows a btop that is open before it starts one.
         has_btop = shutil.which("btop") is not None
@@ -1139,7 +981,7 @@ class Hud(Gtk.Application):
         head = Gtk.Box(spacing=14)
         # As wide as "100%", so that the lines beside it don't move between 9% and 10%.
         self.cpu_big = self.lbl("", "big")
-        room = Gtk.Overlay(valign=Gtk.Align.START)
+        room = Gtk.Overlay(valign=Gtk.Align.CENTER)
         room.set_child(self.lbl("100%", "big"))
         room.get_child().set_opacity(0)
         room.add_overlay(self.cpu_big)
@@ -1153,22 +995,25 @@ class Hud(Gtk.Application):
         for w in (self.cpu_freq, self.cpu_temp, self.load):
             info.append(w)
         head.append(info)
+        head.set_margin_bottom(4)
         c.append(head)
         self.spark = Spark(psutil.cpu_count())
         c.append(self.spark)
-        grid.attach(cpu, 0, 0, 2, 1)
+        self.panels["cpu"] = cpu
 
         # Memory.
         mem, m = self.panel("MEMORY", action=btop, hint="BTOP" if has_btop else "")
         self.mem_big = self.lbl("", "big")
         m.append(self.mem_big)
         self.mem_bar = Gtk.LevelBar(min_value=0, max_value=1)
+        self.mem_bar.set_margin_top(2)               # 12 px below the figures, as in SOUND
+        self.mem_bar.set_margin_bottom(4)
         m.append(self.mem_bar)
-        self.mem_used = self.kv(m, "used")
-        self.mem_avail = self.kv(m, "available")
-        self.mem_cache = self.kv(m, "cache")
-        self.swap = self.kv(m, "swap")
-        grid.attach(mem, 2, 0, 1, 1)
+        self.mem_used = self.kv(m, "Used")
+        self.mem_avail = self.kv(m, "Available")
+        self.mem_cache = self.kv(m, "Cache")
+        self.swap = self.kv(m, "Swap")
+        self.panels["mem"] = mem
 
         # A hybrid laptop's discrete GPU with a row for the one that draws the desktop, or the only
         # GPU by its name. nvidia-smi is only for NVIDIA's.
@@ -1182,19 +1027,18 @@ class Hud(Gtk.Application):
         if DGPU_INFO:
             self.gpu_rows = Rows(3, self.kv)
             g.append(self.gpu_rows)
-            self.dgpu_detail = self.kv(self.gpu_rows.rows, "now")
-            self.clients = self.kv(self.gpu_rows.rows, "used by")
-            self.igpu = self.kv(self.gpu_rows.rows, "integrated GPU")
+            self.dgpu_detail = self.kv(self.gpu_rows.rows, "Now")
+            self.clients = self.kv(self.gpu_rows.rows, "Used by")
+            self.igpu = self.kv(self.gpu_rows.rows, "Integrated GPU")
             self.igpu.get_parent().set_visible(IGPU_FREQ is not None)
         else:
             name = hw.gpu_name(DISPLAY_GPU["pci"]) if DISPLAY_GPU else ""
             self.dgpu_big.set_text(name or (DISPLAY_GPU["vendor"].upper() if DISPLAY_GPU else "—"))
             self.dgpu_big.set_css_classes(["big"] if DISPLAY_GPU else ["big", "dim"])
-            self.igpu = self.kv(g, "clock")
+            self.igpu = self.kv(g, "Clock")
             self.igpu.get_parent().set_visible(IGPU_FREQ is not None)      # NVIDIA's isn't in sysfs
-            self.kv(g, "driver").set_text(DISPLAY_GPU["driver"] if DISPLAY_GPU else "—")
-        # Without Ollama, the GPU's panel takes its place too.
-        grid.attach(gpu, 0, 1, 1 if HAS_OLLAMA else 2, 1)
+            self.kv(g, "Driver").set_text(DISPLAY_GPU["driver"] if DISPLAY_GPU else "—")
+        self.panels["gpu"] = gpu
         self.llm_big = self.lbl("", "big")
         self.llm_big.set_ellipsize(Pango.EllipsizeMode.END)        # a model's name can be long
         if HAS_OLLAMA:
@@ -1205,10 +1049,10 @@ class Hud(Gtk.Application):
             o.append(self.llm_big)
             self.llm_rows = Rows(3, self.kv)
             o.append(self.llm_rows)
-            self.llm_detail = self.kv(self.llm_rows.rows, "loaded")
+            self.llm_detail = self.kv(self.llm_rows.rows, "Loaded")
             self.llm_vram = self.kv(self.llm_rows.rows, "GPU memory")
-            self.llm_count = self.kv(self.llm_rows.rows, "on disk")
-            grid.attach(llm, 1, 1, 1, 1)
+            self.llm_count = self.kv(self.llm_rows.rows, "On disk")
+            self.panels["llm"] = llm
 
         # Power and network. Without a battery, it says PLUGGED IN and has no battery row.
         pw, p = self.panel("POWER · NETWORK")
@@ -1218,7 +1062,7 @@ class Hud(Gtk.Application):
         self.bat_mark = charge.Mark(24)
         figure.append(self.bat_mark)
         p.append(figure)
-        self.bat_detail = self.kv(p, "battery")
+        self.bat_detail = self.kv(p, "Battery")
         self.has_bat = bool(hw.batteries())
         if not self.has_bat:
             self.bat_big.set_text("PLUGGED IN")
@@ -1229,11 +1073,11 @@ class Hud(Gtk.Application):
         # These rows can be clicked, so they touch: the panel's 4 px between rows are inside them.
         run_ = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         p.append(run_)
-        self.profile = self.kv(run_, "profile", action=self.cycle_profile if has_profiles else None, below=2)
-        self.net = self.kv(run_, "rate", action=(lambda: self.opened(launch("nm-connection-editor"))) if editor else None,
+        self.profile = self.kv(run_, "Profile", action=self.cycle_profile if has_profiles else None, below=2)
+        self.net = self.kv(run_, "Rate", action=(lambda: self.opened(launch("nm-connection-editor"))) if editor else None,
                            above=2 if has_profiles else 0, below=2)
-        self.ip = self.kv(run_, "address", action=self.copy_ip, above=2)
-        grid.attach(pw, 2, 1, 1, 1)
+        self.ip = self.kv(run_, "Address", action=self.copy_ip, above=2)
+        self.panels["power"] = pw
 
         # Now playing, two columns wide.
         med, md = self.panel("NOW PLAYING", "media")
@@ -1261,6 +1105,7 @@ class Hud(Gtk.Application):
         self.m_bar.set_hexpand(True)
         self.m_bar.set_valign(Gtk.Align.CENTER)
         self.m_time = self.lbl("", "time")
+        self.m_time.set_margin_bottom(2)             # its digits level with the bar
         prog.append(self.m_bar)
         prog.append(self.m_time)
         info.append(prog)
@@ -1290,7 +1135,7 @@ class Hud(Gtk.Application):
         md.append(row)
         self.spectrum = Spectrum()
         md.append(self.spectrum)
-        grid.attach(med, 0, 2, 2, 1)
+        self.panels["media"] = med
 
         # Sound.
         aud, a = self.panel("SOUND", action=None)
@@ -1300,6 +1145,7 @@ class Hud(Gtk.Application):
         self.vol.set_draw_value(False)
         self.vol.update_property([Gtk.AccessibleProperty.LABEL], ["Output volume"])
         self.vol.connect("value-changed", self.on_volume)
+        self.wheels = [c for c in self.vol.observe_controllers() if isinstance(c, Gtk.EventControllerScroll)]
         a.append(self.vol)
         arow = Gtk.Box(spacing=6)
         self.mute_btn = Gtk.Button(label="MUTE")
@@ -1316,25 +1162,27 @@ class Hud(Gtk.Application):
         arow.set_margin_bottom(6)                    # with the panel's 4, between the buttons and the row
         a.append(arow)
         mixer = shutil.which("pavucontrol") is not None
-        self.sink = self.kv(a, "output", action=(lambda: self.opened(launch("pavucontrol"))) if mixer else None)
+        self.sink = self.kv(a, "Output", action=(lambda: self.opened(launch("pavucontrol"))) if mixer else None)
         self.sink.set_ellipsize(Pango.EllipsizeMode.MIDDLE)        # a device's name says most at its ends
-        grid.attach(aud, 2, 2, 1, 1)
+        self.panels["sound"] = aud
 
-        # Controls, three columns wide. No heading: each row has its own.
+        # Controls. No heading: each row has its own.
         ctl, k = self.panel("CONTROL", head=False)
-        rows = Gtk.Grid(column_spacing=14, row_spacing=8, column_homogeneous=True)
+        rows = self.ctl_rows = Gtk.Grid(column_spacing=14, row_spacing=8, column_homogeneous=True)
         # MODE takes the whole width, for every mode there is (refresh_modes).
+        self.modes_a_row = MODES_A_ROW
         self.mode_btns: dict[str, Gtk.Button] = {}
         self.mode_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self.mode_rows.append(self.lbl("MODE", "hud-ctl-label"))
-        rows.attach(self.mode_rows, 0, 0, 2, 1)
         self.refresh_modes()
-        self.wall_btns = self.wall_seg(rows, 0, 1)
-        self.fx_btns = self.seg(rows, 1, 1, "SCREEN EFFECT", [(key, name.upper()) for key, name in labels.FX],
-                                lambda n: (run("fx", n), self.soon_ctl()))
-        self.perf_switch(rows, 1, 2)                 # beside the wallpaper's name
+        kinds, self.wall_btns = self.seg("WALLPAPER", [*((k, n.upper()) for k, n in labels.KINDS), ("off", "OFF")], self.pick_wall_kind)
+        effects, self.fx_btns = self.seg("SCREEN EFFECT", [(key, name.upper()) for key, name in labels.FX],
+                                         lambda n: (run("fx", n), self.soon_ctl()))
+        self.ctl_cells = (self.mode_rows, kinds, effects, self.wall_line(), self.perf_switch())
         k.append(rows)
-        grid.attach(ctl, 0, 3, 3, 1)
+        self.panels["ctl"] = ctl
+        self.columns = 0
+        self.arrange(3)
 
         # The body scrolls if the screen is lower than the console. See fit.
         self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
@@ -1366,8 +1214,7 @@ class Hud(Gtk.Application):
         frame.append(foot)
         self.foot = foot
         self.frame = frame
-        self.fitted = None
-        win.connect("realize", lambda w: w.get_surface().connect("layout", lambda _s, sw, sh: self.fit(sw, sh)))
+        win.connect("realize", lambda w: w.get_surface().connect("layout", self.on_layout))
         # The only fade: the layer has no animation in Hyprland (rules.conf, hud-no-anim).
         self.rev = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.CROSSFADE,
                                 transition_duration=labels.PANEL_MS)
@@ -1383,7 +1230,7 @@ class Hud(Gtk.Application):
         holder.append(self.rev)
         win.set_child(holder)
         self.win = win
-        self.set_vol = Latest(lambda v: out("wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{v / 100:.2f}"))
+        self.set_vol = Latest(self.volume_to)
 
         resident.on_signal(signal.SIGTERM, self.quit)
         resident.on_signal(signal.SIGUSR1, self.toggle, stay=True)
@@ -1406,7 +1253,7 @@ class Hud(Gtk.Application):
         if DGPU_INFO:
             self.poll.add("gpu", gpu_state, 3.0)             # slow: scans /proc and runs nvidia-smi
         if has_profiles:
-            self.poll.add("profile", read_profile, 15.0)
+            self.poll.add("profile", hw.power_profile, 15.0)
         else:
             self.profile.get_parent().set_visible(False)
         if HAS_OLLAMA:
@@ -1434,21 +1281,57 @@ class Hud(Gtk.Application):
         at, end = adj.get_value(), adj.get_upper() - adj.get_page_size()
         self.fades["top"].set_visible(at > adj.get_lower() + 0.5)
         self.fades["bottom"].set_visible(end - at > 0.5)
+        # Where the body scrolls, the wheel only does that. Otherwise the volume would change as soon
+        # as its slider arrives under the pointer.
+        phase = Gtk.PropagationPhase.NONE if end > adj.get_lower() + 0.5 else Gtk.PropagationPhase.BUBBLE
+        for c in self.wheels:
+            if c.get_propagation_phase() != phase:
+                c.set_propagation_phase(phase)
 
-    def seg(self, grid: Gtk.Grid, col: int, row: int, title: str, options: list[tuple[str, str]], on_pick,
-            span: int = 1) -> dict:
-        """Add a labelled row of buttons to CONTROL. Return the buttons by key."""
+    def arrange(self, columns: int) -> None:
+        """Place the cards and CONTROL's rows for this many columns."""
+        if columns == self.columns:
+            return
+        self.columns = columns
+        for grid in (self.grid, self.ctl_rows):
+            while (w := grid.get_first_child()) is not None:
+                grid.remove(w)
+        # Without Ollama, the card beside its place is wider.
+        wider = {} if "llm" in self.panels else {4: "ctl", 3: "gpu", 2: "gpu"}
+        for name, col, row, span in LAYOUTS[columns]:
+            if name in self.panels:
+                self.grid.attach(self.panels[name], col, row, span + (wider.get(columns) == name), 1)
+        modes, kinds, effects, wall, perf = self.ctl_cells
+        for w, col, row, span in ((modes, 0, 0, 2), (kinds, 0, 1, 1), (effects, 1, 1, 1), (wall, 0, 2, 1), (perf, 1, 2, 1)) \
+                if columns > 2 else ((modes, 0, 0, 1), (kinds, 0, 1, 1), (wall, 0, 2, 1), (effects, 0, 3, 1), (perf, 0, 4, 1)):
+            self.ctl_rows.attach(w, col, row, span, 1)
+        a_row = MODES_A_ROW if columns > 2 else 4
+        if a_row != self.modes_a_row:
+            self.modes_a_row = a_row
+            self.refresh_modes(anew=True)
+
+    def seg(self, title: str, options: list[tuple[str, str]], on_pick) -> tuple[Gtk.Box, dict]:
+        """Return a labelled row of buttons for CONTROL, and the buttons by key."""
         cell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         cell.append(self.lbl(title, "hud-ctl-label"))
-        box, btns = self.buttons(options, on_pick)
+        box, btns = self.buttons(options, on_pick, title)
         cell.append(box)
-        grid.attach(cell, col, row, span, 1)
-        return btns
+        return cell, btns
 
     @staticmethod
-    def buttons(options: list[tuple[str, str]], on_pick) -> tuple[Gtk.Box, dict]:
-        """Return one row of buttons, and the buttons by key."""
-        box = Gtk.Box(homogeneous=True)
+    def light(btns: dict[str, Gtk.Button], key: str | None) -> None:
+        """Show which one of a row's buttons is in use, to a screen reader too."""
+        for name, b in btns.items():
+            on = name == key
+            if b.has_css_class("on") != on:
+                (b.add_css_class if on else b.remove_css_class)("on")
+                b.update_state([Gtk.AccessibleState.PRESSED], [int(Gtk.AccessibleTristate.TRUE if on else Gtk.AccessibleTristate.FALSE)])
+
+    @staticmethod
+    def buttons(options: list[tuple[str, str]], on_pick, title: str) -> tuple[Gtk.Box, dict]:
+        """Return one row of buttons, and the buttons by key. A screen reader gets the title too."""
+        box = Gtk.Box(homogeneous=True, accessible_role=Gtk.AccessibleRole.GROUP)
+        box.update_property([Gtk.AccessibleProperty.LABEL], [title.capitalize()])
         box.add_css_class("seg")
         btns = {}
         for key, text in options:
@@ -1456,21 +1339,19 @@ class Hud(Gtk.Application):
             b.get_child().set_use_markup(True)       # a mode's text is markup, with its accent
             b.set_cursor_from_name("pointer")
             b.connect("clicked", lambda _b, n=key: on_pick(n))
+            b.update_state([Gtk.AccessibleState.PRESSED], [int(Gtk.AccessibleTristate.FALSE)])
+            if key == "off":
+                resident.name_it(b, f"{title.capitalize()} off")
             btns[key] = b
             box.append(b)
         return box, btns
 
-    def wall_seg(self, grid: Gtk.Grid, col: int, row: int) -> dict:
-        """Add WALLPAPER: the kinds, and below them the wallpaper's name with ‹ › to change it.
-
-        A kind without any wallpaper opens the manager.
-        """
-        btns = self.seg(grid, col, row, "WALLPAPER", [*((k, n.upper()) for k, n in labels.KINDS), ("off", "OFF")],
-                        self.pick_wall_kind)
+    def wall_line(self) -> Gtk.Box:
+        """Return the row with the wallpaper's name, and ‹ › to change it."""
         line = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
         for text, step, what in (("‹", -1, "Previous"), (None, 0, ""), ("›", 1, "Next")):
             if text is None:
-                self.wall_name = self.lbl("", "v", 0.5)
+                self.wall_name = self.lbl("", "", 0.5)
                 self.wall_name.set_hexpand(True)
                 self.wall_name.set_ellipsize(Pango.EllipsizeMode.END)
                 line.append(self.wall_name)
@@ -1482,11 +1363,10 @@ class Hud(Gtk.Application):
             resident.name_it(b, f"{what} wallpaper")
             b.connect("clicked", lambda _b, d=step: self.step_wall(d))
             line.append(b)
-        grid.attach(line, col, row + 1, 1, 1)
         self.wall_lib, self.wall_lib_key = {"clips": {}, "models": {}, "reels": {}}, None
         self.wall_want, self.wall_until = None, 0.0  # the last step, until state.json has it
         self.set_wall = Latest(lambda words: out(DG, "wall", *words, timeout=10))
-        return btns
+        return line
 
     def wall_library(self):
         """Return library.py and its data, which is read again only after a change."""
@@ -1520,6 +1400,7 @@ class Hud(Gtk.Application):
                 if e.get("state") == "ready"]
 
     def pick_wall_kind(self, kind: str) -> None:
+        """Show this kind of wallpaper. One without any opens the manager."""
         self.wall_want = None
         if kind in ("feed", "mesh", "reel") and not self.wall_variants(kind):
             self.opened(run("wall", "manage", {"feed": "feeds", "mesh": "meshes", "reel": "reels"}[kind]))
@@ -1554,11 +1435,11 @@ class Hud(Gtk.Application):
             self.wall_want = None
         return now
 
-    def perf_switch(self, grid: Gtk.Grid, col: int, row: int) -> None:
-        """Add PERFORMANCE MODE: its name, what it does, and a switch."""
+    def perf_switch(self) -> Gtk.Box:
+        """Return PERFORMANCE MODE: its name, what it does, and a switch."""
         # The text, the switch and the arrows beside them share one centre line.
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, valign=Gtk.Align.CENTER, hexpand=True)
-        words.append(self.lbl("PERFORMANCE MODE", "hud-ctl-label"))
+        words.append(self.lbl("Performance mode"))
         line = Gtk.Box(spacing=12)
         self.perf = Gtk.Switch(valign=Gtk.Align.CENTER)
         self.perf.add_css_class("warn")
@@ -1570,7 +1451,7 @@ class Hud(Gtk.Application):
         words.append(self.perf_note)
         line.append(words)
         line.append(self.perf)
-        grid.attach(line, col, row, 1, 1)
+        return line
 
     def on_perf(self, sw: Gtk.Switch, _p) -> None:
         on = sw.get_active()
@@ -1679,12 +1560,12 @@ class Hud(Gtk.Application):
         # same one, still mapped, so take both again.
         if self.layer:
             modal.keyboard(self.win, LayerShell.KeyboardMode.EXCLUSIVE)
+            self.scrim.show(None)
         self.win.present()
         self.set_input(True)
         # Focus nothing until Tab. GTK would choose the first panel, and Enter would open it.
         self.win.set_focus(None)
         GLib.idle_add(lambda: (self.shown and self.win.set_focus(None), False)[1])
-        self.win.add_css_class("shown")
         if up or "--snapshot" in sys.argv:
             self.reveal()
         else:
@@ -1712,18 +1593,36 @@ class Hud(Gtk.Application):
             self.rev.set_transition_duration(labels.PANEL_MS)
             self.rev.set_reveal_child(True)
 
-    def fit(self, w: int, h: int) -> None:
-        """Fit the card to the screen, whose logical size is the surface's.
+    def on_layout(self, surface: Gdk.Surface, w: int, h: int) -> None:
+        # On a smaller screen than the last one, GTK keeps the surface as large as the card. So ask
+        # the screen.
+        if self.layer and (mon := surface.get_display().get_monitor_at_surface(surface)) is not None:
+            g = mon.get_geometry()
+            w, h = min(w, g.width), min(h, g.height)
+        self.fit(w, h)
 
-        It is WIDTH wide at most, and its body scrolls on a low screen.
+    def fit(self, w: int, h: int) -> None:
+        """Fit the card to a screen of this logical size.
+
+        Three columns, or four where three are higher than the screen and there is the width, or two
+        on a narrow one. What is still too high scrolls.
         """
         if (w, h) == self.fitted or w <= 0 or h <= 0:
             return
         self.fitted = (w, h)
-        width = min(WIDTH, w - 2 * MARGIN)
+        margin = LOW_MARGIN if h <= LOW else MARGIN
+        for side in ("top", "bottom", "start", "end"):
+            getattr(self.frame, f"set_margin_{side}")(margin)
+        room = w - 2 * margin
+        columns = 3 if room >= sheets.px(ROOM_FOR[3]) else 2
+        width = min(sheets.px(WIDTHS[columns]), room)
+        self.arrange(columns)
+        chrome = sum(x.measure(Gtk.Orientation.VERTICAL, width)[1] for x in (self.title_box, self.foot)) + 2      # and the borders
+        if room >= sheets.px(ROOM_FOR[4]) and self.grid.measure(Gtk.Orientation.VERTICAL, width)[1] + chrome > h - 2 * margin:
+            self.arrange(4)
+            width = min(sheets.px(WIDTHS[4]), room)
         self.frame.set_size_request(max(480, width), -1)
-        chrome = sum(x.measure(Gtk.Orientation.VERTICAL, width)[1] for x in (self.title_box, self.foot))
-        self.scroll.set_max_content_height(max(240, h - 2 * MARGIN - chrome - 2))
+        self.scroll.set_max_content_height(max(240, h - 2 * margin - chrome))
 
     def set_input(self, on: bool) -> None:
         """Let the whole surface take the pointer, or none of it."""
@@ -1750,7 +1649,7 @@ class Hud(Gtk.Application):
             # under the pointer and focus the window that had it last. If that is the hidden
             # drop-down terminal, it opens. docs/decisions/0004-modal-submap.md
             modal.let_go(self.win)
-        self.win.remove_css_class("shown")           # the dim fades with the card (hud.css: --exit)
+            self.scrim.hide()
         self.rev.set_transition_duration(labels.EXIT_MS)
         self.rev.set_reveal_child(False)             # on_revealed unmaps the window afterwards
         if not self.rev.get_child_revealed():
@@ -1788,27 +1687,19 @@ class Hud(Gtk.Application):
             self.load_css()
 
     def load_css(self) -> None:
-        """Load hud.css, and snap.css for the footer's key chips, if one of them has changed."""
-        stamp = []
-        for name in ("hud.css", "snap.css"):
-            try:
-                st = (CURRENT / name).stat()
-                stamp.append((st.st_mtime_ns, st.st_ino, st.st_size))
-            except OSError:
-                stamp.append(None)
+        """Load hud.css if it has changed."""
+        try:
+            st = (CURRENT / "hud.css").stat()
+            stamp = (st.st_mtime_ns, st.st_ino, st.st_size)
+        except OSError:
+            stamp = ()
         if stamp == self.css_stamp and self.css_added:
             self.css_dirty = False
             return
         self.css_stamp = None                        # after an error, the next call loads them again
-        for css, name in ((self.css, "hud.css"), (self.hint_css, "snap.css")):
-            try:
-                css.load_from_path(str(CURRENT / name))
-            except GLib.Error:
-                pass
+        sheets.load(self.css, CURRENT / "hud.css")
         if not self.css_added:
-            for css, prio in ((self.hint_css, Gtk.STYLE_PROVIDER_PRIORITY_USER - 1),
-                              (self.css, Gtk.STYLE_PROVIDER_PRIORITY_USER)):
-                Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, prio)
+            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
             self.css_added = True
         if hasattr(self, "mode_btns"):               # for the lit mode button
             self.refresh_ctl()
@@ -1843,13 +1734,13 @@ class Hud(Gtk.Application):
         t = d["temp"]
         if t is not None:
             t = round(t)
-            self.cpu_temp.set_text(f"temperature {t}°C")
+            self.cpu_temp.set_text(f"Temperature {t}°C")
             self.cpu_temp.set_css_classes(f"v {labels.level('temp', t)}".split())
         else:
-            self.cpu_temp.set_text("temperature —")
+            self.cpu_temp.set_text("Temperature —")
             self.cpu_temp.set_css_classes(["v"])
         l1, l5 = d["load"]
-        self.load.set_text(f"load {l1:.2f} · {l5:.2f}")
+        self.load.set_text(f"Load {l1:.2f} · {l5:.2f}")
 
         vp, vu, vt = d["vm"]
         self.mem_big.set_text(f"{vp:.0f}%")
@@ -1879,7 +1770,7 @@ class Hud(Gtk.Application):
                 low = labels.level("battery", pct) if doing == labels.BATTERY["Discharging"] else ""
                 self.bat_big.set_css_classes(f"big {low}".split())
                 wt = f" · {watts:.1f} W" if watts and watts > 0.05 else ""
-                self.bat_detail.set_text(BATTERY_ROW.get(doing, doing) + wt)
+                self.bat_detail.set_text(doing + wt)
             else:                                    # not read yet, or not readable
                 word = "—" if self.got("power") else "…"
                 self.bat_big.set_text(word)
@@ -2011,6 +1902,13 @@ class Hud(Gtk.Application):
             return
         self.flash(self.ip, "copied" if launch("wl-copy", addr) else "not copied")
 
+    def volume_to(self, v: float) -> None:
+        """Set the volume, and end a mute: who moves the slider wants to hear it."""
+        wpctl("set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", f"{v / 100:.2f}")
+        if self.muted and v > 0:
+            self.muted = False
+            wpctl("set-mute", "@DEFAULT_AUDIO_SINK@", "0")
+
     def on_volume(self, scale) -> None:
         if getattr(self, "_vol_sync", False):
             return
@@ -2036,6 +1934,7 @@ class Hud(Gtk.Application):
         out_, src, inspect = self.poll.get("audio", ("", "", ""))
         got, mic = volume(out_), volume(src)
         pct, muted = got or (0, False)
+        self.muted = muted
         self.vol.set_sensitive(got is not None)      # without a device, there is nothing to set
         self.mute_btn.set_sensitive(got is not None)
         self.mic_btn.set_sensitive(mic is not None)
@@ -2104,6 +2003,7 @@ class Hud(Gtk.Application):
                 if url.startswith("file://"):
                     pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(GLib.filename_from_uri(url)[0], side, side, True)
                 else:
+                    import urllib.request
                     with urllib.request.urlopen(url, timeout=4) as r:
                         data = GLib.Bytes.new(r.read(4 << 20))
                     pb = GdkPixbuf.Pixbuf.new_from_stream_at_scale(Gio.MemoryInputStream.new_from_bytes(data),
@@ -2129,46 +2029,46 @@ class Hud(Gtk.Application):
             self.cover.clear()
         self.cover_stack.set_visible_child_name("art" if tex is not None else "glyph")
 
-    def refresh_modes(self) -> None:
+    def refresh_modes(self, anew: bool = False) -> None:
         """Have a button for each mode: the built-in ones, CUSTOM and the saved ones."""
         names = [*labels.BUILTIN_MODES, "custom", *saved_modes(THEMES)]
-        if names == [*self.mode_btns]:
+        if names == [*self.mode_btns] and not anew:
             return
         while (old := self.mode_rows.get_last_child()) is not self.mode_rows.get_first_child():
             self.mode_rows.remove(old)
         self.mode_btns = {}
-        for i in range(0, len(names), MODES_A_ROW):
-            row = names[i:i + MODES_A_ROW]
-            box, btns = self.buttons([(m, mode_markup(m)) for m in row], lambda n: (run("theme", n), self.soon_ctl()))
+        for i in range(0, len(names), self.modes_a_row):
+            row = names[i:i + self.modes_a_row]
+            box, btns = self.buttons([(m, mode_markup(m)) for m in row], lambda n: (run("theme", n), self.soon_ctl()), "MODE")
             for b in btns.values():
                 b.get_child().set_ellipsize(Pango.EllipsizeMode.END)
-            for _ in range(MODES_A_ROW - len(row)):      # as wide as those above
+            for _ in range(self.modes_a_row - len(row)):      # as wide as those above
                 box.append(Gtk.Box())
             self.mode_rows.append(box)
             self.mode_btns |= btns
+        if self.fitted and not anew:                 # another row can be too much for the screen
+            size, self.fitted = self.fitted, None
+            self.fit(*size)
 
     def refresh_ctl(self) -> bool:
         st = state()
         mode = st["mode"]
         self.refresh_modes()
+        self.light(self.mode_btns, mode)
         for name, b in self.mode_btns.items():
-            b.set_css_classes(["on"] if mode == name else [])
             if b.get_child().get_label() != (text := mode_markup(name, mode)):      # its name and colour are from the palette
                 b.get_child().set_markup(text)
-        for name, b in self.fx_btns.items():
-            b.set_css_classes(["on"] if st["fx"] == name else [])
+        self.light(self.fx_btns, st["fx"])
         # From state.json, which the command writes. wall.pid can be left behind by a wallpaper that
         # was killed, and is there a second before a new one shows.
         live = st["wall_on"]
         item = self.wall_item(st)
-        kind = item["kind"]
-        for name, b in self.wall_btns.items():
-            b.set_css_classes(["on"] if (live and kind == name) or (not live and name == "off") else [])
+        self.light(self.wall_btns, item["kind"] if live else "off")
         _L, lib = self.wall_library()
         name = labels.item_name(item, lib)
         if self.wall_name.get_text() != name:
             self.wall_name.set_text(name)
-        self.wall_name.set_css_classes(["v"] if live else ["v", "dim"])        # off: the one that Super+W brings back
+        self.wall_name.set_css_classes([] if live else ["dim"])        # off: the one that Super+W brings back
         perf = st["perf"]
         # A switch keeps its new state for 2 s, or until state.json has it.
         if perf != self.perf.get_active() and time.monotonic() - self.perf_touched > 2.0:

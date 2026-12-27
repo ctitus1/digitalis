@@ -75,4 +75,8 @@ After adding one, run `python3 tools/docs write`, which fills the list.
 | [0032 The wallpaper draws past GTK, in step with the screen](0032-drawing-past-gtk.md) | A frame of the wallpaper goes straight into its window's buffer, at the screen's own size, and starts at the same place between two refreshes every time. GTK draws it only where it must. |
 | [0033 A password counts for one waking period](0033-passwords-and-sleep.md) | What is typed, pasted, asked or checked on the lock screen is void once the computer sleeps or is about to. |
 | [0034 libadwaita apps take the mode from GNOME's accent colour](0034-libadwaita-accent.md) | A mode reaches Files and other libadwaita apps as one of GNOME's ten accent names. Their GTK 4 user sheet computes every colour from it, so that a running app follows a mode switch. |
+| [0035 Each screen has settings of its own](0035-each-screen.md) | A screen can show a desktop of its own, the picture of any other screen, or nothing, each with its own size, scale, place and turn. |
+| [0036 Pinned windows on a screen that can go](0036-pinned-windows.md) | On every screen but the built-in one, a pinned window isn't pinned as Hyprland does it. The session's watch takes it along to each workspace. |
+| [0037 New format tables when a screen comes or goes](0037-new-format-tables.md) | Every widget ends GTK's subscription to Hyprland's dmabuf formats as it starts, and frees its hidden windows once it has many files open. |
+| [0038 Night light through Hyprland's colour matrix](0038-night-light.md) | The session's watch gives Hyprland a colour matrix for each screen, and the graphics card applies it to the finished picture. |
 <!-- /facts -->

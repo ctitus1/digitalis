@@ -29,8 +29,10 @@ void main() {
     th = th * 0.98 + 0.01;
     // Ink adds up as light does, so its share of a cell is the light there, not the lightness: shadows
     // stay dark instead of filling with dots.
-    l = pow(l, 1.7);
-    float on = step(th, l + uP_bias + musicRing(length((gl_FragCoord.xy - 0.5 * uScreen) / uScreen.y), 1.2, 0.1, 2.0, uP_react) * 0.2);
+    // INK COVERAGE bends that curve instead of adding to it. Added, it filled a dim picture's ground
+    // with dots at one end and left nothing of it at the other.
+    l = pow(l, 1.7 * exp2(-3.0 * uP_bias));
+    float on = step(th, l + musicRing(length((gl_FragCoord.xy - 0.5 * uScreen) / uScreen.y), 1.2, 0.1, 2.0, uP_react) * 0.2);
     vec3 ink = uP_ink < 0.5 ? uAcc : uFg;
     vec3 col = mix(uBg, ink, on);
     outColor = vec4(finish(col), 1.0);

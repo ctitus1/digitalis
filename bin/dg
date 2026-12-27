@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 # DIGITALIS · what ~/.local/bin/digitalis links to: runs bin/digitalis from its bytecode cache.
 # Python compiles a script at each start and caches only what it imports. lib/digitalis is imported,
 # and this does the same for bin/digitalis. It also sets argv[0], by which supervisors are known.

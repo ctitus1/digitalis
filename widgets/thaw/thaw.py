@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """digitalis-thaw: wake the GTK 4 window that a workspace switch leaves suspended.
 
 Hyprland before 0.55 tells such a window "suspended" and "not suspended" in one burst. GTK 4 adds
@@ -19,7 +19,6 @@ import ctypes
 import ctypes.util
 import os
 import signal
-import socket
 import struct
 import sys
 import time
@@ -29,8 +28,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/: common
 from common import env as _env  # noqa: E402
 from common import hypr, runfiles  # noqa: E402
+from common.wayland import Client  # noqa: E402
 
-RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))     # the Wayland socket
 RUN = _env.runtime_dir()
 TITLE = b"digitalis-thaw"           # title and class: the bar, zones and others skip it
 # WORKAROUND(hyprland<0.55, hyprwm/Hyprland#14227): older versions send several states in a burst.
@@ -240,26 +239,22 @@ class Pulse:
 
 
 # ── the pointer, given back ─────────────────────────────────────────────────
-def _msg(obj: int, op: int, payload: bytes = b"") -> bytes:
-    return struct.pack("<II", obj, (8 + len(payload)) << 16 | op) + payload
-
-
 def _fixed(v: float) -> int:
     return int(round(v * 256)) & 0xFFFFFFFF
 
 
 class Hand:
-    """A virtual pointer (zwlr_virtual_pointer_v1), spoken as plain Wayland over the socket.
+    """A virtual pointer (zwlr_virtual_pointer_v1).
 
     Made at the first use and kept: Hyprland takes a new pointer device for a move of the mouse,
     which shows a pointer that was hidden for resting. A lost connection is made again at the next
     use. Connecting blocks for up to 1 s on each read.
     """
 
-    MANAGER = b"zwlr_virtual_pointer_manager_v1"
+    MANAGER = "zwlr_virtual_pointer_manager_v1"
 
     def __init__(self) -> None:
-        self.sock: socket.socket | None = None
+        self.wl: Client | None = None
         self.said = 0.0
         self.moves = 0                               # nudges so far
 
@@ -269,50 +264,20 @@ class Hand:
             log(msg)
 
     def _open(self) -> bool:
-        if self.sock:
+        if self.wl:
             return True
-        name = os.environ.get("WAYLAND_DISPLAY", "")
-        if not name:
-            self._complain("no WAYLAND_DISPLAY: the bar can't be given the pointer back")
-            return False
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_CLOEXEC)
         try:
-            s.settimeout(1.0)
-            s.connect(name if name.startswith("/") else str(RUNTIME / name))
-            s.sendall(_msg(1, 1, struct.pack("<I", 2)) + _msg(1, 0, struct.pack("<I", 3)))   # get_registry, sync
-            buf, found, done = b"", None, False
-            while not done:
-                chunk = s.recv(65536)
-                if not chunk:
-                    raise OSError("the compositor closed the connection")
-                buf += chunk
-                while len(buf) >= 8:
-                    obj, so = struct.unpack_from("<II", buf)
-                    if len(buf) < so >> 16:
-                        break
-                    body, buf = buf[8:so >> 16], buf[so >> 16:]
-                    if obj == 2 and so & 0xFFFF == 0:                       # wl_registry.global
-                        gname, n = struct.unpack_from("<II", body)
-                        if body[8:8 + n - 1] == self.MANAGER:
-                            found = gname
-                    elif obj == 3:                                          # the sync's done
-                        done = True
-                    elif obj == 1 and so & 0xFFFF == 0:                     # wl_display.error
-                        raise OSError("protocol error")
-            if found is None:
-                s.close()
+            wl = Client()
+            if self.MANAGER not in wl.globals:
+                wl.close()
                 self._complain("Hyprland has no virtual pointers: the bar can't be given the pointer back")
                 return False
-            iface = self.MANAGER + b"\0"
-            s.sendall(_msg(2, 0, struct.pack("<II", found, len(iface)) + iface + b"\0" * (-len(iface) % 4)
-                           + struct.pack("<II", 1, 4))                      # bind it as 4
-                      + _msg(4, 0, struct.pack("<II", 0, 5)))               # create_virtual_pointer(any seat) as 5
-            s.setblocking(False)
-        except OSError as e:
-            s.close()
+            manager, self.pointer = wl.bind(self.MANAGER, 1), wl.new()
+            wl.send(manager, 0, struct.pack("<II", 0, self.pointer))                       # create_virtual_pointer, for any seat
+        except (OSError, KeyError) as e:
             self._complain(f"no virtual pointer ({e}): the bar can't be given the pointer back")
             return False
-        self.sock = s
+        self.wl = wl
         return True
 
     def nudge(self, dy: int) -> bool:
@@ -324,20 +289,16 @@ class Hand:
         if not self._open():
             return False
         try:
-            while True:
-                try:
-                    if not self.sock.recv(65536):
-                        raise OSError("closed")
-                except BlockingIOError:
-                    break
+            while self.wl.dispatch(0):
+                pass
             t = int(time.monotonic() * 1000) & 0xFFFFFFFF
-            self.sock.sendall(_msg(5, 0, struct.pack("<III", t, 0, _fixed(dy))) + _msg(5, 4)
-                              + _msg(5, 0, struct.pack("<III", t, 0, _fixed(-dy))) + _msg(5, 4))
+            self.wl.send_all((self.pointer, 0, struct.pack("<III", t, 0, _fixed(dy))), (self.pointer, 4),
+                             (self.pointer, 0, struct.pack("<III", t, 0, _fixed(-dy))), (self.pointer, 4))      # motion, frame
             self.moves += 1
             return True
         except OSError:
-            self.sock.close()
-            self.sock = None
+            self.wl.close()
+            self.wl = None
             return False
 
 

@@ -1,9 +1,11 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """The overview: the windows of a workspace in a grid, above a strip with the workspaces.
 
 It starts hidden with the session. Each opening asks Hyprland what there is and takes a picture of
 every window. The first frame waits up to SHOW_WAIT for the visible ones, so that it matches the
-screen.
+screen. The layer is there before that, see-through, and has the keyboard: what is typed meanwhile
+goes to the search and not to the window behind. It comes once Hyprland has drawn the pictures: see
+take_screen().
 
 - No call to Hyprland runs on the UI thread: use ask() for dispatches in order, work() for the rest.
 - On the way to a window, release the keyboard first: Hyprland ignores a change of focus while a
@@ -40,10 +42,10 @@ gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/: common
 from common import hypr as ipc  # noqa: E402
-from common import modal  # noqa: E402
+from common import modal, motion  # noqa: E402
 from common.keep import keep  # noqa: E402
-from common import resident, words  # noqa: E402
-from common.settings import json_object, read as read_settings  # noqa: E402
+from common import find, resident, words  # noqa: E402
+from common.current import colours  # noqa: E402
 
 import cairo  # noqa: E402  (for set_input)
 gi.require_foreign("cairo")
@@ -54,23 +56,15 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "zones"))
 import place  # noqa: E402
 from capture import ABGR8888, ARGB8888, XBGR8888, XRGB8888, Capture, GpuPicture  # noqa: E402
-from cards import (CLOSE, DESK_LABEL, FADE, HOVER, LABEL, OPEN, REFLOW, STILL_AFTER, Card, Desk, Tween, arrange,  # noqa: E402
+from cards import (CLOSE, DESK_LABEL, FADE, HOVER, LABEL, OPEN, REFLOW, SCRATCH, STILL_AFTER, Card, Desk, Tween, arrange,  # noqa: E402
                    cover, in_strip, listed, moving_times, now, one_line, place_desks, stacking)
 from view import LIFT, View  # noqa: E402
 
 HOME = Path.home()
-CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
-CURRENT = CONF / "digitalis" / "current"
-STATE = CONF / "digitalis" / "state.json"
 RUN = _env.runtime_dir()                # never a guessable name in /tmp
 SOCK = RUN / "overview.sock"
 MARK = RUN / "overview"
 
-FALLBACK = {"primary": "#f17b00", "primary_fill": "#ff984f", "primary_text": "#ffb687", "on_primary": "#171514",
-            "fg": "#f0ece9",
-            "fg_dim": "#bfbbb8", "bg": "#171514", "bg_alt": "#1d1b19", "border": "#3a3736",
-            "border_strong": "#4a4745", "overlay": "#2b2827", "muted": "#868280",
-            "font": "Barlow Semi Condensed", "ui": "Inter", "mono": "JetBrainsMono Nerd Font"}
 FORMATS = {ARGB8888: Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED, XRGB8888: Gdk.MemoryFormat.B8G8R8X8,
            ABGR8888: Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED, XBGR8888: Gdk.MemoryFormat.R8G8B8X8}
 GPU_FORMATS = (0x34325241, 0x34325258, 0x34324241, 0x34324258)     # the same four as dmabufs: AR24, XR24, AB24, XB24
@@ -82,7 +76,10 @@ CLOSE_WAIT = 1.5                          # s until a window asked to close coun
 # and after a mode switch, once the apps have restyled. After a resize, one that still has the
 # wrong shape is taken again every RETRY, TRIES times in all.
 REGRAB, RETRY, TRIES = .35, .15, 3
+KEYS_WAIT = 0.04                          # s until it takes the keyboard, drawn or not
 UNSEEN = 20                               # tries, 50 ms apart, for a screen that GDK doesn't have yet
+STILL_SWITCH = 0.085                      # s that it covers a change of workspace without motion
+CARRY = 0.5                               # s that a file dragged from a program rests on a card
 PEEK = 0.22                               # s the pointer rests on a tile until the grid shows it
 DRAG_START = 8                            # px that the pointer moves before a card lifts
 DRAG_W, DRAG_H = 300, 220                 # px that a lifted card fits in; the strip stays visible
@@ -91,14 +88,14 @@ CLOSE_BOX, CLOSE_IN = 22, 8               # px: the close button, and its distan
 MOVING = .27                              # s, if Hyprland can't be asked; its slide takes 0.3
 
 # Alt with one of these keys (by keycode: the number row, S and `) sends the lit window there. With
-# Super too, the modal submap in binds.conf takes the key and posts SEND_EVENT and the target.
+# Super too, the modal submap in guard.conf takes the key and posts SEND_EVENT and the target.
 SEND_KEYS = {**{9 + n: n for n in range(1, 11)}, 39: "special:scratch", 49: "special:dropdown"}
 SEND_EVENT = b"custom>>digitalis:send:"
 
 # The hints as (key, word, rank). If they don't fit, the highest ranks are left out first.
+# The cheat sheet has the keys for the scratchpad and the drop-down.
 HINTS_GRID = (("CLICK", "GO TO", 1), ("DRAG", "MOVE OR SWAP", 2), ("ALT+1–0", "TO WORKSPACE", 5),
-              ("ALT+S", "TO SCRATCHPAD", 7), ("ALT+`", "TO DROP-DOWN", 8), ("DEL", "CLOSE WINDOW", 4),
-              ("SCROLL", "WORKSPACES", 6), ("TYPE", "SEARCH ALL", 3), ("ESC", "CLOSE", 0))
+              ("DEL", "CLOSE WINDOW", 4), ("SCROLL", "WORKSPACES", 6), ("TYPE", "SEARCH ALL", 3), ("ESC", "CLOSE", 0))
 # while a card is dragged: where it can be dropped
 HINTS_DRAG = (("WORKSPACE", "MOVE THERE", 1), ("+", "NEW WORKSPACE", 3), ("WINDOW", "SWAP", 2), ("ESC", "CANCEL", 0))
 
@@ -118,16 +115,6 @@ def tell(*cmds: str) -> str:
         return ""
 
 
-def palette() -> dict:
-    pal = json_object(CURRENT / "palette.json")
-    modes = pal.get("modes") or {}
-    mode = read_settings(STATE, mode=pal.get("mode"))["mode"]
-    m = modes.get(mode) or modes.get("orange") or {}
-    fonts = pal.get("fonts") or {}
-    return {**FALLBACK, **m, "font": fonts.get("display") or FALLBACK["font"], "ui": fonts.get("ui") or "Inter",
-            "mono": fonts.get("mono") or FALLBACK["mono"]}
-
-
 def gdk_monitor(name: str) -> Gdk.Monitor | None:
     """Return GDK's monitor for a Hyprland output name, which is also its connector, or None."""
     return next((g for g in Gdk.Display.get_default().get_monitors() if g.get_connector() == name), None)
@@ -137,7 +124,7 @@ class Overview(Gtk.Application):
     def __init__(self, show: bool):
         super().__init__(application_id=None, flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.show_at_start = show
-        self.pal = palette()
+        self.pal = colours()
         self.state = "hidden"                 # hidden | waiting | open | closing
         self.gen = 0
         self.cards: list[Card] = []
@@ -146,6 +133,7 @@ class Overview(Gtk.Application):
         self.over_close = False
         self.press: tuple | None = None
         self.filter = ""
+        self.wanted: list[str] = []           # its words, as find.fold() has them
         self.mon: dict | None = None
         self.bgt, self.labt = Tween(0.0), Tween(0.0)     # the backdrop; labels, frames and hints
         self.bg = self.lab = 0.0
@@ -156,10 +144,11 @@ class Overview(Gtk.Application):
         self.ha = 1.0
         self.typed = ""                       # the search text, kept while its line fades out
         self.hints, self.hints_was = HINTS_GRID, None
-        self.empty_txt = ""
+        self.empty_txt = "", ""              # what is so, and what to do
         self.pending: set[Card] = set()      # cards whose pictures the first frame waits for
         self.nameless: set[str] = set()       # windows without a card: no class or title yet
         self.looking: dict[str, object] = {}  # windows being asked about, by address; see look()
+        self.mons: dict[int, tuple] = {}      # each screen's place from this one, its name and workspace
         self.cur: int | None = None           # the workspace on the screen when it opened
         self.ws_names: dict[int, str] = {}    # names of the special and the named workspaces
         self.spec: int | None = None          # the special workspace visible over it
@@ -169,6 +158,9 @@ class Overview(Gtk.Application):
         self.hdesk: Desk | None = None        # the tile under the pointer
         self.dsel: Desk | None = None         # the tile that the keys are on
         self.peek_src = 0
+        self.over: Card | Desk | None = None   # what a drag of a program's own rests on
+        self.over_src = 0
+        self.rest: tuple | None = None         # where it rests, None as it comes in
         self.grid_bottom = 200.0
         self.ptr: tuple | None = None         # where the pointer is, None if not over the overview
         self.act: str | None = ""             # the window with focus at the opening; None if closed since
@@ -179,8 +171,10 @@ class Overview(Gtk.Application):
         self.drag: dict | None = None         # the lifted card: see lift()
         self.scroll_acc, self.scrolled = 0.0, 0.0
         self.held: set[int] = set()           # keys that are down: another press is a repeat
+        self.early: list[tuple] = []          # keys pressed while it waits to show: see show()
         self.want_ws = None                   # the workspace to go to while closing, or "new"
         self.close_by = 0.0                   # frame time at which a close ends in any case
+        self.handing = False                  # the view changed, and focus isn't there yet: stay mapped
         self.faded = False                    # this close follows a change of the screen: see leave()
         self.dest_ws = None                   # the workspace that the close goes to
         self.reopen = False                   # open again once this close is over
@@ -199,7 +193,10 @@ class Overview(Gtk.Application):
         self.pics_old = False                 # they show the previous mode: see fresh_pictures()
         self.mark_src = 0                     # the timer of heartbeat()
         self.layer = False
+        self.focused_mon = ""                 # the screen with focus, by Hyprland's events
+        self.on_screen: Gdk.Monitor | None = None      # the one the layer is set to
         self.moving = {}                      # s until each of Hyprland's animations is at rest
+        self.unlit = 0.0                      # how much of a window without focus is see-through
         self.still_at = 0.0                   # time.monotonic() when Hyprland's windows are at rest
         self.connect("activate", self.build)
 
@@ -220,6 +217,7 @@ class Overview(Gtk.Application):
             return
         win = Gtk.Window(application=self)
         win.add_css_class("overview")
+        win.set_title("Overview")             # for screen readers
         win.set_decorated(False)
         LayerShell.init_for_window(win)
         LayerShell.set_namespace(win, "digitalis-overview")
@@ -237,6 +235,7 @@ class Overview(Gtk.Application):
         self.win = win
 
         motion = Gtk.EventControllerMotion()
+        motion.connect("enter", lambda _c, x, y: setattr(self, "ptr", (x, y)))
         motion.connect("motion", self.on_motion)
         motion.connect("leave", lambda *_: self.on_motion(None, -1, -1))
         self.view.add_controller(motion)
@@ -248,6 +247,12 @@ class Overview(Gtk.Application):
         click.connect("drag-end", self.on_release)
         click.connect("cancel", lambda *_: self.cancel_drag())
         self.view.add_controller(click)
+        # Something dragged from a program, such as a file, goes along to where it rests.
+        carry = Gtk.DropControllerMotion()
+        carry.connect("enter", lambda *_: setattr(self, "rest", None))      # its place is 0, 0
+        carry.connect("motion", lambda _c, x, y: self.on_carried(x, y))
+        carry.connect("leave", lambda _c: self.on_carried(-1, -1))
+        self.view.add_controller(carry)
         scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
         scroll.connect("scroll", self.on_scroll)
         self.view.add_controller(scroll)
@@ -255,6 +260,12 @@ class Overview(Gtk.Application):
         keys.connect("key-pressed", self.on_key)
         keys.connect("key-released", lambda _c, _kv, code, _m: self.held.discard(code))
         win.add_controller(keys)
+        # Accents made with a dead key or Compose, and input methods. on_key() asks it for text.
+        self.im = Gtk.IMMulticontext()
+        self.im.set_client_widget(self.view)
+        self.im.connect("commit", lambda _im, text: self.add_text(text))
+        self.im.connect("preedit-changed", self.on_preedit)
+        self.composing = ""                   # what the input method shows of an unfinished character
         # Keep the list: its signals end with the object.
         self.screens = Gdk.Display.get_default().get_monitors()
         self.screens.connect("items-changed", self.screens_changed)
@@ -310,7 +321,7 @@ class Overview(Gtk.Application):
         The pictures show the windows in the previous mode. Take them again REGRAB later, once the
         apps have restyled. Not for IRIDIUM's own steps, which come several times a second.
         """
-        old, new = self.pal, palette()
+        old, new = self.pal, colours()
         # Into or out of IRIDIUM is a switch. Only from drift to drift is a step.
         switched = new.get("primary") != old.get("primary") and not (new.get("drift") and old.get("drift"))
         if switched:
@@ -372,7 +383,8 @@ class Overview(Gtk.Application):
                 # WORKAROUND(ghostty 1.4): it doesn't draw while its workspace is hidden. One that
                 # got bigger there shows its old text in a corner of the new size.
                 terminals = {a for a, c in cards.items() if c.ghostty}
-                cap.grab_many(list(cards), got, wrap=self.mapped, plain=plain, terminals=terminals)
+                cap.grab_many(list(cards), got, wrap=self.mapped, plain=plain, terminals=terminals,
+                              drawn=lambda gen=self.gen: GLib.idle_add(self.take_screen, gen))
             except Exception as e:                # noqa: BLE001  (the thread has to go on)
                 # Open a new connection next time. The cards of this batch keep their icons.
                 print("overview: capture:", repr(e), file=sys.stderr, flush=True)
@@ -444,6 +456,8 @@ class Overview(Gtk.Application):
             else:
                 c.pic.to(1.0, FADE)
             c.tex, c.flip, c.ground = tex, flip, ground
+        elif c.tex is None and not c.asked_again:
+            c.asked_again, c.redo = True, TRIES   # none in time, on a busy computer
         if c.redo:
             if tex is not None and not c.off_shape():
                 c.redo = 0
@@ -477,13 +491,24 @@ class Overview(Gtk.Application):
     # opening ----------------------------------------------------------------------
     def read_io(self, gen: int) -> None:
         """Ask Hyprland what the opening needs, for begin(). Runs on a worker."""
-        got = place.hj("clients"), place.hj("monitors"), place.hj("activewindow")
+        got = ipc.answered("clients", "monitors", "activewindow", wanted=lambda: gen == self.gen) or (None,) * 3
         GLib.idle_add(self.begin, gen, *got)
+
+    def read_screens(self, mons: list, own: dict) -> None:
+        """Note where the screens are, seen from the overview's `own`, and what is on each."""
+        self.mons = {}
+        for m in mons:
+            w, h = (m["height"], m["width"]) if m.get("transform", 0) % 2 else (m["width"], m["height"])
+            s = m.get("scale") or 1
+            self.mons[m["id"]] = ((m["x"] - own["x"], m["y"] - own["y"], w / s, h / s), m["name"], (m.get("activeWorkspace") or {}).get("id"))
+            if (ws := m.get("activeWorkspace") or {}).get("id", 0) < 0:
+                self.ws_names[ws["id"]] = ws.get("name", "")
 
     def read(self, clients, mons, active) -> tuple | None:
         if not isinstance(clients, list) or not mons or not isinstance(mons, list):
             return None
         mon = next((m for m in mons if m.get("focused")), mons[0])
+        self.read_screens(mons, mon)
         self.turned = {m["id"] for m in mons if m.get("transform")}
         place.logical(mon)
         gm = mon["gm"] = gdk_monitor(mon["name"])
@@ -539,7 +564,37 @@ class Overview(Gtk.Application):
         self.reread, self.unseen = False, 0
         self.looking = {}
         self.cards, self.mon = [], None        # screens_changed() must not go by the last screen
+        self.held.clear()
+        self.early.clear()
+        self.ptr = None
+        GLib.timeout_add(int(KEYS_WAIT * 1000), self.take_screen, self.gen)
         self.work(self.read_io, self.gen)
+
+    def go_to_screen(self, gm: Gdk.Monitor | None) -> None:
+        if gm is not None and gm is not self.on_screen:
+            self.on_screen = gm
+            LayerShell.set_monitor(self.win, gm)
+
+    def take_screen(self, gen: int) -> bool:
+        """Map the layer, see-through, and take the keyboard. Only the first call of an opening does.
+
+        Not before Hyprland has drawn the pictures, if that is soon: the GPU would do them after the
+        layer's first frame, and the cards came up empty. The layer has its full size from the start.
+        Hyprland gave one of a single pixel the keys 0.1 s later.
+        """
+        if gen != self.gen or self.state != "waiting" or self.win.get_visible():
+            return False
+        if modal.refused():                    # a password prompt has come up meanwhile
+            self.leave(None)
+            return False
+        self.im.reset()
+        self.im.focus_in()
+        self.go_to_screen(gdk_monitor(self.focused_mon))
+        modal.keyboard(self.win, LayerShell.KeyboardMode.EXCLUSIVE)
+        self.win.set_visible(True)
+        self.set_input(True)                  # let_go() took the input region away
+        self.view.queue_draw()
+        return False
 
     def begin(self, gen: int, clients, mons, active) -> bool:
         """Make the cards and their grid from Hyprland's answers, and ask for the pictures."""
@@ -564,18 +619,18 @@ class Overview(Gtk.Application):
             got = None
         self.reading = False
         if got is None:
-            self.state = "hidden"
+            self.leave(None)
             return False
         cards, mon, act, cur, spec = got
         self.cards, self.mon, self.filter, self.typed = cards, mon, "", ""
         self.filt.set(0.0)
-        self.hints, self.hints_was = HINTS_GRID, None
+        self.hints_was = None
         self.hintt.set(1.0)
         self.hott.set(0.0)
         self.cur, self.spec, self.view_ws = cur, spec, cur
         self.act, self.newest, self.target, self.carry = act, None, None, None
         self.want_ws = None
-        self.desks, self.desks_out, self.hdesk, self.dsel, self.ptr = [], [], None, None, None
+        self.desks, self.desks_out, self.hdesk, self.dsel = [], [], None, None
         self.stop_peek()
         self.refresh_desks()
         for c in cards:
@@ -583,15 +638,17 @@ class Overview(Gtk.Application):
         shown = [c for c in cards if c.shown]
         arrange(shown, mon["lw"], mon["lh"], self.grid_bottom, mon["px"])
         self.empty(not shown, at_once=True)
+        self.hints = self.hints_now()
         self.sel = next((c for c in shown if c.addr == act), min(shown, key=lambda c: c.fh) if shown else None)
         self.pointer = self.over_close = False
         self.press = None
-        self.held.clear()
         self.view.warm(dict.fromkeys(c.cls for c in cards))
         self.pending = set(shown)
         if cards:
             self.jobs.put(cards)              # the visible windows first: see read()
-        LayerShell.set_monitor(self.win, mon["gm"])
+        else:
+            self.take_screen(gen)
+        self.go_to_screen(mon["gm"])           # usually there already
         if not self.pending:
             self.show()
         else:
@@ -601,20 +658,24 @@ class Overview(Gtk.Application):
     def set_filter(self, txt: str) -> None:
         """Set the search text. Its line eases in with the first letter and out with the last."""
         self.filter = txt
-        if txt:
-            self.typed = txt
-        self.filt.to(1.0 if txt else 0.0, HOVER)
+        self.wanted = find.words(txt)
+        if txt or self.composing:
+            self.typed = txt + self.composing
+        self.filt.to(1.0 if txt or self.composing else 0.0, HOVER)
         self.rehint()
+
+    def hints_now(self) -> tuple:
+        """Return the hints for what can be done now."""
+        if self.drag is not None:
+            return HINTS_DRAG
+        useful = [h for h in HINTS_GRID if h[1] in ("WORKSPACES", "SEARCH ALL", "CLOSE")] if self.empt.b else HINTS_GRID
+        if self.filter:                         # Esc clears the search first
+            return *(useful[:-1] if not self.empt.b else ()), ("ESC", "CLEAR", 0)
+        return tuple(useful)
 
     def rehint(self) -> None:
         """Show the hints for a drag, a search or the grid. New ones wait for the others to fade."""
-        if self.drag is not None:
-            want = HINTS_DRAG
-        elif self.filter:
-            # Esc clears the search first.
-            want = HINTS_GRID[:-1] + (("ESC", "CLEAR", 0),)
-        else:
-            want = HINTS_GRID
+        want = self.hints_now()
         if [h[0] for h in want] == [h[0] for h in self.hints]:
             self.hints = want                   # only the word for Esc changed: don't blink for that
         elif want != self.hints:
@@ -659,6 +720,7 @@ class Overview(Gtk.Application):
             if c.shown and not c.gone:
                 c.pos.to(c.t, OPEN, t)
                 c.alpha.to(1.0, FADE, t)
+                c.veil.to(0.0, OPEN, t)
         self.relight()
         self.mark()
         if not self.mark_src:
@@ -671,18 +733,37 @@ class Overview(Gtk.Application):
     def refresh_desks(self) -> None:
         """Update the strip: this screen's workspaces that have windows, the one on it, and the +.
 
-        Numbered ones come first, then named ones.
+        Numbered ones come first, then named ones. After the + comes the scratchpad if it holds
+        something, and then the workspaces of the other screens.
         """
         mon = self.mon
-        ids = {c.ws for c in self.cards
-               if not c.gone and not c.away and in_strip(c.ws, c.ws_name) and c.mon_id == mon["id"]}
-        if isinstance(self.cur, int) and in_strip(self.cur, self.ws_names.get(self.cur, "")):
-            ids.add(self.cur)
+        on: dict[int, set] = {m: set() for m in self.mons}
+        for c in self.cards:
+            if not c.gone and not c.away and in_strip(c.ws, c.ws_name) and c.mon_id in on:
+                on[c.mon_id].add(c.ws)
+        for m, (_place, _name, cur) in self.mons.items():
+            if isinstance(cur, int) and in_strip(cur, self.ws_names.get(cur, "")):
+                on[m].add(cur)
         old = {d.ws: d for d in self.desks_out}            # one that is shrinking away can come back
         old.update((d.ws, d) for d in self.desks)
         live = self.desks
-        self.desks = [old.get(i) or Desk(i, self.ws_names.get(i, "")) for i in sorted(ids, key=lambda i: (i < 0, abs(i)))]
-        self.desks.append(old.get(0) or Desk(0))
+
+        def group(m) -> list[Desk]:
+            other, out = m != mon["id"], []
+            for i in sorted(on[m], key=lambda i: (i < 0, abs(i))):
+                d = old.get(i) or Desk(i, self.ws_names.get(i, ""))
+                d.screen, d.on, d.first = self.mons[m][0], self.mons[m][1] if other else "", other and not out
+                out.append(d)
+            return out
+        self.desks = [*group(mon["id"]), old.get(0) or Desk(0)]
+        held = next((c for c in self.cards if c.ws_name == SCRATCH and not c.gone and not c.away), None)
+        if held is not None:
+            d = old.get(held.ws) or Desk(held.ws, SCRATCH)
+            d.screen, d.first = (self.mons.get(held.mon_id) or self.mons[mon["id"]])[0], True
+            self.desks.append(d)
+        for m in self.mons:
+            if m != mon["id"]:
+                self.desks += group(m)
         self.desks_out = [d for d in self.desks_out if d not in self.desks]
         if self.state == "open":
             for d in live:
@@ -722,9 +803,10 @@ class Overview(Gtk.Application):
         if c.gone or c.away:
             return False
         if self.filter:
-            want = self.filter.lower()
-            return (want in c.title.lower() or want in c.cls.lower()
-                    or want in (c.ws_label.lower(), c.ws_name.split(":", 1)[-1].lower()))
+            # Every word, in any order. A workspace is found by its whole name only, or "1" would find
+            # each window of 1 and 10.
+            text, places = c.text, (find.fold(c.ws_label), find.fold(c.ws_name.split(":", 1)[-1]))
+            return find.fold(self.filter.strip()) in places or all(w in text for w in self.wanted)
         if self.view_ws == self.cur:
             return c.here
         return c.ws == self.view_ws
@@ -740,6 +822,10 @@ class Overview(Gtk.Application):
         return (x + w * (1 - k) / 2, y + h * (1 - k) / 2, w * k, h * k)
 
     def show(self) -> None:
+        """Fly the cards out."""
+        if self.state != "waiting":
+            return
+        self.take_screen(self.gen)
         if self.state != "waiting":
             return
         t = now()
@@ -756,6 +842,8 @@ class Overview(Gtk.Application):
                 # It stands in for its window: fly from exactly where that is.
                 c.pos.set(tuple(c.real))
                 c.alpha.set(1.0)
+                c.veil.set(self.dimmed(c, self.act))
+                c.veil.to(0.0, OPEN, t)
                 c.pos.to(c.t, OPEN, t)
             else:
                 # It can't stand in for its window (no picture yet, or not visible): grow in place.
@@ -764,6 +852,7 @@ class Overview(Gtk.Application):
                 c.pos.to(c.t, OPEN, t)
                 c.alpha.to(1.0, FADE, t + (.05 if c.here else .03))
             c.pic.set(1.0 if c.tex is not None else 0.0)
+            c.icon_at = t + OPEN + FADE        # most pictures that are late come sooner
             c.frame(t)
         for d in self.desks:
             d.lit.set(0.0)
@@ -775,14 +864,21 @@ class Overview(Gtk.Application):
         self.bg = self.lab = 0.0
         self.state = "open"
         self.fresh_pictures()
+        self.view.speak_soon()
         self.mark()
         if not self.mark_src:
             self.mark_src = GLib.timeout_add(HEARTBEAT, self.heartbeat)
-        modal.keyboard(self.win, LayerShell.KeyboardMode.EXCLUSIVE)
-        self.win.set_visible(True)
-        self.set_input(True)                 # let_go() took the input region away
+        if any(c.tex is None for c in self.cards):
+            GLib.timeout_add(int((OPEN + FADE) * 1000) + 20, lambda: (self.view.queue_draw(), False)[1])
         self.kick()
         self.view.queue_draw()
+        early, self.early = self.early, []
+        for pressed in early:
+            self.key(*pressed)
+
+    def dimmed(self, c: Card, focused: str | None) -> float:
+        """Return how much Hyprland dims a window: only tiles without focus (rules.conf, floating-solid)."""
+        return 0.0 if c.addr == focused or c.floating or c.fs & 2 else self.unlit
 
     def mark(self) -> None:
         try:
@@ -803,7 +899,7 @@ class Overview(Gtk.Application):
 
     def kick(self) -> None:
         """Run the frame tick until everything is still. Tween.wake calls it on every change."""
-        if self.state in ("open", "closing") and not self.tick_id:
+        if self.state in ("open", "closing") and self.mon and not self.tick_id:
             self.tick_id = self.view.add_tick_callback(keep(self.on_tick))
 
     # closing ----------------------------------------------------------------------
@@ -819,10 +915,16 @@ class Overview(Gtk.Application):
             moved: It changed to another workspace, and focus should go there.
         """
         if self.state == "waiting":
+            # Nothing is drawn yet: only give the keyboard back. `faded`, as there is nothing to
+            # turn back into; an opening meanwhile comes after hide().
             self.gen += 1
-            self.state = "hidden"
-            self.reading = False
-            self.cards = []
+            self.state, self.faded, self.reading = "closing", True, False
+            self.cards, self.mon, self.target, self.want_ws = [], None, None, None
+            self.early.clear()
+            if self.win.get_visible():
+                modal.let_go(self.win, self.hide, moved=moved)
+            else:
+                self.state = "hidden"
             return
         if self.state != "open":
             return
@@ -836,10 +938,10 @@ class Overview(Gtk.Application):
         if not fade and (switch is not None or (card is not None and not card.here)):
             # Hyprland slides to the other workspace, starting about 25 ms from now. Keep the
             # backdrop over the slide, and land the cards when the windows under them come to rest.
-            land = max(CLOSE, .055 + self.moving.get("workspaces", MOVING))
+            land = STILL_SWITCH if motion.still() else max(CLOSE, .055 + self.moving.get("workspaces", MOVING))
         self.close_by = t + land + .3
-        if land > CLOSE:
-            self.bgt.to(0.0, CLOSE * .6, t + land - .03)
+        if land != CLOSE:
+            self.bgt.to(0.0, CLOSE * .6, t + land - .03, waits=True)
         else:
             self.bgt.to(0.0, CLOSE, t)
         self.labt.to(0.0, CLOSE * .45, t)
@@ -879,9 +981,10 @@ class Overview(Gtk.Application):
             c.lit.to(0.0, CLOSE * .5, t)
             if c.gone or not c.shown:
                 continue
-            if not fade and c.tex is not None and not c.covered and (c is card or (c.here if dest_here else c.ws == dest)):
+            if not fade and c.tex is not None and not c.covered and (c is card or (c.here if dest_here else c.ws == dest and c.mon_id == self.mon["id"])):
                 c.pos.to(tuple(c.real), land, t)
                 c.alpha.to(1.0, land, t)
+                c.veil.to(self.dimmed(c, self.target), land, t)
                 self.homing.append(c)
             else:
                 c.pos.to(self.shrunk(c.r, .96), CLOSE, t)
@@ -902,10 +1005,15 @@ class Overview(Gtk.Application):
         """
         if leaving:
             self.set_input(False)
-            modal.let_go(self.win, moved=moved)
+            self.handing = moved
+            modal.let_go(self.win, self.handed, moved=moved)
         else:
             modal.keyboard(self.win, LayerShell.KeyboardMode.NONE)
         self.view.queue_draw()
+
+    def handed(self) -> None:
+        self.handing = False
+        self.kick()
 
     def set_input(self, on: bool) -> None:
         surf = self.win.get_surface()
@@ -1048,12 +1156,15 @@ class Overview(Gtk.Application):
     def hide(self) -> None:
         self.state = "hidden"
         self.stop_peek()
+        self.over = None
+        self.im.focus_out()
         self.win.set_visible(False)
         modal.keyboard(self.win, LayerShell.KeyboardMode.NONE)
         self.cards = []                       # this frees the pictures
         self.sel = None
         self.drag = None
         self.desks, self.desks_out, self.hdesk, self.dsel = [], [], None, None
+        self.view.speak_soon()
         self.bg = self.lab = 0.0
         try:
             MARK.unlink()
@@ -1091,7 +1202,9 @@ class Overview(Gtk.Application):
                 c.closing = 0.0                # it stays open, perhaps with a question
                 c.dim.to(1.0, FADE)
                 moved = True
-        if self.state == "closing" and (not moved or t > self.close_by):
+        # If this unmaps before focus is on the new workspace, Hyprland goes back to the one before. On
+        # a busy GPU that focus can take seconds.
+        if self.state == "closing" and not self.handing and (not moved or t > self.close_by):
             self.hide()
             self.tick_id = 0
             return False
@@ -1149,14 +1262,16 @@ class Overview(Gtk.Application):
         """Show the sentence for an empty grid, or fade it out and keep its text meanwhile."""
         if now_empty:
             if self.filter:
-                self.empty_txt = "No window matches"
+                self.empty_txt = "No window matches", "Esc clears the search"
+            elif self.view_ws == self.cur:
+                self.empty_txt = "Nothing on this workspace", "Super+Space opens an app"
             else:
-                self.empty_txt = ("Nothing on this workspace" if self.view_ws == self.cur
-                                  else f"Workspace {self.ws_title(self.view_ws)} is empty")
+                self.empty_txt = f"Workspace {self.ws_title(self.view_ws)} is empty", ""
         if at_once:
             self.empt.set(1.0 if now_empty else 0.0)
         else:
             self.empt.to(1.0 if now_empty else 0.0, FADE)
+            self.rehint()
 
     def relight(self) -> None:
         t = now()
@@ -1167,6 +1282,7 @@ class Overview(Gtk.Application):
         for d in self.desks:
             on = d is tgt if self.drag else d is self.hdesk or d is self.dsel
             d.lit.to(1.0 if on else 0.0, HOVER, t)
+        self.view.speak_soon()
         self.view.queue_draw()
 
     # the workspaces -------------------------------------------------------------------------------
@@ -1198,6 +1314,9 @@ class Overview(Gtk.Application):
     def choose_desk(self, d: Desk) -> None:
         if d.new:
             self.leave(None, switch="new")
+        elif d.name == SCRATCH:
+            # It shows with the focus on one of its windows.
+            self.leave(min(self.desk_cards(d.ws), key=lambda c: c.fh, default=None))
         elif d.ws == self.cur:
             self.leave(None)
         else:
@@ -1312,7 +1431,7 @@ class Overview(Gtk.Application):
         self.drag = None
         self.rehint()
         if isinstance(tgt, Desk):
-            self.send(c, "empty" if tgt.new else tgt.ws, into=tgt)
+            self.send(c, "empty" if tgt.new else SCRATCH if tgt.name == SCRATCH else tgt.ws, into=tgt)
         elif isinstance(tgt, Card):
             self.swap(c, tgt)
         elif c.t is not None:
@@ -1322,19 +1441,20 @@ class Overview(Gtk.Application):
     def send_lit(self, where) -> None:
         """Send the lit window to a workspace number, "special:scratch" or "special:dropdown".
 
-        Do nothing if no window is lit, or if a tile of the strip is.
+        From one of these two, the same key brings it back to the workspace behind. Do nothing if no
+        window is lit, or if a tile of the strip is.
         """
         if self.state != "open" or self.drag is not None:
             return
         c = self.sel
         if c is not None and self.dsel is None and not c.gone and c.shown:
-            self.send(c, where)
+            self.send(c, self.cur if where == c.ws_name else where)
             self.view.queue_draw()
 
     def on_send_event(self, where) -> bool:
         """Send the lit window, for Super+Alt and a key.
 
-        The modal submap in binds.conf takes the keys, so they arrive as an event of Hyprland. Only
+        The modal submap in guard.conf takes the keys, so they arrive as an event of Hyprland. Only
         the overview listens to it: over other layers they do nothing.
         """
         self.send_lit(where)
@@ -1384,7 +1504,7 @@ class Overview(Gtk.Application):
             return
         t = now()
         if into is None:
-            into = next((d for d in self.desks if not d.new and d.ws == where), None)
+            into = next((d for d in self.desks if not d.new and where in (d.ws, d.name)), None)
         x, y, w, h = c.r
         if into is not None:
             dx, dy, dw, dh = into.r
@@ -1489,14 +1609,15 @@ class Overview(Gtk.Application):
         return False
 
     def resync_io(self, gen: int) -> None:
-        clients = place.hj("clients")
-        GLib.idle_add(self.resynced, gen, clients)
+        GLib.idle_add(self.resynced, gen, place.hj("clients"), place.hj("monitors"))
 
-    def resynced(self, gen: int, clients) -> bool:
+    def resynced(self, gen: int, clients, mons) -> bool:
         if gen != self.gen or self.state != "open" or not self.mon:
             return False
         ks = {k["address"]: k for k in clients or [] if isinstance(k, dict) and "address" in k}
         mon = self.mon
+        if isinstance(mons, list) and any(m["id"] == mon["id"] for m in mons):
+            self.read_screens(mons, mon)
         for c in self.cards:
             c.away = False
             k = ks.get(c.addr)
@@ -1697,6 +1818,8 @@ class Overview(Gtk.Application):
         """
         if self.state in ("open", "waiting") and self.mon and gdk_monitor(self.mon.get("name")) is None:
             self.leave(None, fade=True)
+        else:
+            self.resync(self.gen)              # another one: its workspaces are in the strip
 
     def moved_on(self) -> None:
         """Forget the window to focus, because something newer changed the screen since the close.
@@ -1725,10 +1848,17 @@ class Overview(Gtk.Application):
         return False
 
     def events(self) -> None:
-        self.moving = moving_times(place.hj("animations"))
+        self.read_look()
+        self.focused_mon = next((m["name"] for m in place.hj("monitors") or [] if m.get("focused")), "")
         # follow() logs what heard() can't handle and reads on, so an odd line doesn't end this
         # thread.
         ipc.follow(self.heard, name="overview: events")
+
+    def read_look(self) -> None:
+        """Ask Hyprland how long its animations take and how much it dims windows without focus."""
+        self.moving = moving_times(place.hj("animations"))
+        lit = (place.hj("getoption decoration:inactive_opacity") or {}).get("float", 1.0)
+        self.unlit = max(0.0, 1.0 - lit)
 
     def heard(self, ln: bytes) -> None:
         self.moved(ln)
@@ -1749,6 +1879,8 @@ class Overview(Gtk.Application):
             wid, _, rest = ln[17:].decode(errors="replace").partition(",")
             mon = rest.partition(",")[2]
             GLib.idle_add(self.on_special, int(wid) if wid.lstrip("-").isdigit() else None, mon)
+        elif ln.startswith(b"focusedmonv2>>"):
+            self.focused_mon = ln[14:].decode(errors="replace").rpartition(",")[0]
         elif ln.startswith(b"workspacev2>>"):
             wid, _, name = ln[13:].decode(errors="replace").partition(",")
             GLib.idle_add(self.on_workspace, int(wid), name)
@@ -1759,7 +1891,7 @@ class Overview(Gtk.Application):
         Runs on the events thread.
         """
         if ln.startswith(b"configreloaded>>"):
-            self.moving = moving_times(place.hj("animations"))
+            self.read_look()
             return
         for ev, name in STILL_AFTER.items():
             if ln.startswith(ev):
@@ -1770,9 +1902,11 @@ class Overview(Gtk.Application):
 
     # input ----------------------------------------------------------------------
     def on_motion(self, _c, x: float, y: float) -> None:
-        if self.state != "open":
+        was, self.ptr = self.ptr, (x, y) if x >= 0 else None
+        # GTK repeats where a resting pointer is after each layout. It must not take the choice from
+        # the keys: Enter in a search would go to the card that came to lie under it.
+        if self.state != "open" or (self.ptr is not None and self.ptr == was):
             return
-        self.ptr = (x, y) if x >= 0 else None
         if self.drag is not None:
             if x >= 0:
                 self.drag_to(x, y)
@@ -1804,6 +1938,44 @@ class Overview(Gtk.Application):
             self.pointer = self.over_close = False
             self.hott.set(0.0)
             self.view.queue_draw()
+
+    def on_carried(self, x: float, y: float) -> None:
+        """Go to the window or the workspace that something dragged from a program rests on.
+
+        Not before it moves: the overview came up under the pointer, on any card.
+        """
+        if self.state != "open" or self.drag is not None:
+            return
+        if x >= 0:
+            if self.rest is None:                  # it just came in
+                self.rest = (x, y)
+            if math.dist((x, y), self.rest) <= DRAG_START:
+                return
+            self.rest = (x, y)
+        if self.over_src:
+            GLib.source_remove(self.over_src)
+            self.over_src = 0
+        on = (self.desk_at(x, y) or self.card_at(x, y)) if x >= 0 else None
+        self.over = on
+        self.hdesk = on if isinstance(on, Desk) else None
+        if isinstance(on, Card):
+            self.sel, self.pointer, self.dsel = on, False, None
+        self.relight()
+        if on is not None:
+            self.over_src = GLib.timeout_add(int(CARRY * 1000), self.carried, self.rest)
+
+    def carried(self, rest: tuple) -> bool:
+        self.over_src = 0
+
+        def there(*_a) -> bool:
+            on = self.over
+            if self.state == "open" and self.rest == rest and on is not None:
+                self.choose_desk(on) if isinstance(on, Desk) else self.leave(on)
+            return False
+        # With the next frame, which brings the pointer's last moves: it may have gone on by now.
+        self.view.add_tick_callback(there)
+        self.view.queue_draw()
+        return False
 
     def on_press(self, g: Gtk.GestureDrag, x: float, y: float) -> None:
         if self.state != "open":
@@ -1856,29 +2028,43 @@ class Overview(Gtk.Application):
             self.scroll_acc = 0.0             # the end of a flick isn't a second step
         return True
 
-    def on_key(self, _c, keyval: int, code: int, mods: Gdk.ModifierType) -> bool:
-        if self.state != "open":
+    def on_key(self, ctl: Gtk.EventControllerKey, keyval: int, code: int, mods: Gdk.ModifierType) -> bool:
+        if self.state not in ("open", "waiting"):
             return False
+        repeat = code in self.held             # still down from an earlier press
+        self.held.add(code)
+        pressed = keyval, code, mods, repeat, ctl.get_current_event()
+        if self.state == "open":
+            self.key(*pressed)
+        elif keyval == Gdk.KEY_Escape:
+            self.leave(None)
+        else:
+            self.early.append(pressed)
+        return True
+
+    def key(self, keyval: int, code: int, mods: Gdk.ModifierType, repeat: bool, event: Gdk.Event) -> None:
+        if self.state != "open":
+            return                             # an early key before it closed it
         name = Gdk.keyval_name(keyval) or ""
         ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
         alt = bool(mods & Gdk.ModifierType.ALT_MASK)
-        repeat = code in self.held             # still down from an earlier press
-        self.held.add(code)
         if self.drag is not None:
             if name == "Escape":
                 self.cancel_drag()
-            return True
+            return
+        if self.composing and self.im.filter_keypress(event):
+            return                             # an unfinished character has every key
         if alt and not ctrl and not shift and code in SEND_KEYS:
             # By keycode, whatever the layout prints, and during a search too, because Alt types
             # nothing. With Super it comes as an event: on_send_event(). Once for each press: a held
             # key would go on to the card that is lit next.
             if not repeat:
                 self.send_lit(SEND_KEYS[code])
-            return True
+            return
         if name in ("Page_Up", "Prior", "Page_Down", "Next"):
             self.step_view(-1 if name in ("Page_Up", "Prior") else 1)
-            return True
+            return
         if name == "Escape":
             if self.filter:
                 self.set_filter("")
@@ -1911,14 +2097,30 @@ class Overview(Gtk.Application):
             if self.filter:
                 self.set_filter(self.filter[:-1] if not ctrl else "")
                 self.relayout()
-        else:
+        elif name in ("Home", "End", "KP_Home", "KP_End"):
+            if vis := self.visible_cards():
+                self.sel = vis[0 if name.endswith("Home") else -1]
+                self.pointer, self.dsel = False, None
+                self.relight()
+        elif not self.im.filter_keypress(event):
             ch = chr(Gdk.keyval_to_unicode(keyval)) if Gdk.keyval_to_unicode(keyval) else ""
-            if ch and ch.isprintable() and not ctrl and not (mods & Gdk.ModifierType.SUPER_MASK):
-                self.set_filter(self.filter + ch)
-                self.dsel = None
-                self.relayout()
+            if not ctrl and not (mods & Gdk.ModifierType.SUPER_MASK):
+                self.add_text(ch)
         self.view.queue_draw()
-        return True
+
+    def add_text(self, text: str) -> None:
+        """Add what was typed to the search."""
+        if self.state == "open" and text and text.isprintable() and (self.filter or not text.isspace()):
+            self.set_filter(self.filter + text)
+            self.dsel = None
+            self.relayout()
+
+    def on_preedit(self, im: Gtk.IMContext) -> None:
+        """Show an unfinished character at the end of the search: a dead key's accent, for one."""
+        self.composing = im.get_preedit_string()[0]
+        if self.state == "open":
+            self.set_filter(self.filter)
+            self.view.queue_draw()
 
     def move(self, way: str) -> None:
         if self.dsel is not None:

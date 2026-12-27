@@ -35,7 +35,7 @@ from pathlib import Path
 from OpenGL import GL
 
 import rigs
-from gl import gl_int
+from gl import compile_program, gl_int
 
 HERE = Path(__file__).resolve().parent
 HOME = Path.home()
@@ -52,7 +52,11 @@ MAX_JOINTS = 64
 
 # Attribute locations in a look's vertex shader. Only the skinning pass reads A_JNT and A_WGT.
 A_POS, A_NRM, A_COL, A_JNT, A_WGT = 0, 1, 2, 3, 4
-U_GBUF, U_GAUX, U_CUBE = 8, 9, 14
+U_GBUF, U_GAUX = 8, 9
+
+
+# what a header with a wrong value in it raises
+DAMAGED = (ValueError, TypeError, AttributeError, LookupError, OverflowError)
 
 
 def log(msg: str) -> None:
@@ -198,9 +202,8 @@ class MeshSource:
     def _map(self, path: Path) -> None:
         try:
             f = Dgmesh(path)
-        except (OSError, ValueError) as e:
-            log(f"{path.name}: {type(e).__name__}: {e}")
-            return self._fail(f"The prepared copy of {self.mid} couldn't be read. wall.log has the details.")
+        except (OSError, *DAMAGED) as e:
+            return self._unread(path, e)
         h = f.header
         if h.get("dgmesh") != DGMESH and not self._rebaked:
             # An older bake can draw several times slower. Bake it again if the model's file is
@@ -213,10 +216,19 @@ class MeshSource:
                 return self._start_bake(path, src=None if self.mid in BUILTINS else Path(src),
                                         builtin=self.mid if self.mid in BUILTINS else "", up=self.entry.get("up"))
         self.file, self.header = f, h
-        self.anims = list(h.get("skin", {}).get("anims", []))
-        self.joints = int(h.get("skin", {}).get("joints", 0))
+        try:
+            self.anims = list(h.get("skin", {}).get("anims", []))
+            self.joints = int(h.get("skin", {}).get("joints", 0))
+            self._make_rig()
+        except DAMAGED as e:
+            self.file, self.header = None, {}
+            f.close()
+            return self._unread(path, e)
         self.state = "ready"
-        self._make_rig()
+
+    def _unread(self, path: Path, e: Exception) -> None:
+        log(f"{path.name}: {type(e).__name__}: {e}")
+        self._fail(f"The prepared copy of {self.mid} couldn't be read. wall.log has the details.")
 
     def _start_bake(self, dst: Path, src: Path | None = None, builtin: str = "", up=None) -> None:
         self.state = "baking"
@@ -424,8 +436,10 @@ class MeshSource:
         v = (self.item.get("params") or {}).get("rig", {}).get("anim", "cycle") if self.anims else "off"
         return str(v)
 
-    def anim_frame(self) -> tuple[int, int, int, float, float] | None:
+    def anim_frame(self) -> tuple[int, float, int, float, float] | None:
         """Return (animation a, frame, animation b, frame, blend) for now, or None without one.
+
+        A frame is a float: the file has 30 a second, and the pose is between two of them.
 
         `cycle` plays whole loops of each for about 9 s and blends into the next over 0.4 s.
         """
@@ -454,26 +468,33 @@ class MeshSource:
             return (a0, f0, a1, f1, 1.0 - left / 0.4)
         return (a0, f0, a0, f0, 0.0)
 
-    def _frames(self, i: int, t: float) -> tuple[int, int]:
+    def _frames(self, i: int, t: float) -> tuple[int, float]:
         a = self.anims[i]
-        k = int((t % a["dur"]) * a["fps"]) % a["frames"]
-        return (i, k)
+        x = (t % a["dur"]) * a["fps"]
+        k = min(int(x), a["frames"] - 2)
+        return (i, k + min((x - k) / max(min(a["dur"] * a["fps"] - k, 1.0), 1e-3), 1.0))   # the last one is shorter
+
+    def _pose(self, i: int, x: float) -> tuple:
+        """Return the joint matrices of animation i at the frame x, between the two around it."""
+        n, k = self.joints * 12, int(x)
+        m = self.file.floats(f"anim.{i}", k, n)
+        return m if x == k else self._between(m, self.file.floats(f"anim.{i}", k + 1, n), x - k)
+
+    @staticmethod
+    def _between(m0, m1, w: float) -> tuple:
+        return tuple(x + (y - x) * w for x, y in zip(m0, m1))
 
     def joint_rows(self) -> tuple | None:
         """Return the joint matrices now, 3 rows of 4 each, in the model's normalised space."""
         if not self.joints or not self.file:
             return None
-        n = self.joints * 12
         fr = self.anim_frame()
         if fr is None:
             rest = self.header.get("skin", {}).get("rest")
             return tuple(rest) if rest else None
         a0, f0, a1, f1, w = fr
-        m0 = self.file.floats(f"anim.{a0}", f0, n)
-        if w <= 0:
-            return m0
-        m1 = self.file.floats(f"anim.{a1}", f1, n)
-        return tuple(x + (y - x) * w for x, y in zip(m0, m1))
+        m0 = self._pose(a0, f0)
+        return m0 if w <= 0 else self._between(m0, self._pose(a1, f1), w)
 
 
 # ═══════════════════════════════════════════════════════════════════════════ shaders
@@ -662,40 +683,6 @@ void main() {
 
 
 # ═══════════════════════════════════════════════════════════════════════════ GL helpers
-def _compile(header: str, vs: str, fs: str, varyings: tuple = ()) -> int:
-    """Return a linked program. Raise RuntimeError with the driver's log if it won't build."""
-    def one(src: str, kind) -> int:
-        sh = GL.glCreateShader(kind)
-        GL.glShaderSource(sh, header + src)
-        GL.glCompileShader(sh)
-        if not GL.glGetShaderiv(sh, GL.GL_COMPILE_STATUS):
-            msg = GL.glGetShaderInfoLog(sh)
-            GL.glDeleteShader(sh)
-            raise RuntimeError(msg.decode(errors="replace") if isinstance(msg, bytes) else str(msg))
-        return sh
-    v = one(vs, GL.GL_VERTEX_SHADER)
-    try:
-        f = one(fs, GL.GL_FRAGMENT_SHADER)
-    except Exception:
-        GL.glDeleteShader(v)
-        raise
-    p = GL.glCreateProgram()
-    GL.glAttachShader(p, v)
-    GL.glAttachShader(p, f)
-    if varyings:
-        arr = (ctypes.c_char_p * len(varyings))(*[s.encode() for s in varyings])
-        GL.glTransformFeedbackVaryings(p, len(varyings), ctypes.cast(arr, ctypes.POINTER(ctypes.POINTER(GL.GLchar))),
-                                       GL.GL_INTERLEAVED_ATTRIBS)
-    GL.glLinkProgram(p)
-    GL.glDeleteShader(v)
-    GL.glDeleteShader(f)
-    if not GL.glGetProgramiv(p, GL.GL_LINK_STATUS):
-        msg = GL.glGetProgramInfoLog(p)
-        GL.glDeleteProgram(p)
-        raise RuntimeError(msg.decode(errors="replace") if isinstance(msg, bytes) else str(msg))
-    return p
-
-
 class Prog:
     def __init__(self, pid: int):
         self.id = pid
@@ -846,11 +833,11 @@ class MeshGL:
     def _build(self) -> None:
         h = self.header
         try:
-            self.progs["gbuf"] = Prog(_compile(h, GBUF_VS, GBUF_FS))
-            self.progs["shade"] = Prog(_compile(h, FULL_VS, SHADE_FS))
-            self.progs["cube"] = Prog(_compile(h, CUBE_VS, CUBE_FS))
-            self.progs["skin"] = Prog(_compile(h, SKIN_VS, SKIN_FS, ("tPos", "tNrm")))
-            self.progs["shard"] = Prog(_compile(h, SHARD_VS, SKIN_FS, ("tPos", "tNrm")))
+            self.progs["gbuf"] = Prog(compile_program(h, GBUF_VS, GBUF_FS))
+            self.progs["shade"] = Prog(compile_program(h, FULL_VS, SHADE_FS))
+            self.progs["cube"] = Prog(compile_program(h, CUBE_VS, CUBE_FS))
+            self.progs["skin"] = Prog(compile_program(h, SKIN_VS, SKIN_FS, varyings=("tPos", "tNrm")))
+            self.progs["shard"] = Prog(compile_program(h, SHARD_VS, SKIN_FS, varyings=("tPos", "tNrm")))
         except Exception:
             self.close()
             raise
@@ -1425,15 +1412,18 @@ class MeshGL:
             total = f.count("edges")
             dens = float(src.param(str(src.item.get("look") or ""), "edges", 0.5))
             w, h = self.screen
-            n = self._edge_count(dens, total, max(600, int(w * h / 120)))
+            n, wire = self._edges(dens, total, max(600, int(w * h / 120)))
             if depth_on:                                # the hidden edges first, faint
                 GL.glDepthMask(GL.GL_FALSE)
                 GL.glDepthFunc(GL.GL_GREATER)
-                self._set_look_uniforms(prog, {**extra, "uHidden": 1.0})
+                self._set_look_uniforms(prog, {**extra, "uHidden": 1.0, "uWire": 1.0})
                 GL.glDrawElements(GL.GL_LINES, n * 2, GL.GL_UNSIGNED_INT, None)
                 GL.glDepthFunc(GL.GL_LEQUAL)
-            self._set_look_uniforms(prog, {**extra, "uHidden": 0.0})
+            self._set_look_uniforms(prog, {**extra, "uHidden": 0.0, "uWire": 1.0})
             GL.glDrawElements(GL.GL_LINES, n * 2, GL.GL_UNSIGNED_INT, None)
+            if wire > 0.0:
+                self._set_look_uniforms(prog, {"uWire": wire})
+                GL.glDrawElements(GL.GL_LINES, (total - n) * 2, GL.GL_UNSIGNED_INT, ctypes.c_void_p(n * 8))
             if depth_on:
                 GL.glDepthFunc(GL.GL_LESS)
                 GL.glDepthMask(GL.GL_TRUE)
@@ -1472,13 +1462,15 @@ class MeshGL:
             self._set_look_uniforms(prog, {**extra, "uRings": float(rings), "uAzimuths": float(AZIMUTHS)})
             GL.glDrawArrays(GL.GL_POINTS, 0, rings * AZIMUTHS)
 
-    def _edge_count(self, dens: float, total: int, budget: int | None = None) -> int:
-        """Return how many edges to draw, sharpest first, for `dens` from 0 to 1.
+    def _edges(self, dens: float, total: int, budget: int) -> tuple[int, float]:
+        """Return how many edges to draw, sharpest first, and how strong the others are (uWire).
 
         Up to 8,000 edges are a low-poly model's shape: from its creases over 60 degrees to all of
         them at the middle. Other models go in even ratio from those creases, or none, to all of
-        lod1 or `budget`. By angle, a smooth model would show nothing until the last fifth of the
-        slider. Beyond the budget, a scan's wireframe is a solid blot.
+        their creases over 10 degrees or `budget`. The rest is the wireframe of smooth ground. It
+        comes in as a whole over the last two fifths of the slider: a part of it would be a patch
+        on one side of the model. With more edges than `budget`, it is fainter, or it would be a
+        solid blot.
         """
         at = self.source.header.get("edges", {}).get("at", {})
         x = max(0.0, min(1.0, dens))
@@ -1486,12 +1478,11 @@ class MeshGL:
             steps = [at.get("60", 0), at.get("35", 0), total, total, total, total]
             k = x * (len(steps) - 1)
             i = min(int(k), len(steps) - 2)
-            return int(steps[i] + (steps[i + 1] - steps[i]) * (k - i))
-        hi = min(total, budget or total)
+            return int(steps[i] + (steps[i + 1] - steps[i]) * (k - i)), 0.0
+        hi = min(at.get("10", 0), budget)
         lo = min(at.get("60", 0), hi)
-        if lo <= 0:
-            return int(round((hi + 1.0) ** x - 1.0))
-        return int(round(lo * (hi / lo) ** x))
+        n = round(lo * (hi / lo) ** x) if lo else round((hi + 1.0) ** x - 1.0)
+        return n, max(0.0, x - 0.6) / 0.4 * min(1.0, budget / total)
 
     def close(self) -> None:
         self._drop_buffers()

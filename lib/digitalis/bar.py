@@ -4,6 +4,8 @@ Hyprland starts this supervisor at login, not Waybar itself. The supervisor star
 when it ends or locks up. It also restarts the session's watch, which restarts the supervisor.
 Waybar's errors go to RUN/waybar.log, and the supervisor's own to RUN/bar.log.
 
+With `digitalis bar off`, there is no Waybar but the user's own, which is never touched.
+
 Design: docs/decisions/0026-when-waybar-hangs.md
 """
 from __future__ import annotations
@@ -21,15 +23,23 @@ import time
 from pathlib import Path
 
 from .base import CONF, REPO, RUN, SELF, Fail, hw, usage
-from .proc import gone, have, notify, open_log, pids_of, running_pid, single_instance, spawn, stop_all, stop_proc
+from .proc import gone, have, notify, open_log, osd_say, pids_of, running_pid, single_instance, spawn, stop_all, stop_proc
 from .hypr import hypr_json, in_hyprland, ipc
-from .state import load_state, theme_lock
+from .state import load_state, state_change, theme_lock
 from .palette import load_palette, palette_builder
 from .own_parts import bar_extra, bar_own, bar_own_px, hold_bar
 from .looks import GTK_STOCK, gtk_tool, interface_now
 from .peek import REMAP_FLAG, REMAP_LIB
 from .kbd import kbd_present
 from .claude import claude_present
+
+from common import procs             # base has put widgets/ on sys.path
+from common.runfiles import is_bar
+
+
+def bars() -> list[int]:
+    """Return the processes of the bar, without a Waybar of the user's own."""
+    return [pid for pid in pids_of("waybar") if is_bar(pid)]
 
 
 def bar_strays() -> list[int]:
@@ -42,16 +52,10 @@ def bar_strays() -> list[int]:
     # WORKAROUND(waybar 0.15, docs/decisions/0026-when-waybar-hangs.md): Waybar ends its modules'
     # commands on a reload or a normal exit, but not when it crashes. playerctl never notices the
     # closed pipe, because GLib ignores SIGPIPE.
-    procs: dict[int, tuple[int, bool]] = {}          # pid: (parent, is a helper)
-    for p in os.listdir("/proc"):
-        if not p.isdigit():
-            continue
-        try:
-            with open(f"/proc/{p}/stat", errors="replace") as f:
-                stat = f.read()
-            with open(f"/proc/{p}/cmdline", errors="replace") as f:
-                argv = f.read().rstrip("\0").split("\0")
-        except OSError:
+    seen: dict[int, tuple[int, bool]] = {}           # pid: (parent, is a helper)
+    for p in procs.everyone():
+        stat, argv = procs.stat(p), procs.argv(p) or [""]
+        if not stat:
             continue
         name, rest = os.path.basename(argv[0]), " ".join(argv[1:])
         helper = (name == "playerctl" and "--follow" in argv
@@ -61,12 +65,12 @@ def bar_strays() -> list[int]:
                   or name == "dbus-monitor" and "StatusNotifierWatcher" in rest
                   or name in ("tail", "gnutail") and f"{RUN}/" in rest      # only the bar's files, not a user's own log
                   or name.startswith("python") and "waybar" in argv[2:3] and argv[1].endswith("/digitalis"))
-        procs[int(p)] = (int(stat[stat.rindex(")") + 2:].split()[1]), helper)
+        seen[p] = (int(stat[procs.PARENT]), helper)
     strays = []
-    for pid, (parent, helper) in procs.items():
+    for pid, (parent, helper) in seen.items():
         # up through helpers only, until init or something that isn't one
-        while helper and parent > 1 and parent in procs:
-            parent, helper = procs[parent]
+        while helper and parent > 1 and parent in seen:
+            parent, helper = seen[parent]
         if helper and parent <= 1:
             strays.append(pid)
     return strays
@@ -178,7 +182,7 @@ def standing(pid: int) -> str:
     try:
         if not re.search("futex|do_wait", Path(f"/proc/{pid}/task/{pid}/wchan").read_text()):
             return ""
-        return " ".join(Path(f"/proc/{pid}/task/{pid}/stat").read_text().rpartition(")")[2].split()[11:13])
+        return " ".join(procs.stat(f"{pid}/task/{pid}")[procs.USER:procs.SYSTEM + 1])
     except OSError:
         return ""
 
@@ -205,7 +209,8 @@ def bar_missing() -> bool:
     if not isinstance(layers, dict) or not isinstance(screens, list):
         return False
     return any(m.get("mirrorOf") in (None, "", "none") and not any(
-        x.get("namespace") == "waybar" for lv in (layers.get(m.get("name"), {}).get("levels") or {}).values() for x in lv) for m in screens)
+        x.get("namespace") == "waybar" and is_bar(x.get("pid") or 0)
+        for lv in (layers.get(m.get("name"), {}).get("levels") or {}).values() for x in lv) for m in screens)
 
 
 def end_stuck(pid: int, ended: threading.Event, stuck_s: float = STUCK_S, look_s: float = LOOK_S, step: float = 0.5) -> bool:
@@ -264,7 +269,7 @@ def end_full(pid: int, ended: threading.Event) -> bool:
     return True
 
 
-def watch_stuck(ended: threading.Event) -> None:
+def watch_screens(ended: threading.Event) -> None:
     """Run end_stuck() after each change of the screens, then end_full(). Never returns."""
     changed = threading.Event()
     threading.Thread(target=ipc.follow, args=(lambda ln: ln.startswith(SCREENS) and changed.set(), changed.set, "bar"),
@@ -272,8 +277,9 @@ def watch_stuck(ended: threading.Event) -> None:
     while True:
         changed.wait()
         changed.clear()
-        for pid in pids_of("waybar")[:1]:
-            if not end_stuck(pid, ended) and not changed.is_set():
+        for pid in bars()[:1]:
+            # Also with another change due: a screen that comes and goes every few seconds leaves the most files.
+            if not end_stuck(pid, ended):
                 end_full(pid, ended)
 
 
@@ -319,7 +325,7 @@ def bar_restart() -> None:
     """End the supervisor, then its Waybar, and start both again without waiting for them."""
     write_bar()
     stop_all("bar")
-    for pid in pids_of("waybar"):
+    for pid in bars():
         stop_proc(pid)
     spawn(sys.executable, SELF, "bar")
 
@@ -327,12 +333,19 @@ def bar_restart() -> None:
 def cmd_bar(args: list[str]) -> None:
     """Handle `digitalis bar`: keep Waybar running, until it ends 5 times within 10 s of a start.
 
-    A Waybar that is already running is adopted: the first round waits for it to exit.
+    A Waybar that is already running is adopted: the first round waits for it to exit. While the bar
+    is off, the supervisor runs all the same, because it starts the session's watch again.
     """
-    if args not in ([], ["restart"]):
+    if args not in ([], ["restart"], ["on"], ["off"]):
         usage("bar")
-    if not have("waybar"):
+    if args != ["off"] and not have("waybar"):
         raise Fail("waybar isn't installed, and it's what draws the bar.\n  sudo apt install waybar")
+    if args == ["restart"] and not load_state(sure=True)["bar"]:
+        raise Fail("The bar is off.\n  digitalis bar on")
+    if args and args != ["restart"]:
+        with state_change() as st:
+            st["bar"] = args == ["on"]
+        print(args[0])
     if args:
         return bar_restart()
     # Wait, because starting() in the watch or the doctor holds the lock for a moment.
@@ -342,6 +355,8 @@ def cmd_bar(args: list[str]) -> None:
     if not os.isatty(2):
         with contextlib.suppress(OSError), open_log(RUN / "bar.log") as log:
             os.dup2(log.fileno(), 2)
+    if not load_state()["bar"]:
+        keep_watch_until(os.getpid())
     # The workspace tabs: a thread in this process follows Hyprland and writes what each tab shows,
     # and the bar's modules only follow those files (widgets/common/tabs.py).
     try:
@@ -350,11 +365,11 @@ def cmd_bar(args: list[str]) -> None:
         fonts = load_palette()["fonts"]
         if bar_own() and not (CONF / "waybar/config.jsonc").exists():
             write_bar()                          # never rendered yet, and the widths are in that file
-        tabs.watch(fonts["display"], absent_readouts, bar_extra(f"{fonts['ui']} 13px"), bar_own_px())
+        tabs.watch(fonts["display"], absent_readouts, bar_extra(f"{fonts['ui']} 13px"), bar_own_px(), osd_say)
     except Exception as e:  # noqa: BLE001 - a bar without tabs is still a bar
         print(f"digitalis: The bar's workspace tabs didn't start.\n  {e}", file=sys.stderr)
     ended = threading.Event()
-    threading.Thread(target=watch_stuck, args=(ended,), daemon=True, name="stuck").start()
+    threading.Thread(target=watch_screens, args=(ended,), daemon=True, name="stuck").start()
     quick = 0
     while True:
         t0 = time.monotonic()
@@ -363,7 +378,7 @@ def cmd_bar(args: list[str]) -> None:
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 pass
-        running = pids_of("waybar")
+        running = bars()
         if running:
             keep_watch_until(running[0])
         else:

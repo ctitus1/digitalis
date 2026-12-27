@@ -63,7 +63,7 @@ In a terminal, join the names with a plus: `digitalis kbd flow+music`. [All comm
 
 ## Set the brightness and speed
 
-**BRIGHTNESS** is a share of what the keyboard itself allows, and **FN+F8 SETS THE CEILING**. So the same setting can look brighter or darker than
+**BRIGHTNESS** is a share of what the keyboard itself allows, and **Fn+F8** sets that maximum. So the same setting can look brighter or darker than
 yesterday. If the keys are dark at 100%, press `Fn+F8`. The firmware handles that key without telling Linux, which is why the slider doesn't move.
 
 **SPEED** goes from a quarter of normal at 0 to four times at 100. It's there when a lit layer moves.

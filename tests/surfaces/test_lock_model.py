@@ -31,6 +31,7 @@ import lock  # noqa: E402
 
 DEPTH = int(sys.argv[1]) if len(sys.argv) > 1 else 8
 lock.log = lambda *_a: None
+lock.no_password = lambda: False                      # an empty field asks nothing
 lock.PAM_LIMIT_S = 31                                 # 1 s more than its first silence: few steps reach it
 
 

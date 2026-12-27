@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Turn a 3D model file into a .dgmesh for the wallpaper, once, outside the wallpaper's process.
 
   python3 -I meshbake.py SRC DST [--up auto|y|-y|z|-z|x] [--max-tris N] [--samples N]
@@ -59,6 +59,7 @@ FLAT_BELOW = 3_000
 CREASE = 40.0
 EDGE_STEPS = (60, 45, 35, 20, 10)
 ANIM_FPS = 30.0
+ANIM_MOST_S = 600.0      # each second is ANIM_FPS matrices for each joint
 MAX_JOINTS = 64
 
 
@@ -282,6 +283,13 @@ def read_ply(data: bytes) -> Mesh:
     return m
 
 
+def _corners(n) -> int:
+    """Return the length of a PLY's list. Below zero, a reader would go back in the file, and never end."""
+    if (n := int(n)) < 0:
+        raise BakeError("A face in this PLY has fewer than no corners.")
+    return n
+
+
 def _ply_ascii_faces(e, rows) -> np.ndarray:
     li = [i for i, p in enumerate(e["props"]) if p[1] == "list" and p[0] in ("vertex_indices", "vertex_index")]
     if not li:
@@ -296,7 +304,7 @@ def _ply_ascii_faces(e, rows) -> np.ndarray:
         # Mixed polygons.
         flat, counts, i = [], [], 0
         while i < arr.size:
-            n = int(arr[i])
+            n = _corners(arr[i])
             counts.append(n)
             flat.extend(arr[i + 1:i + 1 + n].tolist())
             i += 1 + n
@@ -307,7 +315,7 @@ def _ply_ascii_faces(e, rows) -> np.ndarray:
         k = 0
         for j, prop in enumerate(e["props"]):
             if prop[1] == "list":
-                n = int(p[k])
+                n = _corners(p[k])
                 if j == li[0]:
                     counts.append(n)
                     flat.extend(int(x) for x in p[k + 1:k + 1 + n])
@@ -339,7 +347,7 @@ def _ply_binary_lists(e, body: bytes, off: int, end_ch: str):
             ct = np.dtype(end_ch + t)
             if off + ct.itemsize > len(body):
                 raise BakeError("This PLY ends early, in the middle of its faces.")
-            n = int(np.frombuffer(body, ct, 1, off)[0])
+            n = _corners(np.frombuffer(body, ct, 1, off)[0])
             off += ct.itemsize
             vt = np.dtype(end_ch + it)
             if off + vt.itemsize * n > len(body):
@@ -473,6 +481,8 @@ class Gltf:
         count = int(a.get("count", 0))
         dt = np.dtype("<" + GL_COMP[ct])
         if "bufferView" not in a:
+            if not 0 <= count <= sum(map(len, self.buffers)):       # zeros, that no byte of the file stands for
+                raise BakeError(f"This glTF asks for more numbers than it has (accessor {i}).")
             arr = np.zeros((count, n), dtype=dt)
         else:
             bv = self.j["bufferViews"][a["bufferView"]]
@@ -577,6 +587,8 @@ def read_gltf(data: bytes, src: Path) -> Mesh:
             if skinned and "JOINTS_0" in at and "WEIGHTS_0" in at:
                 J.append(g.accessor(at["JOINTS_0"], as_float=False)[:, :4])
                 W.append(g.accessor(at["WEIGHTS_0"])[:, :4])
+                if not J[-1].shape == W[-1].shape == (nv, 4):
+                    raise BakeError("This glTF's skeleton doesn't fit its vertices.")
             elif skin_used is not None or J:
                 skinned = False
             if not skinned:
@@ -642,6 +654,7 @@ def _gltf_skin(g: Gltf, si: int, nodes, parents, world) -> dict | None:
                 t_end = max(t_end, float(times[-1]))
         if not chans or t_end <= 0:
             continue
+        t_end = min(t_end, ANIM_MOST_S)
         frames = max(2, int(math.ceil(t_end * ANIM_FPS)) + 1)
         mats = np.empty((frames, len(joints), 4, 4))
         for f in range(frames):
@@ -1172,6 +1185,9 @@ def bake_mesh(mesh: Mesh, dst: Path, meta: dict, up: str = "y", max_tris: int = 
         if lod0_from == "clustered" or not same1:
             header["skin"]["lod1"] = False              # lod1 isn't animated
     _progress(progress, 0.95, "write")
+    # Of a skeleton with an odd number in it, or of positions near the largest that a float holds.
+    if not all(np.isfinite(a).all() for _name, a, kind, _comps in chunks if kind == "f32"):
+        raise BakeError("This model has numbers in it that are no position: not finite, or far too large.")
     header["chunks"] = write_dgmesh(dst, header, chunks)
     _progress(progress, 1.0, "done")
     return header

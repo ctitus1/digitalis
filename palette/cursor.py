@@ -12,6 +12,7 @@ and big-int adds, which is exact because each byte lane stays in 0..255 (no carr
 
   python3 palette/cursor.py build BODY EDGE LO HI     build the theme for these colours (hex), print its name
   python3 palette/cursor.py name BODY EDGE LO HI      the theme name only (Digitalis-Cursor-<hash>)
+  With `large` as a sixth word, the theme with the large pictures too (Digitalis-Cursor-<hash>-large)
 
 Themes go to ~/.icons/Digitalis-Cursor-<hash> (a cache: one per colour set, the KEEP most recently
 shown kept) and ~/.icons/Digitalis-Cursor links to the current one, for apps started later.
@@ -35,7 +36,11 @@ SRC = Path("/usr/share/icons/Bibata-Modern-Classic")
 # /usr/share/pixmaps, unless XCURSOR_PATH is set.
 ICONS = Path(os.environ.get("DIGITALIS_CURSOR_DIR", Path.home() / ".icons"))
 STABLE = "Digitalis-Cursor"
-SIZES = {16, 20, 22, 24, 28, 32, 40, 48, 56, 64}   # 24 px at scale 1 to 2.5
+SIZES = {16, 20, 22, 24, 28, 32, 40, 48, 56, 64}   # Hyprland takes 24 px times the scale rounded up: 24 and 48
+# Bibata's others, for a larger pointer. They double a theme, and the 7 ms that Hyprland takes to load it on the thread
+# that draws. So a theme has them only where they are needed, and LARGE at the end of its name.
+LARGE_SIZES = SIZES | {72, 80, 88, 96}
+LARGE = "-large"
 # Raise it when the recolouring, ALIASES or HYPR_NAMES change. It is part of the hash in the name.
 VERSION = 5
 # How many themes to keep, by when each was last shown, beside those of the built-in modes, which
@@ -61,9 +66,9 @@ def _rgb(h: str) -> tuple[int, int, int]:
     return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
 
 
-def theme_name(body: str, edge: str, lo: str, hi: str) -> str:
+def theme_name(body: str, edge: str, lo: str, hi: str, large: bool = False) -> str:
     key = f"{VERSION}:{body}:{edge}:{lo}:{hi}:{SRC}:{_src_stamp()}".encode()
-    return f"{STABLE}-{hashlib.sha1(key).hexdigest()[:8]}"
+    return f"{STABLE}-{hashlib.sha1(key).hexdigest()[:8]}{LARGE * large}"
 
 
 def _src_stamp() -> int:
@@ -215,9 +220,9 @@ def recolour_file(src: Path, rc: Recolour, sizes: set = SIZES) -> bytes:
     return head + b"".join(toc) + b"".join(body)
 
 
-def build(body: str, edge: str, lo: str, hi: str) -> str:
+def build(body: str, edge: str, lo: str, hi: str, large: bool = False) -> str:
     """Write the theme for these colours if it isn't cached. Return its name."""
-    name = theme_name(body, edge, lo, hi)
+    name = theme_name(body, edge, lo, hi, large)
     dest = ICONS / name
     if built(name):
         return name
@@ -232,7 +237,7 @@ def build(body: str, edge: str, lo: str, hi: str) -> str:
             if f.is_symlink():
                 links.append((f.name, os.readlink(f)))
             elif f.is_file():
-                (tmp / "cursors" / f.name).write_bytes(recolour_file(f, rc))
+                (tmp / "cursors" / f.name).write_bytes(recolour_file(f, rc, LARGE_SIZES if large else SIZES))
         for nm, target in [*links, *ALIASES.items()]:       # Bibata's relative links, then ALIASES
             if nm != target and "/" not in target and (tmp / "cursors" / target).exists() \
                     and not (tmp / "cursors" / nm).exists():
@@ -288,21 +293,18 @@ def for_hyprland(name: str) -> str:
 
 
 LIVE = ("left_ptr", "hand2", "xterm")       # while the hue slider moves: arrow, hand, text
-# All sizes of the full theme. Hyprland takes the size nearest to 24 px times the scale, rounded up.
-# With fewer sizes here, the cursor would shrink while the slider moves.
-LIVE_SIZES = SIZES
 
 
 _live_links: list[tuple[str, str]] | None = None
 
 
-def build_live(body: str, edge: str, lo: str, hi: str) -> str:
+def build_live(body: str, edge: str, lo: str, hi: str, large: bool = False) -> str:
     """Write the cursor for the hue slider while it moves, and return its name.
 
     It has only the arrow, hand and text shapes, which takes about 2 ms and not 300. Any other shape
     shows as the arrow. It inherits nothing: with the full theme behind it, Hyprland takes 50 ms to
     load it on its main thread, and 7 ms without. Two names take turns, because Hyprland keeps a
-    theme that it has loaded by name.
+    theme that it has loaded by name. It has the sizes of the full theme, or the pointer would shrink.
     """
     global _live_links
     mark = ICONS / f".{STABLE}-live"
@@ -310,13 +312,13 @@ def build_live(body: str, edge: str, lo: str, hi: str) -> str:
         last = mark.read_text().strip()
     except OSError:
         last = ""
-    name = f"{STABLE}-live-{'b' if last.endswith('-a') else 'a'}"
+    name = f"{STABLE}-live-{'b' if last.removesuffix(LARGE).endswith('-a') else 'a'}{LARGE * large}"
     dest = ICONS / name
     shutil.rmtree(dest, ignore_errors=True)
     (dest / "cursors").mkdir(parents=True)
     rc = Recolour(body, edge, lo, hi)
     for f in LIVE:
-        (dest / "cursors" / f).write_bytes(recolour_file(SRC / "cursors" / f, rc, LIVE_SIZES))
+        (dest / "cursors" / f).write_bytes(recolour_file(SRC / "cursors" / f, rc, LARGE_SIZES if large else SIZES))
     if _live_links is None:                         # their aliases: default, arrow, pointer, text
         _live_links = [(f.name, os.readlink(f)) for f in (SRC / "cursors").iterdir()
                        if f.is_symlink() and os.readlink(f) in LIVE]
@@ -363,18 +365,19 @@ def prune(keep: str, pinned=()) -> None:
     for d in olds[KEEP - 1:]:
         shutil.rmtree(d, ignore_errors=True)
     for d in ICONS.glob(f".{STABLE}-*.*"):
-        m = re.fullmatch(rf"\.{STABLE}-[0-9a-f]{{8}}\.(\d+)", d.name)
+        m = re.fullmatch(rf"\.{STABLE}-[0-9a-f]{{8}}(?:{LARGE})?\.(\d+)", d.name)
         if m and d.is_dir() and not d.is_symlink() and not Path(f"/proc/{m.group(1)}").exists():
             shutil.rmtree(d, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 6 or sys.argv[1] not in ("build", "name"):
+    if len(sys.argv) not in (6, 7) or sys.argv[1] not in ("build", "name") or sys.argv[6:] not in ([], ["large"]):
         sys.exit(__doc__)
+    wanted = (*sys.argv[2:6], bool(sys.argv[6:]))
     if sys.argv[1] == "name":
-        print(theme_name(*sys.argv[2:]))
+        print(theme_name(*wanted))
     else:
         if not available():
             sys.exit(f"{SRC} not found (apt install bibata-cursor-theme)")
         t0 = time.monotonic()
-        print(build(*sys.argv[2:]), f"{(time.monotonic() - t0) * 1000:.0f} ms", file=sys.stderr)
+        print(build(*wanted), f"{(time.monotonic() - t0) * 1000:.0f} ms", file=sys.stderr)

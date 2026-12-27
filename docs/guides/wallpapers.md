@@ -2,14 +2,14 @@
 
 Press `Super+Alt+W` for the wallpaper manager, and drop the file on it. When it's ready, it's your wallpaper.
 
-<img src="../images/manager.avif" alt="In the wallpaper manager, a click on a scene changes the desktop at once. Then a video of sea nettles is picked, and two effects are tried on it" width="100%">
+<img src="../images/carry.avif" alt="A video is dragged out of Files, through the overview to workspace 2, and dropped on the wallpaper manager. The desktop becomes that video, then an effect draws its outlines" width="100%">
 
 ## Add a file
 
-Drop it on the manager, or click **+ ADD** under **VIDEOS** or **MODELS**. The tile says how far it is: copying, reading, converting a video or
-preparing a model, drawing its previews. A file that you add alone is picked, and goes on the wallpaper once it's ready. It doesn't if you pick
-something else or go to another tab meanwhile. Nor does it if you add several at once, or close the manager: the import goes on without it.
-To stop it, [remove the entry](#remove-something).
+Drop it on the manager, or click **+ ADD** under **VIDEOS** or **MODELS**. If the manager is on another workspace, press `Super+Tab` while you drag,
+and rest on that workspace to go there. The tile says how far it is: copying, reading, converting a video or preparing a model, drawing its previews.
+A file that you add alone is picked, and goes on the wallpaper once it's ready. It doesn't if you pick something else or go to another tab meanwhile.
+Nor does it if you add several at once, or close the manager: the import goes on without it. To stop it, [remove the entry](#remove-something).
 
 Rest the pointer on a tile to see 12 pictures from it, and click to have it as wallpaper. Hold `P` and the manager turns transparent, so that you can
 see the wallpaper. There's nothing to save: a click is remembered at once, and so is the picture you stop at with the arrow keys.
@@ -64,7 +64,7 @@ the [system console](../reference/menus.md#system-console) change it too.
 
 ## Remove something
 
-Select it and click **REMOVE** or **DELETE**. **You have 8 seconds to take it back**, with **UNDO** at the foot or `Ctrl+Z`. After that it's final, and
+Select it and click **REMOVE** or **DELETE**, or right-click it. **You have 8 seconds to take it back**, with **UNDO** at the foot or `Ctrl+Z`. After that it's final, and
 it's final sooner if you remove a second one or close the manager. In a terminal there's no undo at all.
 
 - **A video or model**: its previews and its converted copy go. The library's copy goes only if nothing else needs it and Digitalis is sure that it's

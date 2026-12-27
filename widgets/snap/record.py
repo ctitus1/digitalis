@@ -1,6 +1,7 @@
 """Recording for the capture tool: the options in snap.json, the recorders, and the running one."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -13,10 +14,10 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from common import env as _env
+from common import env as _env, procs
 from common.labels import mmss
 from common import hw                   # reads sysfs only: no GPU wakes
-from files import CASTS, CONF, notify, notify_open, stamp, unlink, why_not
+from files import CASTS, CONF, notify, notify_open, short, stamp, unlink, why_not
 from gi.repository import GLib
 
 if TYPE_CHECKING:
@@ -28,6 +29,11 @@ REC_LOG = RUN / "snap-rec.log"
 # Allowed values in snap.json.
 CODECS = ("h264", "hevc", "av1")
 BACKENDS = ("gsr", "vaapi", "nvenc", "x264")
+SOUNDS = ("off", "computer", "microphone")
+# What each sound is called by PulseAudio, which wf-recorder asks, and by gpu-screen-recorder.
+SOURCES = {"computer": ("@DEFAULT_MONITOR@", "default_output"), "microphone": ("@DEFAULT_SOURCE@", "default_input")}
+# Bytes free on the disk below which a recording ends, while its file can still be finished.
+SPARE = 200 << 20
 NO_RECORDER = "No recorder is installed.\nsudo apt install wf-recorder adds one."
 NOTHING = "Nothing was recorded"
 # The VA-API drivers that can encode, by the kernel driver of a GPU that can drive the screens.
@@ -44,16 +50,20 @@ def lib_dirs() -> tuple[str, ...]:
 LIBDIRS = lib_dirs()
 
 
-def first_frame(video: Path) -> str:
-    """Save a video's first frame and return its path, or the name of a video icon if that fails.
+def first_frame(video: Path) -> str | None:
+    """Save a video's first frame for the notification, and return its path.
 
-    It's for the notification. Blocks for up to 5 s. ffmpeg decodes on the CPU, so no GPU wakes.
+    Without an answer from ffmpeg, return the name of a video icon. None means that the file can't be
+    played: a recorder that was killed leaves one without its index.
+    Blocks for up to 5 s. ffmpeg decodes on the CPU, so no GPU wakes.
     """
     pic = RUN / "snap-rec.png"
     try:
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(video), "-frames:v", "1", "-vf", "scale=480:480:force_original_aspect_ratio=decrease", str(pic)],
                        timeout=5, check=True, env=_env.child_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return str(pic)
+    except subprocess.CalledProcessError:
+        return None
     except (OSError, subprocess.SubprocessError):
         return "video-x-generic"
 
@@ -90,10 +100,11 @@ def options(cfg: dict) -> dict:
         fps = max(1, min(240, int(cfg.get("fps") or 60)))
     except (TypeError, ValueError):
         fps = 60
+    audio = cfg.get("audio")
     return {"gpu": cfg.get("encoder") == "gpu",
             "codec": cfg.get("codec") if cfg.get("codec") in CODECS else "h264",
             "fps": fps,
-            "audio": cfg.get("audio") in (True, 1, "true", "yes", "on"),
+            "audio": "computer" if audio in (True, "true", "yes", "on") else audio if audio in SOUNDS else "off",
             "backend": cfg.get("backend") if cfg.get("backend") in BACKENDS else None}
 
 
@@ -166,7 +177,8 @@ def backends(tools: dict, o: dict, output: str, geom, cursor: bool, out: Path) -
         o: The result of options().
         geom: The area as (x, y, w, h) in layout px, or None for the whole output.
     """
-    codec, fps, audio = o["codec"], str(o["fps"]), o["audio"]
+    codec, fps = o["codec"], str(o["fps"])
+    pulse, gsr_name = SOURCES.get(o["audio"], ("", ""))
     pref = o["backend"] or ("auto" if o["gpu"] else "cpu")
     res = []
     gsr = tools.get("gsr")
@@ -174,13 +186,13 @@ def backends(tools: dict, o: dict, output: str, geom, cursor: bool, out: Path) -
     def gsr_way(k: str, cpu: bool) -> list[str]:
         where = ["-w", "region", "-region", "{2}x{3}+{0}+{1}".format(*geom)] if geom else ["-w", output]
         return gsr + where + ["-c", "mp4", "-k", k, "-f", fps, "-q", "very_high", *(["-encoder", "cpu"] if cpu else []),
-                              "-cursor", "yes" if cursor else "no", *(["-a", "default_output"] if audio else []),
+                              "-cursor", "yes" if cursor else "no", *(["-a", gsr_name] if gsr_name else []),
                               "-o", str(out)]
     if gsr and pref in ("auto", "gsr"):
         res.append((f"gpu-screen-recorder · {codec.upper()}", gsr_way(codec, False)))
     if tools.get("wf-recorder"):
         base = ["wf-recorder", "-y", "-r", fps, *(["-g", "{0},{1} {2}x{3}".format(*geom)] if geom else ["-o", output]),
-                *(["--audio=@DEFAULT_MONITOR@"] if audio else []), "-f", str(out)]
+                *([f"--audio={pulse}"] if pulse else []), "-f", str(out)]
         va = tools.get("vaapi") if pref in ("auto", "vaapi") else None
         if va:
             res.append((f"VA-API · {codec.upper()} ({va[1]})", base + ["-c", f"{codec}_vaapi", "-d", va[0]]))
@@ -256,18 +268,6 @@ class Reaper:
                 pass
 
 
-def started(pid: int) -> str | None:
-    """Return a process's start time (field 22 of /proc/PID/stat), or None if it isn't there.
-
-    PIDs are used again. The start time tells a process from a later one with the same PID.
-    """
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-        return stat[stat.rindex(")") + 2:].split()[19]
-    except (OSError, ValueError, IndexError):
-        return None
-
-
 class Adopted:
     """A recorder that an earlier snap started and left running when it died.
 
@@ -290,7 +290,8 @@ class Recorder:
     def __init__(self, app: "Snap"):
         self.app = app
         self.proc: subprocess.Popen | Adopted | None = None
-        self.start_id = ""                    # started(), for the mark
+        self.start_id = ""                    # procs.born(), for the mark
+        self.silent = True                    # the running recorder takes no sound
         self.chain: list = []
         self.out: Path | None = None
         self.output = ""                      # the screen it records; "" for an adopted recorder
@@ -298,6 +299,8 @@ class Recorder:
         self.t0 = 0.0
         self.stopping = False
         self.pending = False                  # asked for; starts once the overlay is hidden
+        self.why = ""                         # for the notification: why it ended, if nobody stopped it
+        self.sound = "off"                    # which sound was asked for
         self.on_exit = None
 
     def active(self) -> bool:
@@ -307,25 +310,40 @@ class Recorder:
         """Start recording. A timer on the UI thread calls this once the overlay is hidden."""
         if not self.pending:
             return                            # stopped before it began
-        self.pending, self.output = False, output
+        self.pending, self.output, self.why, self.out = False, output, "", None
         o = options(settings())
+        self.sound = o["audio"]
         try:
             self.out = stamp(CASTS, "mp4")
             REC_LOG.write_text("")             # empties the log; each attempt appends to it
+            if self.disk_full():
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         except OSError as e:
             print(f"snap: starting a recording: {e!r}", file=sys.stderr, flush=True)
+            unlink(self.out)
             notify(NOTHING, why_not(e, REC_LOG.parent if e.filename == str(REC_LOG) else CASTS), urgency="critical")
             return
         self.chain = backends(self.app.tools, o, output, geom, cursor, self.out)
+        if self.sound != "off":
+            # A film without sound is better than none: no sound server runs, or no microphone is there.
+            self.chain += backends(self.app.tools, {**o, "audio": "off"}, output, geom, cursor, self.out)
         if not self.chain:
             unlink(self.out)
             notify(NOTHING, no_recorder(o), urgency="critical")
             return
         self.next()
 
+    def disk_full(self) -> bool:
+        try:
+            v = os.statvfs(self.out)
+        except (OSError, TypeError):
+            return False
+        return v.f_bavail * v.f_frsize < SPARE
+
     def next(self) -> None:
         while self.chain:
             self.label, cmd = self.chain.pop(0)
+            self.silent = not any(a == "-a" or a.startswith("--audio") for a in cmd)
             try:
                 with open(REC_LOG, "a") as log:
                     log.write(f"── {time.strftime('%H:%M:%S')} {self.label}\n{' '.join(cmd)}\n")
@@ -342,7 +360,7 @@ class Recorder:
                 proc.wait()
                 continue
             self.proc = proc
-            self.start_id = started(proc.pid) or ""
+            self.start_id = procs.born(proc.pid)
             self.t0 = time.monotonic()
             self.stopping = False
             self.app.chip_show()
@@ -353,14 +371,22 @@ class Recorder:
         unlink(self.out)
         notify(NOTHING, f"No recorder would start. {REC_LOG.name} lists what was tried.", urgency="critical")
 
-    def adopt(self, proc: Adopted, out: Path | None, label: str, t0: float, stopping: bool) -> None:
-        """Take over a recorder that an earlier snap left running. t0: its start, in epoch s."""
-        if not self._watch(proc):
-            self.app.rec_mark(None)           # it has just ended
+    def adopt(self, proc: Adopted | None, out: Path | None, label: str, t0: float, stopping: bool) -> None:
+        """Take over a recorder that an earlier snap left running, or the film of one that has ended.
+
+        t0: its start, in epoch s.
+        """
+        self.out, self.label, self.chain, self.output, self.sound = out, label, [], "", "off"
+        self.why = "" if stopping else "It ended as the capture tool had to start again."
+        self.stopping, self.t0 = False, time.monotonic() - max(0.0, time.time() - t0)
+        if proc is None or not self._watch(proc):
+            if out and out.is_file():         # it ended with its last write
+                self.t0 += max(0.0, time.time() - out.stat().st_mtime)
+                self._exited(0)
+            else:
+                self.app.rec_mark(None)
             return
-        self.proc, self.start_id, self.out, self.label = proc, proc.start, out, label
-        self.t0 = time.monotonic() - max(0.0, time.time() - t0)
-        self.stopping, self.chain, self.output = False, [], ""
+        self.proc, self.start_id = proc, proc.start
         self.app.chip_show(t0)
         print(f"snap: took over a recording left running ({label}, pid {proc.pid})", file=sys.stderr, flush=True)
         if stopping:
@@ -405,8 +431,19 @@ class Recorder:
         out, label = self.out, self.label
         size = out.stat().st_size if out and out.is_file() else 0
         if size > 2048:
-            body = f"{mmss(took)} · {size / 1e6:,.1f} MB · {label}\nClick to open it."
-            threading.Thread(target=lambda: notify_open("Recording saved", body, first_frame(out), out, "digitalis-rec"), daemon=True).start()
+            why = self.why or ("" if self.stopping else "The recorder stopped by itself.")
+            if self.silent and self.sound != "off":
+                what = "the microphone" if self.sound == "microphone" else "the computer's sound"
+                why = f"{why}\nNo sound: {what} couldn't be recorded.".strip()
+            body = f"{mmss(took)} · {size / 1e6:,.1f} MB · {label}\n{why}\nClick to open it.".replace("\n\n", "\n")
+
+            def tell() -> None:
+                pic = first_frame(out)
+                if pic is None:
+                    notify("The recording is damaged", f"{short(out.name)} wasn't finished and may not play.\n{why}".strip(), urgency="critical")
+                else:
+                    notify_open("Recording saved", body, pic, out, "digitalis-rec")
+            threading.Thread(target=tell, daemon=True).start()
         else:
             notify(NOTHING, f"The recorder left an empty file. {REC_LOG.name} has what it said.", urgency="critical")
             if out and out.is_file():
@@ -420,12 +457,19 @@ class Recorder:
         self.output = ""
         if self.proc is not None:
             print("snap: the screen being recorded has gone: the recording ends", file=sys.stderr, flush=True)
-            self.stop(gone=True)
+            self.stop("It ended as its screen was disconnected.", gone=True)
 
-    def stop(self, gone: bool = False) -> None:
+    def watch_disk(self) -> None:
+        """End the recording while its file can still be finished. Called every second."""
+        if not self.stopping and self.disk_full():
+            print("snap: the disk is nearly full: the recording ends", file=sys.stderr, flush=True)
+            self.stop("It ended because the disk is nearly full.")
+
+    def stop(self, why: str = "", gone: bool = False) -> None:
         """Ask the recorder to finish its file. Later, send SIGTERM and SIGKILL if it still runs.
 
         Args:
+            why: A sentence for the notification, if it wasn't the user who stopped it.
             gone: Its screen was unplugged. wf-recorder then finishes the file but waits for ever
                 for the next frame, so it gets 2.5 s instead of 12, even if stop() ran before.
         """
@@ -435,7 +479,7 @@ class Recorder:
             return
         if self.stopping and not gone:
             return
-        self.stopping = True
+        self.stopping, self.why = True, self.why or why
         self.app.chip_stopping()
         try:
             os.killpg(p.pid, signal.SIGINT)        # both recorders finish the MP4 on SIGINT

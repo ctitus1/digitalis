@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -25,17 +26,17 @@ sys.dont_write_bytecode = True
 loader.exec_module(dev)
 RUN = Path(os.environ["XDG_RUNTIME_DIR"]) / "digitalis"
 RUN.mkdir(parents=True, exist_ok=True)
-NAMES = ("bar", "modal", "snap", "hud", "menu", "kbd", "lock", "zones")
+NAMES = ("bar", "modal", "snap", "hud", "menu", "kbd", "lock", "zones", "clip")
 
 
-def reload(*names: str, old: tuple = (), stale: bool = False, locked: bool = False, checkout: Path = REPO, comes_back: bool = True):
+def reload(*names: str, old: tuple = (), state: dict[str, str] | None = None, stale: bool = False, locked: bool = False, checkout: Path = REPO, comes_back: bool = True):
     """Return the exit status or message, what was sent to Hyprland, and what was printed."""
-    pids = {n: 100 + i for i, n in enumerate(NAMES)} | {"zones": 0}
+    pids = {n: 100 + i for i, n in enumerate(NAMES)} | {"zones": 0} | dict.fromkeys(state or {}, 0)
     late, sent = set(old), []
 
     def doctor() -> dict:
         return {"checkout": str(checkout), "findings": [{"id": "templates", "what": "Changed.", "command": "x"}] * stale, "programs": [
-            {"name": n, "state": "running" if pids[n] else "off", "pid": pids[n], "old": n in late, "restart": f"digitalis {n} restart"} for n in NAMES]}
+            {"name": n, "state": "running" if pids[n] else (state or {}).get(n, "off"), "pid": pids[n], "old": n in late, "restart": f"digitalis {n} restart"} for n in NAMES]}
 
     def hyprctl(*args: str) -> str:
         if args == ("-j", "locked"):
@@ -84,6 +85,28 @@ def test_what_is_old() -> None:
     rc, sent, out = reload(old=("bar", "hud", "modal"))
     assert rc == 0 and sent == ["modal restart", "bar restart", "hud restart"], (rc, sent, out)
     assert "Restarted modal, bar, hud." in out
+
+
+def test_what_should_run_and_does_not() -> None:
+    """After an update from 0.3.1: the clipboard keeper is new, and `zones off` had stopped the program that now has Alt+Tab."""
+    (RUN / "rendered").touch()
+    settings = Path.home() / ".config/digitalis/state.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    mark = f"test_dev-{os.getpid()}"            # no other program may have this command line: it is ended
+    old = [subprocess.Popen([mark, "60"], executable="/usr/bin/sleep") for _ in range(2)]
+    dev.OLD_KEEPERS, was = [[mark, "60"]], dev.OLD_KEEPERS
+    try:
+        assert reload(state={"hud": "missing", "kbd": "missing"})[1] == ["hud restart"] and old[0].poll() is None
+        assert reload(state={"clip": "missing"})[:2] == (0, ["clip restart"])
+        assert [p.wait(5) for p in old] == [-15, -15], "0.3.1's way to keep the clipboard still runs"
+        for setting, sent in ((False, ["zones restart"]), (True, [])):      # on, and stopped: somebody's wish
+            settings.write_text(json.dumps({"zones": setting}))
+            assert reload(state={"zones": "stopped"})[1] == sent, setting
+    finally:
+        dev.OLD_KEEPERS = was
+        settings.unlink(missing_ok=True)
+        for p in old:
+            p.kill()
 
 
 def test_the_templates() -> None:

@@ -204,24 +204,24 @@ def test_new_looks_and_what_they_upload():
 
 
 def test_edge_density():
-    """HOLO's `edges` gives creases over 60° at 0, and every LOD1 edge or the screen's budget at 1.
+    """HOLO's `edges` gives the creases over 60° at 0, and every crease over 10° and the whole wireframe at 1.
 
-    Between them the number grows by an even ratio. A smooth model starts from none. A low-poly
-    model (at most 8,000 edges) shows its whole wireframe from the middle up.
+    Between them the number grows by an even ratio. A low-poly model (at most 8,000 edges) shows its
+    whole wireframe from the middle up.
     """
     class Src:
         header = {"edges": {"count": 104288, "at": {"60": 334, "45": 602, "35": 1077, "20": 3767, "10": 15794}}}
     g = mesh.MeshGL.__new__(mesh.MeshGL)
     g.source = Src()
-    assert g._edge_count(0.0, 104288) == 334 and g._edge_count(1.0, 104288) == 104288
-    counts = [g._edge_count(x / 10, 104288) for x in range(11)]
-    assert counts == sorted(counts) and len(set(counts)) == 11, counts      # every step adds edges
-    assert g._edge_count(1.0, 104288, 30000) == 30000 and g._edge_count(0.0, 104288, 30000) == 334
-    Src.header = {"edges": {"count": 86400, "at": {"60": 0, "45": 0, "35": 0, "20": 0, "10": 0}}}   # the knot
-    smooth = [g._edge_count(x / 10, 86400, 30000) for x in range(11)]
-    assert smooth[0] == 0 and smooth[-1] == 30000 and smooth == sorted(smooth) and smooth[3] < 100, smooth
+    steps = [g._edges(x / 10, 104288, 30000) for x in range(11)]
+    counts, wire = zip(*steps)
+    assert counts[0] == 334 and counts[-1] == 15794 and len(set(counts)) == 11 and list(counts) == sorted(counts), counts
+    assert wire[6] == 0 and wire[7] > 0 and wire[-1] == 30000 / 104288 and list(wire) == sorted(wire), wire
+    assert g._edges(1.0, 104288, 9000)[0] == 9000
+    Src.header = {"edges": {"count": 86400, "at": {"60": 0, "45": 0, "35": 0, "20": 0, "10": 0}}}   # the knot: never a part of it
+    assert [g._edges(x, 86400, 30000)[0] for x in (0.0, 0.5, 1.0)] == [0, 0, 0] and g._edges(1.0, 86400, 90000)[1] == 1
     Src.header = {"edges": {"count": 864, "at": {"60": 105, "45": 169, "35": 260, "20": 399, "10": 518}}}
-    assert g._edge_count(0.5, 864) == 864 and g._edge_count(0.0, 864) == 105
+    assert g._edges(0.5, 864, 9000) == (864, 0) and g._edges(0.0, 864, 9000) == (105, 0)
 
 
 def test_animation_frames():
@@ -242,6 +242,9 @@ def test_animation_frames():
     assert seen == {0, 1, 2}                              # `cycle` plays every animation in turn
     s.update({**s.item, "params": {"rig": {"anim": "2"}}})       # rigs.PARAMS: by number
     assert {s.anim_frame()[0] for k in range(20) if not setattr(s, "clock", k * 0.7)} == {1}
+    s.clock = 0.61                                          # the file has 30 frames a second: between two
+    a, low, high = s.joint_rows(), s.file.floats("anim.1", 18, 60), s.file.floats("anim.1", 19, 60)
+    assert low != high and all(abs(x - (p + (q - p) * 0.3)) < 1e-3 for x, p, q in zip(a, low, high))
     s.update({**s.item, "params": {"rig": {"anim": "Run"}}})     # an item may name it
     assert s.anim_frame()[0] == 2
     import rigs as _r

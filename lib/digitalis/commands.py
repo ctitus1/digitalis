@@ -11,6 +11,7 @@ from textwrap import TextWrapper, dedent
 from typing import NamedTuple
 
 from common.labels import MODES     # base puts widgets/ on sys.path
+from common.panels import BAR_PANELS
 
 CHANGES = {
     "nothing": "It only reads and prints.",
@@ -19,6 +20,9 @@ CHANGES = {
     "session": "It starts, stops or restarts a program.",
     "power": "It locks, sleeps, logs out or shuts down.",
 }
+# On their own these say what is on. Up to 0.3.1 they switched it, so somebody's older shortcut or
+# menu row can have one bare.
+SWITCH = {"fx": "fx cycle", "gaps": "gaps toggle", "perf": "perf toggle", "zones": "zones toggle"}
 
 
 class Use(NamedTuple):
@@ -107,9 +111,34 @@ USES = (
         "If you're in it, its hue stays on as the custom colour."),
     use("fx", "[off|crt|phosphor|chroma|glitch|cycle]", "Look", "state",
         "The screen effect: crt, phosphor (Bloom), chroma (Chromatic) or glitch.", """
-        On its own, or with cycle, it goes to the next one. Performance mode keeps effects off, so a
+        On its own, it says which one is on, and cycle goes to the next. Performance mode keeps effects off, so a
         choice made there waits until it ends.
         """),
+    use("night", "", "Look", "nothing",
+        "How night light is set, and whether it is on now."),
+    use("night", "on|off|toggle", "Look", "state",
+        "Night light: warmer colours on every screen.", """
+        Screenshots and the colour picker keep the true colours, and screen effects go with it. Between
+        two times, toggle turns it round until the next of them.
+        """),
+    use("night", "auto [FROM TO]", "Look", "state",
+        "Night light by itself between two times, fading in and out over a minute.",
+        "They are 20:00 and 7:00 until you give others.", example="night auto 21:30 6:30"),
+    use("night", "warmth KELVIN", "Look", "state",
+        "How warm it is, from 2500, the warmest, to 6000."),
+    use("night", "screen NAME on|off", "Look", "state",
+        "Whether a screen has night light too. Leave a TV out for films.",
+        "NAME is its port, such as HDMI-A-1, or its name."),
+    use("text", "[PERCENT|larger|smaller|default]", "Look", "state",
+        "How large text is, in Digitalis and in other programs, from 80 to 200%.", """
+        On its own it says so. It's GNOME's setting. The bar and the title bars keep theirs. To make everything
+        larger, use digitalis display scale.
+        """, example="text 125"),
+    use("pointer", "[PIXELS|larger|smaller|default]", "Look", "state",
+        "How large the pointer is, from 16. 24 is the usual size. 96 is the largest, and 48 with a screen at 125 to 200%."),
+    use("motion", "[on|off|toggle]", "Look", "state",
+        "Whether things slide and fade. Off, the wallpaper stands still too.",
+        "It's GNOME's setting, so other programs follow. Blur and shadows stay, unlike in performance mode."),
 
     # Wallpaper
     use("wall", "[on|off|toggle|cycle|restart]", "Wallpaper", "state",
@@ -158,7 +187,7 @@ USES = (
         does a file you put in a drop folder yourself. The built-in models can't be removed. rm is
         short for remove.
 
-        If a video and a model share an ID, write clip:ID or model:ID. The same goes for retry and
+        If a video and a model share an ID, write video:ID or model:ID. The same goes for retry and
         rename.
         """),
     use("wall", "scene [SCENE]", "Wallpaper", "state",
@@ -298,7 +327,7 @@ USES = (
         "Stop driving the keyboard.",
         "The keys hold the last frame."),
     use("kbd", "brightness N", "Keyboard lighting", "state",
-        "From 0 to 100% of the ceiling that Fn+F8 sets."),
+        "From 0 to 100% of the maximum that Fn+F8 sets."),
     use("kbd", "speed N", "Keyboard lighting", "state",
         "How fast the lights move, from 0 to 100.",
         "50 is normal."),
@@ -320,10 +349,10 @@ USES = (
         "Even out the tiles on this workspace (Super+=)."),
     use("zones", "[on|off|toggle]", "Windows", "state",
         "Drag zones: the places that light up while you drag a window, and the layout strip.",
-        "On its own, it switches them on or off."),
+        "On its own, it says whether they're on."),
     use("gaps", "[on|off|toggle]", "Windows", "state",
         "The space between windows.",
-        "On its own, it switches it on or off."),
+        "On its own, it says whether it's on."),
     use("close", "[ADDRESS]", "Windows", "session",
         "Ask the window in front, or the one at ADDRESS, to close.", """
         If that was the app's last one and it would stay behind in the tray, or play on unseen, it's
@@ -342,7 +371,7 @@ USES = (
     use("quick", "[PANEL]", "Panels and menus", "screen",
         "Open or close one of the bar's panels.", """
         It's the sound panel unless you name another: audio, display, network, bluetooth, power,
-        lighting for the keyboard, system, ai, media, or calendar for the time.
+        lighting for the keyboard, screens, system, ai, media, or calendar for the time.
 
         A panel that dropped because the pointer rests there stays open.
         """),
@@ -364,6 +393,17 @@ USES = (
         "The Power menu (Super+Esc)."),
     use("clip", "", "Panels and menus", "screen",
         "Clipboard history (Super+V)."),
+    use("notifications", "[ID]", "Panels and menus", "screen",
+        "Notifications: what each one offers, and the earlier ones (Super+Ctrl+N).",
+        "Picking an earlier one copies its text. ID is the number that makoctl list gives one on the screen. It ends when you've picked or closed it."),
+    use("notifications", "clear", "Panels and menus", "state",
+        "Dismiss every notification (Super+N)."),
+    use("dnd", "[on|off|toggle]", "System", "state",
+        "Do not disturb: notifications stay out of sight.",
+        "On its own, it switches it."),
+    use("dnd", "get", "System", "nothing",
+        "Whether Do not disturb is on.",
+        "It's none if no notification service answers."),
     use("llm", "", "Panels and menus", "screen",
         "Your Ollama models: chat with one, or unload it."),
     use("emoji", "", "Panels and menus", "screen",
@@ -423,9 +463,12 @@ USES = (
         """),
     use("status", "", "System", "nothing",
         "The settings and readings of the desktop, as JSON."),
+    use("version", "", "System", "nothing",
+        "Which version this is: its number, its commit and its folder.",
+        "It says so if files of Digitalis itself are edited. --version does the same."),
     use("perf", "[on|off|toggle]", "System", "state",
         "Performance mode: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still.",
-        "On its own, it switches it."),
+        "On its own, it says whether it's on."),
     use("brightness", "[get]", "System", "nothing",
         "How bright the built-in screen is, in percent.",
         "It's none on a computer without a backlight."),
@@ -435,7 +478,7 @@ USES = (
         "From 1 to 100%."),
     use("brightness", "dim [PCT]", "System", "screen",
         "Dim to 15%, or to PCT, until you touch a key or the pointer.",
-        "A screen that is darker already stays as it is."),
+        "A screen that is nearly that dark already dims to a third of what it is."),
     use("brightness", "restore", "System", "screen",
         "Bring back the brightness from before a dim."),
     use("display", "[status]", "System", "nothing",
@@ -454,11 +497,34 @@ USES = (
     use("display", "res WIDTHxHEIGHT[@HZ]|preferred|highres|highrr|default", "System", "state",
         "The second screen's resolution.", """
         preferred is the one it asks for, highres the largest, highrr the fastest. default goes back
-        to your own settings file, local.conf.
+        to your own settings file, local.conf. A screen with settings of its own keeps them: for one,
+        use digitalis display screen.
         """, example="display res 1920x1080@60"),
     use("display", "scale N|auto|default", "System", "state",
         "How large things are on the second screen, from 0.25 to 4.",
         "auto leaves it to Hyprland, default to local.conf."),
+    use("display", "screen NAME WORD [VALUE]…", "System", "state",
+        "One screen's own settings, as many as you like at once.", """
+        NAME is its port, such as HDMI-A-1, or its name in `digitalis display json`.
+
+        extend        a desktop of its own
+        mirror OTHER  the picture of any other screen
+        off           nothing
+        res, scale    as above, for this screen
+        at XxY        where its top left corner is on the desktop
+        turn 90       turned by 0, 90, 180 or 270 degrees
+
+        A screen keeps them on whichever port it's plugged in. Super+P goes back to one choice for all.
+        """, example="display screen HDMI-A-1 res 3840x2160@60 scale 1.5 at 2048x0"),
+    use("display", "open [NAME]", "System", "screen",
+        "The Screens window: arrange them, and set each one up."),
+    use("display", "json", "System", "nothing",
+        "All screens with their modes and settings, for programs."),
+    use("display", "apply [SECONDS]", "System", "state",
+        "Set several screens at once, from a line of JSON on standard input, for programs.", """
+        The line has {"KEY": SETTINGS}, both as `digitalis display json` has them. With SECONDS, it all
+        goes back unless a line that says keep follows in time.
+        """),
     use("gpus", "[igpu|both]", "System", "state",
         "Which GPUs the desktop opens at login.", """
         igpu is only the one that drives the built-in screen, and leaves the ports on the discrete
@@ -490,7 +556,8 @@ USES = (
         "Put on the pointer in the mode's colours, made first if need be.",
         "status says which one that is and whether it's made."),
     use("lock", "", "System", "power",
-        "Lock the screen (Super+L)."),
+        "Lock the screen (Super+L).",
+        "Over ssh, from cron or on a text console, it locks the desktop that runs, and ends with 1 if it couldn't."),
     use("sleep", "", "System", "power",
         "Lock the screen, then sleep.",
         "If the lock can't be confirmed, the computer stays awake and says so."),
@@ -504,6 +571,17 @@ USES = (
         "It never comes before the screen is off."),
     use("idle", "ac awake|same", "System", "state",
         "When plugged in, stay awake, which is the default, or use the same times as on battery."),
+    use("idle", "awake on|off", "System", "state",
+        "Stay awake for now: no dimming, locking or sleep by itself, on battery too.",
+        "It ends when you switch it off or log out. Locking the screen yourself still lets it sleep."),
+    use("autostart", "", "System", "nothing",
+        "The programs that start at login, and why one doesn't."),
+    use("autostart", "on|off|toggle NAME", "System", "state",
+        "Have a program start at login, or no longer.", """
+        on takes any installed app. It's the same list as in GNOME, so it counts there too.
+
+        What Digitalis does itself, such as a second applet for the network, stays out.
+        """, example="autostart on Thunderbird"),
     use("bootseq", "", "System", "screen",
         "Play the start-up check again, in this terminal."),
 
@@ -547,16 +625,22 @@ USES = (
         "Write the lock and sleep times out again and restart what keeps them."),
     use("idle", "watch", "Session maintenance", "session",
         "The session's watch: it starts again what has died, and follows the charger, the battery, the screens and your config files."),
+    use("text", "follow", "Session maintenance", "state",
+        "Give the notifications and Qt programs the text size of GNOME's setting. The panels run it when that changes."),
+    use("motion", "follow", "Session maintenance", "state",
+        "Have Hyprland do what GNOME's setting says. The panels run it when that changes."),
     use("perf", "game-start|game-end", "Session maintenance", "state",
         "Performance mode for the length of a game.",
         "It ends with the game only if the game began it."),
     use("close", "--after ADDRESS PID [CLASS [WORKSPACE]]", "Session maintenance", "session",
         "The second half of close, for a window that has been asked already: see whether its app stays behind."),
+    use("close", "--tray NAME", "Session maintenance", "session",
+        "Quit the app with that name on the session bus. It is the Quit that the bar adds to a tray icon's menu."),
     use("overview", "start|restart|stop", "Session maintenance", "session",
         "Start the overview out of sight, or stop it.",
         "After stop it stays away until you open it or log in again."),
     use("zones", "start|restart|stop", "Session maintenance", "session",
-        "Start or stop the drag zones, and leave the on or off setting alone."),
+        "Start or stop the program behind drag zones, the edges of windows and the shortcuts that move them."),
     use("quick", "start|restart|stop", "Session maintenance", "session",
         "Start the bar's panels with none open, or stop them.",
         "After stop, resting the pointer on the bar opens nothing. A click starts them again."),
@@ -577,10 +661,16 @@ USES = (
         "One that doesn't let go is stopped."),
     use("bar", "", "Session maintenance", "session",
         "Run the bar, and start it again when it stops."),
+    use("bar", "on|off", "System", "state",
+        "The bar at the top.",
+        "off is for a bar of your own. A Waybar that you start with files of its own is left alone in any case."),
     use("bar", "restart", "Session maintenance", "session",
         "Start the bar afresh, and what keeps it running."),
     use("osd", "[start|restart|stop]", "Session maintenance", "session",
         "The card that shows volume, brightness and Caps Lock changing."),
+    use("clip", "start|restart|stop", "Session maintenance", "session",
+        "What puts your copies into the history, and keeps them when their program ends.",
+        "After stop, nothing more is kept until the next login."),
     use("thaw", "[start|restart|stop]", "Session maintenance", "session",
         "A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed.",
         "There it ends by itself."),
@@ -593,7 +683,7 @@ USES = (
         "What the bar asks for its readings.", """
         Some go on printing.
 
-        mode  gpu  ollama  perf  claude  kbd  media  net  system
+        mode  gpu  ollama  perf  claude  kbd  screens  media  net  system
         transport  tray
         """),
 )
@@ -686,6 +776,35 @@ def help_lines(use: Use, cols: int = 0) -> list[str]:
 def help_of(command: str, cols: int = 0) -> str:
     """Return the help of one command: each of its forms, wherever the table has it."""
     return "\n".join(line for use in (*USES, HELP) if use.command == command for line in help_lines(use, cols))
+
+
+# What people look for -> a word that the text of a command has.
+ALSO = {"wifi": "network", "wi-fi": "network", "internet": "network", "vpn": "network", "sound": "audio", "volume": "audio", "mute": "audio",
+        "speaker": "audio", "microphone": "audio", "music": "media", "song": "media", "calendar": "clock", "shutdown": "power", "poweroff": "power",
+        "reboot": "power", "restart": "power", "logout": "power", "monitor": "screen", "temperature": "console", "caffeine": "awake",
+        "screensaver": "locks", "gpu": "gpus", "tiling": "tiles", "search": "launcher", "apps": "launcher"}
+FOUND_MAX = 8
+
+
+def about(words: list[str], cols: int = 0) -> str:
+    """Return the forms whose text has all of these words, a line of what each does under it, or ""."""
+    want = [ALSO.get(w.lower(), w.lower()) for w in words]
+    if min(map(len, want)) < 3:
+        return ""
+
+    def hits(use: Use) -> bool:
+        text = f"{use.command} {use.args} {use.summary} {use.detail}".lower()
+        return all(re.search(rf"\b{re.escape(w)}", text) for w in want)
+    found = [use for use in USES if use.group != "Session maintenance" and hits(use)]
+    found.sort(key=lambda use: want[0] not in f"{use.command} {use.args} {use.summary}".lower())
+    if not found:
+        return ""
+    titles = {p.name: p.title for p in BAR_PANELS if p.name != "power"}         # that word is a command too
+    if panel := next((w for w in want if w in titles), ""):
+        found = [use._replace(args=panel, summary=f"Open or close the panel {titles[panel]}.") if (use.command, use.args) == ("quick", "[PANEL]") else use for use in found]
+        found.sort(key=lambda use: use.args != panel)
+    lines = [line for use in found[:FOUND_MAX] for line in [*narrow(form(use, "  ", " " * 6), cols, " " * 6), *wrap(use.summary, min(PROSE + 6, cols or WIDTH), " " * 6, " " * 6)]]
+    return "\n".join([f"About {' '.join(words)}:", "", *lines, *([f"  and {len(found) - FOUND_MAX} more"] if len(found) > FOUND_MAX else [])])
 
 
 def help_all(cols: int = 0) -> str:

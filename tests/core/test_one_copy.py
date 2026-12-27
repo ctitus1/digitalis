@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from _sandbox import REPO, digitalis, run, sandbox
+from _sandbox import REPO, digitalis, patched, run, sandbox
 
 root = sandbox()
 dg = digitalis()
@@ -135,18 +135,12 @@ def test_the_watch_finds_it_again() -> None:
         later("wall")
         started, said = [], []
         names = {"service": started.append, "say": said.append, "resident_wanted": lambda _n: True, "RESIDENT_SETTLED": 0.0}
-        real = {k: getattr(dg, k) for k in names}
-        try:
-            for k, v in names.items():
-                setattr(dg, k, v)
+        with patched(**names):
             w = dg.Watch(lambda *_a: None, ac_awake=False)
             dg.keep_resident(w, "wall")
             assert not started and pid_file("wall") == str(p.pid) and len(said) == 1, (started, said)
             dg.keep_resident(w, "wall")
             assert not started and len(said) == 1
-        finally:
-            for k, v in real.items():
-                setattr(dg, k, v)
 
 
 def test_a_stop_reaches_every_copy() -> None:

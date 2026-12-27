@@ -26,6 +26,7 @@ What Digitalis can do, the key for it, and the page that says how. `Super+/` lis
 | A tile split where you drop a window | `Super+left drag` | [Arrange your windows](../guides/windows.md) |
 | Halves, thirds and quarters | **LAYOUTS**, under the bar while you drag | [The layout strip](../guides/windows.md#pick-a-layout-while-you-drag) |
 | Every window on one screen, and a search through the rest | `Super+Tab` | [Find a window](../guides/windows.md#find-a-window-and-move-it-elsewhere) |
+| A file carried from an app to a window on another workspace | `Super+Tab` while you drag it | [Overview](../reference/windows.md#overview) |
 | Several windows as tabs in one tile | `Super+Ctrl+G` | [Tab groups](../guides/windows.md#put-several-windows-in-one-tile) |
 | A terminal and a hidden workspace over everything | `` Super+` ``, `Super+S` | [Keep something at hand](../guides/find-things.md#keep-a-terminal-or-a-window-at-hand) |
 
@@ -33,18 +34,20 @@ What Digitalis can do, the key for it, and the page that says how. `Super+/` lis
 
 | What you get | With | More |
 |---|---|---|
-| Sound, network, Bluetooth, power and <!--n:panels-->10<!--/n--> panels in all | The pointer resting on the bar | [Change a setting](../guides/settings.md) |
+| Sound, network, Bluetooth, power and <!--n:panels-->11<!--/n--> panels in all | The pointer resting on the bar | [Change a setting](../guides/settings.md) |
 | The bar over a fullscreen game | `Super+Z` | [Bar and panels](../reference/panels.md#the-bar-over-a-fullscreen-window) |
-| Apps, commands and open windows from one search | `Super` | [Find an app](../guides/find-things.md) |
+| Apps, files, settings, shortcuts and sums from one search | `Super` | [Find an app](../guides/find-things.md) |
 | Processor, memory, graphics and sound on one card | `Super+D` | [System console](../reference/menus.md#system-console) |
 | How much of your Claude plan is used, and which model Ollama holds | **CLAUDE** and **LLM** on the bar | [Claude and local models](../guides/claude.md) |
-| Clipboard history, emoji | `Super+V`, `Super+.` | [Paste an older copy](../guides/find-things.md#paste-something-you-copied-earlier) |
+| Warmer colours at night, larger text, less motion | **Comfort** in the Digitalis menu | [Easier on the eyes](../guides/comfort.md) |
+| Clipboard history with pictures and entries you keep, and emoji | `Super+V`, `Super+.` | [Paste an older copy](../guides/find-things.md#paste-something-you-copied-earlier) |
 
 ## Capture, screens and games
 
 | What you get | With | More |
 |---|---|---|
-| Screenshots and recordings from a frozen picture | `Print Screen` | [Capture](../guides/capture.md) |
+| Screenshots with arrows, words and black bars, and recordings | `Print Screen` | [Capture](../guides/capture.md) |
+| Screens arranged with the mouse, each with its own scale and rotation | The screen icon on the bar | [Each screen for itself](../guides/second-screen.md#set-up-each-screen-for-itself) |
 | A second screen that remembers what you chose | `Super+P` | [Second screen](../guides/second-screen.md) |
 | Games on the fast graphics card, which sleeps the rest of the time | By itself | [Games](../guides/games.md) |
 | No blur, shadows or motion while you play | `Super+Shift+G` | [Performance mode](../guides/games.md#give-the-game-everything) |

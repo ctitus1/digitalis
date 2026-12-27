@@ -21,18 +21,28 @@ IFACE = "org.freedesktop.Notifications"
 URGENCY = {"low": 0, "normal": 1, "critical": 2}
 
 
+def pixels(pic) -> GLib.Variant:
+    """Return a GdkPixbuf as the hint `image-data`.
+
+    Make it small before: mako keeps the last 50 cards, each with its picture as it came.
+    """
+    head = (pic.get_width(), pic.get_height(), pic.get_rowstride(), pic.get_has_alpha(), pic.get_bits_per_sample(), pic.get_n_channels())
+    return GLib.Variant.new_tuple(*(GLib.Variant(kind, v) for kind, v in zip("iiibii", head, strict=True)),
+                                  GLib.Variant.new_from_bytes(GLib.VariantType("ay"), pic.read_pixel_bytes(), True))
+
+
 def ask(title: str, body: str = "", actions: tuple[tuple[str, str], ...] = (("default", ""),), *,
-        subject: str = "", icon: str = "", urgency: str = "normal", tag: str = "",
-        expire_ms: int = -1, wait: float = 3600.0) -> str | None:
+        subject: str = "", icon="", urgency: str = "normal", tag: str = "",
+        expire_ms: int = -1, wait: float = 3600.0, over=None) -> str | None:
     """Show a notification, and return the key of the action that the user picked.
 
-    None means that the card was dismissed, expired or replaced, that the server is missing or gone,
-    or that `wait` seconds passed. Then the card is closed. This blocks. Bus errors give None too.
+    None: the card went without an answer, the bus failed, or `wait` seconds passed. This blocks.
 
     Args:
         actions: Pairs of key and label. mako runs "default" on a left click.
-        subject: The heading, as for notify() in lib/digitalis/proc.py.
+        icon: Its name, the path of a picture, or a GdkPixbuf.
         expire_ms: -1 is the server's own time.
+        over: Called four times a second. Once it returns True, the card is closed.
     """
     ctx = GLib.MainContext.new()
     ctx.push_thread_default()
@@ -75,6 +85,8 @@ def ask(title: str, body: str = "", actions: tuple[tuple[str, str], ...] = (("de
         hints = {"urgency": GLib.Variant("y", URGENCY.get(urgency, 1)), "desktop-entry": GLib.Variant("s", "digitalis")}
         if tag:
             hints["x-canonical-private-synchronous"] = GLib.Variant("s", tag)
+        if not isinstance(icon, str):
+            hints["image-data"], icon = pixels(icon), ""
         flat = [s for key, label in actions for s in (key, label)]
         reply = bus.call_sync(server, PATH, IFACE, "Notify",
                               GLib.Variant("(susssasa{sv}i)", (subject or "Digitalis", 0, icon, title, body, flat, hints, expire_ms)),
@@ -83,9 +95,14 @@ def ask(title: str, body: str = "", actions: tuple[tuple[str, str], ...] = (("de
         timer = GLib.timeout_source_new(max(0, int(wait * 1000)))
         timer.set_callback(lambda *_: answer.setdefault("late", "") and False)
         timer.attach(ctx)
+        look = GLib.timeout_source_new(250)
+        look.set_callback(lambda *_: not over() or answer.setdefault("late", "") and False)
+        if over is not None:
+            look.attach(ctx)
         while not answer:
             ctx.iteration(True)
         timer.destroy()
+        look.destroy()
         # Nobody answered in time, so close a question that nothing waits for.
         if "key" not in answer:
             bus.call_sync(server, PATH, IFACE, "CloseNotification", GLib.Variant("(u)", (nid,)),

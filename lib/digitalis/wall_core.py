@@ -383,7 +383,7 @@ def wall_reel_item(word: str, lib, st: dict) -> dict:
 def wall_find_reel(word: str, reels: dict) -> str | None:
     if word in reels:
         return word
-    low = word.lower()
+    low = wall_lib().clean_name(word).lower()
     return next((k for k, r in reels.items() if r.get("name", "").lower() == low), None)
 
 

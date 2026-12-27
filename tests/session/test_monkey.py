@@ -30,7 +30,11 @@ def window() -> None:
 
 
 def tv() -> None:
-    (s.unplug if any(m["name"] == TV for m in s.json("monitors all")) else s.plug)(TV)
+    there = s.screens().get(TV)
+    if not there:
+        s.plug(TV)
+    elif not there["disabled"] and there["mirrorOf"] == "none":
+        s.unplug(TV)
 
 
 KEYS = ("super+ ", "super+Escape", "super+shift+t", "super+/", "super+m", "super+v", "super+.", "super+Tab", "super+a", "super+d", "Print",

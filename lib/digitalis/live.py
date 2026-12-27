@@ -176,9 +176,9 @@ class LiveHue:
             pids = self.procs()
             adw = self.adw_start()
             only = {src for e in entries()[0] if follows_live(e) and pids.get(e.app) for src in e.srcs}
-            # The wallpaper manager looks at its sheet each second, and draws its pictures in the
-            # same accent.
-            if (RUN / "wall-manager.pid").exists():
+            # The wallpaper manager and the Screens window look at their sheet each second, and draw
+            # their pictures in the same accent.
+            if any((RUN / f"{w}.pid").exists() for w in ("wall-manager", "screens")):
                 only.add("wall-manager.css")
             if only:
                 render_all(self.mode, quiet=True, only=only, live=True)

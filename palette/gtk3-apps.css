@@ -16,8 +16,17 @@ treeview.view:selected, treeview.view.cell:selected, iconview:selected, iconview
   background-color: @digitalis_primary_soft; background-image: none; color: @digitalis_fg; }
 flowboxchild:selected { background-color: @digitalis_primary_soft; background-image: none; color: @digitalis_fg; box-shadow: inset 0 0 0 1px @digitalis_primary; border-radius: 2px; }
 rubberband, .rubberband { background-color: alpha(@digitalis_primary, 0.15); border: 1px solid @digitalis_primary; }
+calendar.highlight { color: @digitalis_fg_dim; }                                             /* (the days' names) */
 calendar:indeterminate { color: @digitalis_muted; }                                       /* (another month's days) */
 calendar:selected { background-color: @digitalis_primary_fill; color: @digitalis_on_primary; border-radius: 2px; }
+
+/* In a window without the focus, Yaru's are all but gone. */
+label:disabled { color: @digitalis_muted; }
+
+/* Yaru's error is a dark crimson, and its other two are plain. */
+label.success { color: @digitalis_primary_text; }
+label.warning { color: @digitalis_warn; }
+label.error { color: @digitalis_error; }
 
 /* ---- buttons ---- */
 button {
@@ -27,7 +36,7 @@ button:hover { background-color: @digitalis_active; border-color: @digitalis_pri
 button:active { background-color: @digitalis_surface; border-color: @digitalis_border_strong; }
 button:checked { background-color: @digitalis_primary_soft; color: @digitalis_primary_text; border-color: @digitalis_primary_border; }
 button:disabled { background-color: @digitalis_surface; color: @digitalis_muted; border-color: @digitalis_border; }
-button:checked:disabled { background-color: @digitalis_active; }
+button:checked:disabled { background-color: @digitalis_overlay; }
 button label, button image { color: inherit; }
 button.suggested-action:not(:disabled), button.default.suggested-action:not(:disabled) { background-color: @digitalis_primary_fill; color: @digitalis_on_primary; border-color: @digitalis_primary_fill; }
 button.suggested-action:not(:disabled):hover { background-color: @digitalis_primary_hover; border-color: @digitalis_primary_hover; }
@@ -109,6 +118,7 @@ popover.background { background-color: @digitalis_overlay; color: @digitalis_fg;
 popover.background list, popover.background .view { background-color: transparent; }
 popover.background separator { background-color: @digitalis_border; }
 tooltip.background { background-color: @digitalis_surface; }
+tooltip * { color: @digitalis_fg; text-shadow: none; }
 .app-notification { background-color: @digitalis_overlay; color: @digitalis_fg; box-shadow: 0 14px 34px alpha(black, 0.5); }
 modelbutton.flat { background-color: transparent; background-image: none; border: none; border-radius: 0 2px 2px 0; transition: none; color: @digitalis_fg; }
 modelbutton.flat:hover, modelbutton.flat:selected { background-color: @digitalis_primary_soft; color: @digitalis_fg; box-shadow: inset 2px 0 @digitalis_primary; }

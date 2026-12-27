@@ -211,8 +211,10 @@ class Files:
         self.note("Importing it from there…")
         self.import_again(word, path)
 
-    def remove(self) -> None:
-        """Take the picked clip, model or playlist out of view; it can be brought back for TRASH_MS.
+    def remove(self, key: str | None = None) -> None:
+        """Take a clip, a model or a playlist out of view; it can be brought back for TRASH_MS.
+
+        It is the picked one, or the tile `key`.
 
         There is no question, because UNDO in the foot and Ctrl+Z bring it back. If it was on the
         wallpaper, the last scene comes on.
@@ -226,7 +228,7 @@ class Files:
             table, sid, name = "reels", self.reel_sel, r["name"]
             playing = labels.state_item(self.st) == {"kind": "reel", "name": sid}
         else:
-            sid = self.selected_key()
+            sid = key or self.selected_key()
             if not sid or self.tab == "scenes":
                 return
             kind = TAB_KIND[self.tab]
@@ -238,14 +240,19 @@ class Files:
             cur = labels.state_item(self.st)
             playing = cur.get("kind") == kind and cur.get("clip" if kind == "feed" else "model") == sid
         self.empty_trash()                          # only one can be brought back: delete an earlier one now
-        self.drop_timers()
+        picked = table == "reels" or sid == self.selected_key()
+        if picked:
+            self.drop_timers()
+        elif self.commit_due:                       # another tile's: that one stays
+            self.commit_now()
         f = self.win.get_focus()
-        at = next((i for i, c in enumerate(self.shown_tiles()) if c is f), None)      # the tile that the keys are on
+        # The tile that the keys are on, or that the menu was opened on.
+        at = next((i for i, c in enumerate(self.shown_tiles()) if c is f or c.get_child().key == key), None)
         self.trash = {"table": table, "id": sid, "ref": L.ref(self.lib, table, sid), "name": name,
                       "at": time.monotonic(), "timer": GLib.timeout_add(TRASH_MS, self._trash_due)}
         if table == "reels":
             self.reel_sel = None
-        else:
+        elif picked:
             self.mark(None)
             self.edit, self.edit_for = None, None
             self.unpicked = (self.tab, cur.get("clip" if kind == "feed" else "model")) if cur.get("kind") == kind else None
@@ -260,8 +267,9 @@ class Files:
             # On to the tile in its place, which isn't picked, so Delete does nothing.
             kids[min(at, len(kids) - 1)].grab_focus()
         self.offer_undo(f"Deleted the playlist {name}" if table == "reels" else f"Removed from the library: {name}")
-        self.unpreview()
-        if was is not None:                         # it was on the wallpaper: the last scene, as in the CLI
+        if picked:
+            self.unpreview()
+        if was is not None and not self.committing:     # it was on the wallpaper: the last scene, as in the CLI
             self.run_item({"kind": "scene", "scene": self.st["wall_scene"]}, was)
 
     def _trash_due(self) -> bool:
@@ -332,7 +340,13 @@ class Files:
             return True
         return False
 
-    def rename_start(self) -> None:
+    def rename_start(self, tile: str | None = None) -> None:
+        """Put a field for a new name in the title's place, for what the pane shows or for a tile."""
+        if tile is not None and self.edit_for != (self.tab, tile):
+            if self.commit_due:
+                self.commit_now()
+            self.mark(tile)                         # its pane shows, but it doesn't become the wallpaper
+            self.inspect(tile)
         if not self.edit_for or self.title_row_box is None or self.rename_back is not None:
             return
         tab, key = self.edit_for
@@ -351,30 +365,66 @@ class Files:
         ent = Gtk.Entry(text=old, hexpand=True, max_length=L.NAME_MAX)
         ent.add_css_class("wm-entry")
         ent.add_css_class("wm-title-entry")
+        ended, away = [], []                        # the name is dealt with; the keyboard went elsewhere
 
         def back() -> None:                         # the title again: Esc, or nothing changed
+            ended.append(1)
             self.rename_back = None
             if tab == "reels":
                 self.inspect_reel()
-                GLib.idle_add(lambda: (self.reel_list.grab_focus(), False)[1])
-            else:
-                self.build_settings()
-                GLib.idle_add(self.focus_grid)
-
-        def commit(*_a):
-            new = L.clean_name(ent.get_text())
-            if not new or new == old:
-                back()
+                if not away:
+                    GLib.idle_add(self.focus_grid)
                 return
-            self.rename_back = None
+            self.build_settings()
+            if away:
+                if tile is not None and not self.commit_due and not self.committing:
+                    self.sync_selection()
+            elif tile is None:
+                GLib.idle_add(self.focus_grid)
+            elif (named := self.tiles[tab].get(key)) is not None:       # the keys stay on it, the pick goes back
+                named.get_parent().grab_focus()
+                self.sync_selection()
+
+        def commit(_ent=None, wait: bool = False) -> None:
+            """Save the name. `wait` is for the window's end, after which no thread goes on."""
+            if ended:
+                return
+            new, here = L.clean_name(ent.get_text()), self.rename_back is back      # or another title shows by now
+            if not here:
+                away.append(1)
+            if not new or new == old:
+                if here and not wait:
+                    back()
+                return
+            ended.append(1)
+            if here:
+                self.rename_back = None
             if tab == "reels":
-                self.save_reel(lambda r: r.update(name=new), token=word)
-                self.inspect_reel()
+                self.save_reel(lambda r: r.update(name=new), token=word, rid=key)
+                if self.tab == "reels":
+                    self.inspect_reel()
+            elif wait:
+                self.win.set_visible(False)
+                run_dg("wall", "rename", word, new, timeout=10)
             else:
                 bg(lambda: run_dg("wall", "rename", word, new), lambda res: (
                     self.note(f"It's now called {res[1] or new}" if res[0] else res[1] or "The name didn't change.", bad=not res[0]), self.reload(first=True),
                     back() if self.edit_for == (tab, key) else None))       # not if another tile or tab is shown now
+
+        def left() -> bool:
+            """Save the name when the keyboard went to another pane, or the field went with its tab.
+
+            Not for a control in this one, which commit() would make again under the pointer.
+            """
+            f = self.win.get_focus() if self.win is not None and self.win.is_active() else None
+            if ent.get_root() is None or f is not None and not f.is_ancestor(self.side):
+                away.append(1)
+                commit()
+            return False
         ent.connect("activate", commit)
-        self.rename_back = back
+        focus = Gtk.EventControllerFocus()
+        focus.connect("leave", lambda *_: GLib.idle_add(left))
+        ent.add_controller(focus)
+        self.rename_back, self.rename_save = back, commit
         row.append(ent)
         ent.grab_focus()

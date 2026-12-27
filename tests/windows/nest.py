@@ -267,7 +267,7 @@ class Nest:
                 continue
             if s.endswith("plugins.conf") and not self.plugins:
                 continue
-            m = re.match(r"source = ~/\.config/hypr/(rules|binds)\.conf", s)
+            m = re.match(r"source = ~/\.config/hypr/(rules|binds|scripts/guard)\.conf", s)
             text += (src / f"{m[1]}.conf").read_text().splitlines() if m else \
                 [line] if not s.startswith("source") or Path(s.split("=", 1)[1].strip().replace("~", home, 1)).exists() else []
         text = "\n".join(text).replace("~/.config/hypr/scripts", str(src / "scripts"))
@@ -277,11 +277,24 @@ class Nest:
     def tail(self) -> str:
         return (self.dir / "log").read_text(errors="replace")[-600:]
 
+    def followed(self) -> bool:
+        """Return whether a program is connected to the event socket. What happens before that, it never hears of."""
+        sock = f"{self.env['HYPRLAND_INSTANCE_SIGNATURE']}/.socket2.sock"
+        return any(ln.endswith(sock) and ln.split()[5] == "03" for ln in Path("/proc/net/unix").read_text().splitlines())
+
     # ── talking to it ─────────────────────────────────────────────────────────────────────────
     def raw(self, what: str) -> str:
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(3)
-            s.connect(str(self.sig / ".socket.sock"))
+            end = time.monotonic() + 3
+            while True:
+                try:
+                    s.connect(str(self.sig / ".socket.sock"))
+                    break
+                except BlockingIOError:                      # a busy Hyprland has a full queue, as in common/hypr.py
+                    if time.monotonic() > end:
+                        raise
+                    time.sleep(0.005)
             s.sendall(what.encode())
             out = b""
             while c := s.recv(65536):

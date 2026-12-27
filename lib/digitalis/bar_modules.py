@@ -6,6 +6,7 @@ for the same one. A module with empty text is left out of the bar.
 from __future__ import annotations
 
 import contextlib
+import html
 import json
 import os
 import re
@@ -38,11 +39,11 @@ def wb_gpu() -> dict:
         return {"text": "", "class": "none"}
     state, _holders, r = reader()
     if state == "suspended":
-        return {"text": f"{wb_label('GPU')} off", "class": "sleeping"}
+        return {"text": f"{wb_label('GPU', True)} off", "class": "sleeping"}
     if state == "active" and r and None not in (r["temp"], r["util"]):
         t, u = r["temp"], r["util"]
         return {"text": f"{wb_label('GPU')} {u:.0f}%", "class": "hot" if t >= 80 else "busy", "percentage": round(u)}
-    return {"text": f"{wb_label('GPU')} {'on' if state == 'active' else '—'}", "class": "awake"}
+    return {"text": f"{wb_label('GPU', True)} {'on' if state == 'active' else '—'}", "class": "awake"}
 
 
 def wb_ollama() -> dict:
@@ -50,14 +51,14 @@ def wb_ollama() -> dict:
         return {"text": "", "class": "none"}          # not installed
     models = ollama_loaded()
     if models is None:
-        return {"text": f"{wb_label('LLM')} off", "class": "down"}
+        return {"text": f"{wb_label('LLM', True)} off", "class": "down"}
     if not models:
-        return {"text": f"{wb_label('LLM')} idle", "class": "idle"}
+        return {"text": f"{wb_label('LLM', True)} idle", "class": "idle"}
     m = models[0]
-    name = m.get("name", "?").split(":")[0].split("/")[-1]
+    name = str(m.get("name", "?")).split(":")[0].split("/")[-1]
     if len(name) > 10:                          # for example Qwen3.6-35B-A3B becomes Qwen3.6
         name = name[:11].rsplit("-", 1)[0] if "-" in name[1:11] else name[:10]
-    return {"text": f"{wb_label('LLM')} {name}", "class": "loaded", "model": name}
+    return {"text": f"{wb_label('LLM')} {html.escape(name, quote=False)}", "class": "loaded", "model": name}
 
 
 def wb_ollama_stream() -> None:
@@ -74,7 +75,7 @@ def wb_ollama_stream() -> None:
                 due = time.monotonic() + (30 if out.get("class") != "none" else 120)
         except Exception as e:  # noqa: BLE001
             print(f"waybar ollama: {e!r}", file=sys.stderr, flush=True)
-            out, due = {"text": f"{wb_label('LLM')} \u2007—", "class": "down"}, time.monotonic() + 30
+            out, due = {"text": f"{wb_label('LLM', True)} \u2007—", "class": "down"}, time.monotonic() + 30
         show = {"text": ""} if "llm" in bar_fit()[1] else out if claude_present() else {**out, "class": [out["class"], "lead"]}
         if show != last:
             try:
@@ -164,8 +165,9 @@ def wb_system() -> None:
 
     Each value is coloured by its own level and keeps its width (Slot). On a bar short of room,
     parts are left out (bar_fit). IGPU matters because that GPU draws the desktop, so its load is
-    what shows as lag.
+    what shows as lag. While the screen is locked or all are off, nothing is read.
     """
+    from .iridium import drift_held
     from common.tabs import STEPS                       # late: only this module needs it
     GAP = "<span letter_spacing='16384'>\u200b</span>"      # 16 px between two readings
     slots = {key: Slot(least) for key, _label, least in SYSTEM}
@@ -178,7 +180,7 @@ def wb_system() -> None:
     # started over each time would never end in a reading.
     recolour = FileWatch(CURRENT / "waybar.css", bar_folder() / "fit")
     due = time.monotonic() + 2.0
-    away = bar_fit()[1]
+    away, rested = bar_fit()[1], False
     while True:
         woken = recolour.wait(max(0.0, due - time.monotonic()))
         was, away = away, bar_fit()[1]
@@ -198,11 +200,19 @@ def wb_system() -> None:
         # If only the room has changed, draw the same readings again.
         if not (woken and away != was and prev is not None):
             due = time.monotonic() + 2.0
+            if prev is not None and drift_held() in ("locked", "screen off"):
+                rested = True
+                if bar_gone():
+                    return
+                continue
             got = figures.read()
+            if rested:                         # that one was an average since the rest began
+                rested, due = False, time.monotonic() + 1.0
+                continue
         col = bar_colors()
 
         def part(label, value, state):         # label and value share one colour
-            text = f"{wb_label(label)} {value}"
+            text = f"{wb_label(label, state == 'dim')} {value}"
             c = {"warn": col.get("warn"), "bad": col.get("error"), "dim": col.get("fg_dim")}.get(state)
             return f"<span foreground='{c}'>{text}</span>" if c else text
         # CPU and MEM go together, as "system".
@@ -246,7 +256,7 @@ def wb_net() -> None:
     while True:
         iface, away = default_iface(), bar_fit()[1]
         if not iface:
-            out, prev, ema = {"text": f"{wb_label('NET')} off", "class": "off"}, None, [0.0, 0.0]
+            out, prev, ema = {"text": f"{wb_label('NET', True)} off", "class": "off"}, None, [0.0, 0.0]
         else:
             now = time.monotonic()
             stats = Path("/sys/class/net") / iface / "statistics"
@@ -264,7 +274,7 @@ def wb_net() -> None:
             kind = "wifi" if (Path("/sys/class/net") / iface / "wireless").exists() else "wired"
             down, up = rate_short(ema[0]), rate_short(ema[1])
             idle = ema[0] < 1024 and ema[1] < 1024
-            out = {"text": f"{wb_label('NET')} {arrow('↓')}{down}{down_slot.pad(down)} {arrow('↑')}{up}{up_slot.pad(up, last=True)}",
+            out = {"text": f"{wb_label('NET', idle)} {arrow('↓')}{down}{down_slot.pad(down)} {arrow('↑')}{up}{up_slot.pad(up, last=True)}",
                    "class": [kind, "idle" if idle else "busy"]}
             if "rates" in away:
                 out = {"text": f"{wb_label('NET')} on", "class": kind}
@@ -289,9 +299,10 @@ def wb_claude() -> dict:
     u = claude_usage()
     w = u.get("week")
     if not (figure := bar_figure(u)):
-        return {"text": f"{wb_label('CLAUDE')} \u2007—", "class": "none"}      # a figure space keeps the dash off the label
-    return {"text": f"{wb_label('CLAUDE')} {figure}", "percentage": round(w or 0),
-            "class": "none" if u.get("stale") else {"": "ok", "bad": "crit"}.get(lev := labels.level("plan", w), lev)}
+        return {"text": f"{wb_label('CLAUDE', True)} \u2007—", "class": "none"}      # a figure space keeps the dash off the label
+    stale = bool(u.get("stale"))
+    return {"text": f"{wb_label('CLAUDE', stale)} {figure}", "percentage": round(w or 0),
+            "class": "none" if stale else {"": "ok", "bad": "crit"}.get(lev := labels.level("plan", w), lev)}
 
 
 def wb_kbd() -> dict:
@@ -302,8 +313,17 @@ def wb_kbd() -> dict:
     layers = kbd_layers(st.get("kbd", "flow"))
     shown = ["cpu load" if n == "heat" else n for n in layers]
     name = "+".join(shown) if len(shown) <= 2 else f"{shown[0]} +{len(shown) - 1}"
-    return {"text": f"{wb_label('KBD')} {(name or 'off') if on else '—'}",
-            "class": "fx" if on and layers else "off"}
+    lit = bool(on and layers)
+    return {"text": f"{wb_label('KBD', not lit)} {(name or 'off') if on else '—'}", "class": "fx" if lit else "off"}
+
+
+def wb_screens() -> dict:
+    """Return the screen icon, with the number of screens if there is more than one."""
+    if "screens" in bar_fit()[1]:
+        return {"text": "", "class": "none"}
+    from .display import hypr_outputs                    # late: only this module of the bar needs it
+    on = sum(not o.get("disabled") for o in hypr_outputs())
+    return {"text": wb_label("\U000f0379") + (f"  {on}{labels.unseen(' screens')}" if on > 1 else labels.unseen(" one screen"))}
 
 
 def wb_mode() -> dict:
@@ -320,7 +340,7 @@ def wb_perf() -> dict:
 
 TRAY_INLINE = 3            # icons outside the drawer (waybar-style.css)
 WB_STREAMS = {"media": wb_media, "net": wb_net, "system": wb_system, "ollama": wb_ollama_stream}
-WB_ONCE = {"gpu": wb_gpu, "mode": wb_mode, "perf": wb_perf, "claude": wb_claude, "kbd": wb_kbd}
+WB_ONCE = {"gpu": wb_gpu, "mode": wb_mode, "perf": wb_perf, "claude": wb_claude, "kbd": wb_kbd, "screens": wb_screens}
 
 
 def cmd_waybar(args: list[str]) -> None:
@@ -330,19 +350,24 @@ def cmd_waybar(args: list[str]) -> None:
         return WB_STREAMS[args[0]]()
     if args[0] == "tray":
         # The number on the tray's drawer: how many icons are beyond TRAY_INLINE (+2). An empty text
-        # hides the handle. The count comes from Waybar's own tray watcher, read when that signals a
-        # change or restarts. exec leaves no Python behind, only dbus-monitor, asleep in between.
-        watcher = "org.kde.StatusNotifierWatcher"
+        # hides the handle, also for one icon more: that stands in its place (waybar-style.css).
+        # The count comes from Waybar's own tray watcher, read when that signals a change or
+        # restarts, or an icon's status changes: a passive one isn't on the bar. exec leaves no
+        # Python behind, only dbus-monitor, asleep in between.
+        watcher, icon = "org.kde.StatusNotifierWatcher", "org.kde.StatusNotifierItem"
         os.execvp("sh", ["sh", "-c", f"""
 say() {{
-  n=$(busctl --user get-property {watcher} /StatusNotifierWatcher {watcher} RegisteredStatusNotifierItems 2>/dev/null | cut -d' ' -f2)
-  n=$(( ${{n:-0}} - {TRAY_INLINE} ))
-  if [ "$n" -gt 0 ]; then t="+$n"; else t=; fi
+  n=-{TRAY_INLINE}
+  for item in $(busctl --user get-property {watcher} /StatusNotifierWatcher {watcher} RegisteredStatusNotifierItems 2>/dev/null | cut -d' ' -f3- | tr -d '"'); do
+    case $item in */*) path=/${{item#*/}} ;; *) path=/StatusNotifierItem ;; esac
+    case $(busctl --user --timeout=2 get-property "${{item%%/*}}" "$path" {icon} Status 2>/dev/null) in *[Pp]assive*) ;; *) n=$((n + 1)) ;; esac
+  done
+  if [ "$n" -gt 1 ]; then t="+$n"; else t=; fi
   [ "$t" = "$last" ] || printf '{{"text":"%s"}}\n' "$t" || exit 0
   last=$t
 }}
 last=-; say
-dbus-monitor --session "type='signal',interface='{watcher}'" \
+dbus-monitor --session "type='signal',interface='{watcher}'" "type='signal',interface='{icon}',member='NewStatus'" \
     "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='{watcher}'" 2>/dev/null |
 while read -r kind _; do [ "$kind" = signal ] && say; done"""])
     if args[0] == "transport":
@@ -356,5 +381,5 @@ while read -r kind _; do [ "$kind" = signal ] && say; done"""])
     except Exception as e:  # noqa: BLE001 - a failed reading must not break the bar
         print(f"waybar {args[0]}: {e!r}", file=sys.stderr, flush=True)
         # The mode tab keeps its place. PERF shows only if performance mode is known to be on.
-        out = {"text": {"perf": "", "mode": "—"}.get(args[0], f"{wb_label(args[0].upper())} \u2007—"), "class": "off"}
+        out = {"text": {"perf": "", "mode": "—"}.get(args[0], f"{wb_label(args[0].upper(), True)} \u2007—"), "class": "off"}
     print(json.dumps(out), flush=True)

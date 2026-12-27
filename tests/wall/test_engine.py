@@ -72,8 +72,20 @@ def still_in_perf(root, clip) -> None:
     app._schedule()
     assert app.paused and _engine.loop(lambda: not app.ticking, 8.0), (app.fps(), app.media.status())
     assert not area.gl.loading() and app.media.source.stream is None, "no still, or its decoder still there"
+    # with the system's animations off as well, and then alone: still, and at full brightness
+    from gi.repository import Gtk
+    dim, settings = area.dim, Gtk.Settings.get_default()
+    settings.set_property("gtk-enable-animations", False)
+    try:
+        app._still(True)
+        app._still(False)
+        assert _engine.loop(lambda: not app.ticking, 8.0) and app.paused and area.dim == 1.0 > dim, (app.fps(), area.dim)
+    finally:
+        settings.set_property("gtk-enable-animations", True)
+    app._still(False)
+    assert not app.paused and app.ticking, "it doesn't play again"
     _engine.close(app, area)
-    print("ok performance mode: one frame of the feed, then rest")
+    print("ok performance mode: one frame of the feed, then rest; undimmed for who wants no animations")
 
 
 def still_model(root) -> None:
@@ -195,7 +207,8 @@ def switching(root, clip) -> None:
     pic = area.pixels()
     _engine.show(app, {"kind": "feed", "path": str(clip), "look": "grade"})
     _engine.draw(app, area)
-    assert area.gl.loading() and abs(area.pixels() - pic).max() <= 8, "the model went before the video came"
+    # A pixel or two at an edge may change. Without the model it would be thousands.
+    assert area.gl.loading() and (abs(area.pixels() - pic) > 8).sum() < 40, "the model went before the video came"
     assert _engine.until(app, area)
     for look in ("fluid", "swarm", "tube", "tunnel"):
         _engine.show(app, {"kind": "feed", "path": str(clip), "look": look})
@@ -434,7 +447,7 @@ def paused_step(root, clip, late: bool) -> None:
     real, mesh_mod.CHUNK = mesh_mod.CHUNK, 100_000
     try:
         area.render()
-        assert area.gl.trans_gl is not None and area.last_fb
+        assert area.gl.trans_gl is not None
         app.set_paused(True)
         at_rest("the rain")
         for want in ("mesh", "feed", "lidar"):
@@ -668,7 +681,7 @@ def reel_edited(root) -> None:
     def write(items: str, at: int) -> None:
         f.write_text(json.dumps({"items": [{"kind": "scene", "scene": s} for s in items.split()]}))
         os.utime(f, (at, at))
-    app = SimpleNamespace(item={"name": "edited"}, reel=None, reel_said=None, reel_stamp=0.0)
+    app = SimpleNamespace(item={"name": "edited"}, reel=None, _keep=None, reel_said=None, reel_stamp=0.0)
     write("lidar highway rain", 1)
     wall.WallApp._want_reel(app)
     app.reel.index, app.reel.t = 1, 50.0

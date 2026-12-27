@@ -144,5 +144,14 @@ def test_still_off_only_while_it_is() -> None:
         q.run = real
 
 
+def test_a_scan_finds_the_eleventh() -> None:
+    """A device that is switched on last is in the list, below those that were there."""
+    p = q.Bluetooth(App())
+    near = [{"mac": f"{i:02}", "name": f"D{i}"} for i in range(12)]
+    p.show({**BACK, "devs": [], "near": near[:11]})
+    p.show({**BACK, "devs": [], "near": near[::-1]})
+    assert list(p.near_rows.rows) == [x["mac"] for x in near]
+
+
 if __name__ == "__main__":
     run(globals())

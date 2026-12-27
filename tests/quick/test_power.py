@@ -5,6 +5,8 @@ That suspends only a session that Hyprland says is locked (tests/core).
 """
 import types
 
+from pathlib import Path
+
 from _rig import panels, run, world
 
 world(display=False)
@@ -19,11 +21,10 @@ def test_what_the_buttons_start() -> None:
                                   act_btns=dict.fromkeys(("lock", "suspend"), (None, None, "")))
     for key in ("lock", "suspend"):
         q.Power.session(panel, key)
-    assert did == [(q.DG, "lock"), (q.DG, "sleep")], did
+    assert [Path(cmd[0]).name for cmd in did] == ["lock.sh", "dg"] and did[1] == (q.DG, "sleep"), did
 
 
 def test_the_charger_has_a_mark() -> None:
-    from pathlib import Path
 
     from common import charge, labels
     assert {k: charge.STATES.get(k) for k in labels.BATTERY} == {

@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .base import CONF, HOME, REPO, RUN, STATE_DIR, TEMPLATES, Fail, near, write_atomic
+from .base import CONF, HOME, REPO, RUN, STATE_DIR, TEMPLATES, Fail, hw, near, write_atomic
 from .own import OWN, Fault
 from .proc import have
 
@@ -99,12 +99,14 @@ def mako_tokens(fill) -> tuple[dict[str, str], list[Fault]]:
         f"0,0,{(directional(top.get('margin', '10')) or (10,) * 4)[2]},0" if where.startswith("bottom") else "0"
     return {"cards.edge": edge, "cards.apps": str(cards.APPS), "cards.ours": stay or str(cards.OURS), "cards.click": stay or str(cards.CLICK),
             # The user's time counts for Digitalis's cards too, which otherwise ask for the time to read them.
-            "cards.fixed": "1" if stay else "0",
+            # The kernel names only a screen that is connected at this moment. Without a name, the cards would come up
+            # over the slides (DisplayWatch.cards), so take the one that nearly every built-in screen has.
+            "cards.fixed": "1" if stay else "0", "cards.panel": hw().panel_port() or "eDP-1",
             "cards.own": "\n".join(lines[:first]), "cards.own_sections": "\n".join(lines[first:])}, faults
 
 
 # ───────────────────────────────────────────────────────────── the bar
-DATE, TIME = "{0:%a %d %b}", "{0:%H:%M}"                 # as templates/waybar-config.jsonc has them
+DATE, TIME = "{0:L%a %d %b}", "{0:L%H:%M}"                 # as templates/waybar-config.jsonc has them
 # What a date or a time can be made of: a letter that Waybar's library and strftime both know.
 LETTERS = re.compile(r"(?:[^%{}]|%[aAbBcCdDeFgGHIjmMnprRSTuUVwWxXyYzZ%])*")
 SECONDS = re.compile(r"%[ScrTX]")
@@ -117,6 +119,8 @@ def read_jsonc(text: str) -> dict:
     got = json.loads(re.sub(rf"({STRING})|,(?=\s*[\]}}])", lambda m: m[1] or "", text))
     if not isinstance(got, dict):
         raise ValueError("it has to be an object in braces")
+    if half := re.search("[\ud800-\udfff]", json.dumps(got, ensure_ascii=False)):
+        raise ValueError(f"\\u{ord(half[0]):x} is half of a character. Write the character itself")
     return got
 
 
@@ -136,6 +140,9 @@ def module_wrong(name: str, value: object, there: list[str]) -> str:
         return f"the bar has no {name!r}.{near(name, there)} For a reading of your own, it needs an exec, the command that prints it"
     if "exec" in value and not (isinstance(value["exec"], str) and value["exec"].strip()):
         return f"exec of {name!r} is the command that prints it, as one string"
+    every = value.get("interval", 1)
+    if every != "once" and (isinstance(every, bool) or not isinstance(every, (int, float)) or every <= 0):
+        return f"interval of {name!r} is a number of seconds above 0, and {json.dumps(every)} isn't"
     if not isinstance(value.get("label", ""), str):
         return f"label of {name!r} is a word, as in \"DISK\""
     if "after" in value and "before" in value:
@@ -160,7 +167,7 @@ def clock_module(module: dict, mine: dict) -> dict:
         text = str(out.get(key, ""))
         for part, usual in (("date", DATE), ("time", TIME)):
             if part in forms:
-                text = text.replace(usual, f"{{0:{html.escape(forms[part], quote=False)}}}" if forms[part] else "")
+                text = text.replace(usual, f"{{0:L{html.escape(forms[part], quote=False)}}}" if forms[part] else "")
         out[key] = re.sub(r"<span[^<>]*></span>", "", text)     # what is left of an empty date
     out.update(rest)
     if SECONDS.search(str(out["format"])) and "interval" not in rest:
@@ -191,6 +198,18 @@ def own_reading(name: str, value: dict, local: dict) -> dict:
     again = "interval" in mine or "signal" in mine and "restart-interval" not in mine
     out.setdefault(*("signal", BAR_OWN) if again else ("restart-interval", 5))
     out["exec"] = f"exec {shlex.quote(str(REPO / 'widgets/bar/own.sh'))} {'once' if again else 'stream'} {shlex.quote(mine['exec'])}"
+    return out
+
+
+def not_there() -> list[tuple[str, str]]:
+    """Return (reading, program) for each reading of the user's own whose command begins with a program that isn't there."""
+    out = []
+    for name, value in bar_mine().items():
+        words = value["exec"].split() if isinstance(value, dict) and isinstance(value.get("exec"), str) else []
+        if words and re.fullmatch(r"[\w./~+-]+", words[0]):              # no quotes and no variable: the shell's own words
+            r = subprocess.run(["/bin/sh", "-c", 'command -v "$1"', "sh", os.path.expanduser(words[0])], capture_output=True, check=False)
+            if r.returncode:
+                out.append((name, words[0]))
     return out
 
 
@@ -230,7 +249,7 @@ def own_names() -> list[str]:
 
 # The groups of the bar whose first part has the line in front. Without that part, the next one has it.
 GROUPS = (("custom/media-prev", "custom/media-play", "custom/media-next", "custom/media"), ("custom/claude", "custom/ollama"),
-          ("bluetooth", "custom/net"), ("pulseaudio", "custom/brt", "custom/kbd", "battery"), ("tray", "custom/more"))
+          ("bluetooth", "custom/net"), ("pulseaudio", "custom/brt", "custom/kbd", "custom/screens", "battery"), ("tray", "custom/more"))
 
 
 def lines_moved(text: str) -> str:
@@ -295,11 +314,12 @@ def bar_config(text: str) -> tuple[str, list[Fault]]:
     Without that file the text is returned as it is.
     """
     if not BAR_LOCAL.exists() or bar_held():
-        return text, []
+        gone = BAR_LOCAL.is_symlink() and not BAR_LOCAL.exists()
+        return text, [Fault(f"Your settings for the bar are left out: the link leads to {os.readlink(BAR_LOCAL)}, and nothing is there", BAR_LOCAL)] if gone else []
     try:
         mine = read_jsonc(BAR_LOCAL.read_text())
     except (OSError, ValueError) as e:
-        why = getattr(e, "strerror", None) or getattr(e, "msg", None) or e
+        why = getattr(e, "strerror", None) or getattr(e, "msg", "").removesuffix(" starting at") or e
         comma = "A comma may be missing at the end of the line before. " if "',' delimiter" in str(why) else ""
         return text, [Fault(f"All of your settings for the bar are left out until this is right: {why}. {comma}Then run digitalis bar restart",
                             BAR_LOCAL, getattr(e, "lineno", 0))]

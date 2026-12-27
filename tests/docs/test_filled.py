@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -109,9 +110,27 @@ def mistakes(page: str) -> list[tuple]:
     ]
 
 
+def make(tree: Path, todo: list[tuple]) -> None:
+    """Make one mistake after the other in this copy, and look for what `check` says of it. Others take from `todo` too."""
+    while True:
+        try:
+            what, name, old, new, words = todo.pop()
+        except IndexError:
+            return
+        path = tree / name
+        was = path.read_text() if path.exists() else None
+        if old and old not in was:
+            check(f"{what}: {old!r} isn't in {name}", False)
+            continue
+        path.write_text(was.replace(old, new, 1) if old else (was or "") + new)
+        rc, said = tool(tree, "check")
+        check(what, rc == 1 and all(w in said for w in words) and "Traceback" not in said, f"exit {rc}, wanted {words}\n{said}")
+        path.unlink() if was is None else path.write_text(was)
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="dg-docs-") as d:
-        tree = Path(d)
+        tree = Path(d, "first")
         copy(tree)
         stubs(tree)
         toml = tree / "docs/docs.toml"
@@ -131,16 +150,14 @@ def main() -> int:
         again = tool(tree, "write")[1]
         check("a second write changes nothing", "filled" not in again, again)
 
-        for what, name, old, new, words in mistakes(page):
-            path = tree / name
-            was = path.read_text() if path.exists() else None
-            if old and old not in was:
-                check(f"{what}: {old!r} isn't in {name}", False)
-                continue
-            path.write_text(was.replace(old, new, 1) if old else (was or "") + new)
-            rc, said = tool(tree, "check")
-            check(what, rc == 1 and all(w in said for w in words) and "Traceback" not in said, f"exit {rc}, wanted {words}\n{said}")
-            path.unlink() if was is None else path.write_text(was)
+        todo, hands = mistakes(page), max(1, min(6, (os.cpu_count() or 4) // 4))
+        jobs = []
+        with ThreadPoolExecutor(hands) as pool:
+            for i in range(hands):
+                shutil.copytree(tree, Path(d, f"copy{i}"))
+                jobs.append(pool.submit(make, Path(d, f"copy{i}"), todo))
+            for job in jobs:
+                job.result()
         (tree / PAGE).write_text(page + "\n<!-- adds: tides Super+Alt+U -->\nRun `digitalis tides`, or press `Super+Alt+U`.\n")
         check("a word and a shortcut that a recipe adds are known on its page", tool(tree, "check")[0] == 0)
         (tree / PAGE).write_text(page)

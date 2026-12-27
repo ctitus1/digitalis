@@ -1,0 +1,202 @@
+/* DIGITALIS generated, what every card and window shares, mode {{mode}}. To change it, put a copy of templates/cards.css in ~/.config/digitalis/templates
+   manifest.toml puts this sheet in front of hud.css, menu.css, snap.css and wall-manager.css. A
+   measure that two of them need belongs here, and the sheet of a widget has only what differs.
+   widgets/osd/osd.css and templates/mako can't read it and have the same numbers by hand.
+
+   Type: 13.5 px for a row to choose, 13 for a panel's text, 12 for a note, a key and a figure in
+   mono, 11.5 for a head, 11 for a section's label, 10.5 for a button, 10 and 9.5 for the key hints.
+   Motion: --fast for hover, --panel for a card that opens, --exit for one that closes.
+   widgets/common/labels.py has the last two for animations in code. */
+:root {
+  --card-radius: 3px;
+  --ctl-radius: 2px;
+  --card-bg: {{bg_alt|rgba(0.985)}};
+  --card-shadow: 0 14px 34px {{shadow|rgba(0.5)}};
+  --scrim: {{shadow|rgba(0.45)}};       /* behind a card that takes the whole keyboard */
+  --label-size: 11px;
+  --tab-size: 11.5px;
+  --fast: 120ms;
+  --panel: 150ms;
+  --exit: 70ms;
+}
+
+.hud-frame, .quick-card, .menu-card, .snap-bar {
+  /* Medium, not Regular: at the 1.25 scale glyphs land between device pixels and FreeType can't hint
+     scaled text, so a Regular horizontal bar (the top of a 5 or 7, E, T, z) renders as one crisp row
+     plus a faint one and reads thinner than the stems. Medium balances them. Headings set their own. */
+  font-weight: 500;
+  /* Not quite opaque, on purpose. Behind an opaque card Hyprland repaints nothing, only the card's
+     own damage. At 1.25 that damage is rounded a sliver short of the glyphs, so digits that change
+     each second keep bits of the old ones. Through a translucent card, the live wallpaper's frames
+     repaint the whole area. No blur is needed. */
+  background: var(--card-bg);
+  border: 1px solid {{border_strong}};
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
+  color: {{fg}};
+  font-family: "{{fonts.ui}}";
+  font-size: 13px;
+}
+tooltip { background: {{surface}}; border: 1px solid {{border_strong}}; border-radius: var(--card-radius); box-shadow: none; }
+tooltip label { color: {{fg}}; padding: 1px 2px; font-family: "{{fonts.ui}}"; font-size: 12px; }
+
+/* The dim behind a menu or the console: a layer of its own (common/scrim.py). It comes with the
+   card (--panel, easing out) and goes with it (--exit, easing in), and more slowly while another
+   card opens (.over): the transition is the one of the style that it goes to. */
+window.scrim { background: transparent; transition: background-color var(--exit) ease-in; }
+window.scrim.over { transition: background-color var(--panel) ease-in; }
+window.scrim.shown { background: var(--scrim); transition: background-color var(--panel) ease-out; }
+
+/* the head: the slanted tab, and on the right a short status in mono */
+.hud-title, .quick-head, .menu-head, .snap-head { min-height: 30px; border-bottom: 1px solid {{border}}; padding-right: 14px; }
+.hud-title .tab, .quick-tab, .menu-tab, .snap-tab, .wm-tab {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 3px;
+  font-size: var(--tab-size);
+  color: {{on_primary}};
+  padding: 7px 30px 7px 14px;
+  /* A cut in px, or a short word loses its corner and a long one gets a wide cut. At 110 degrees
+     over 30 px, the corner is 30 x cos 70 = 10.3 px before the end. */
+  background-image: linear-gradient(110deg, {{primary_fill}} calc(100% - 11px), transparent calc(100% - 11px));
+}
+.hud-title .right, .quick-sub, .menu-status, .wm-status { color: {{fg_dim}}; font-family: "{{fonts.mono}}"; font-size: 11.5px; }
+
+/* a section's label */
+.panel-head, .hud-ctl-label, .quick-sec, .menu-section, .wm-sec, button.wm-fold, .auth-as {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: {{fg_dim}};
+  font-size: var(--label-size);
+}
+
+/* the capitals of a button, a segment, a chip and a state */
+button.ctl, button.quick-btn, .seg button, .quick-tag, .quick-chip .name, button.quick-act .word,
+button.menu-mode, .snap-seg button, button.snap-tog.word, button.wm-btn, button.wm-chip, .wm-addtile .word, .wm-fx-name {
+  font-family: "{{fonts.display}}";
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  font-size: 10.5px;
+  color: {{fg_dim}};
+}
+
+/* Buttons, 26 px high as a segment is. One that acts is neutral while held, and one that is chosen,
+   on or the default is lit (.on, .primary). So a held CANCEL never looks like the lit answer beside it. */
+button.ctl, button.quick-btn, button.wm-btn {
+  background: {{overlay}};
+  border: 1px solid {{border}};
+  border-radius: var(--ctl-radius);
+  padding: 5px 12px;
+  min-height: 0;
+  box-shadow: none;
+  transition: background-color var(--fast) ease-out, color var(--fast) ease-out, border-color var(--fast) ease-out;
+}
+button.ctl:hover, button.quick-btn:hover, button.wm-btn:hover { border-color: {{border_strong}}; color: {{fg}}; background: {{active}}; }
+button.ctl:active, button.quick-btn:active, button.wm-btn:active:not(:disabled) { background: {{surface}}; border-color: {{border_strong}}; color: {{fg}}; }
+button.quick-btn.on, button.wm-btn.primary { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
+button.quick-btn.on:hover:not(:disabled), button.wm-btn.primary:hover:not(:disabled) { background: {{primary_soft}}; border-color: {{primary}}; color: {{fg}}; }
+button.quick-btn.on:active:not(:disabled), button.wm-btn.primary:active:not(:disabled) { background: {{selection}}; border-color: {{primary}}; color: {{fg}}; }
+/* after .on and .primary, which weigh the same: a button that can't be pressed is never lit */
+button.ctl:disabled, button.quick-btn:disabled, button.wm-btn:disabled { color: {{muted}}; background: {{surface}}; border-color: {{border}}; }
+button.quick-btn.on:focus-visible { outline-color: {{primary_text}}; }
+
+/* The keys in a foot: a chip, and its word after it. */
+.menu-key, .snap-key, .wm-key {
+  font-family: "{{fonts.mono}}";
+  font-size: 9.5px;
+  color: {{fg_dim}};
+  border: 1px solid {{border_strong}};
+  border-radius: var(--ctl-radius);
+  padding: 0 4px;
+  margin-top: 2px;             /* its small figures on the line of the capitals beside it */
+}
+.menu-keyword, .snap-hint, .wm-keyword { font-family: "{{fonts.display}}"; font-weight: 600; letter-spacing: 1.5px; font-size: 10px; color: {{fg_dim}}; }
+
+/* Nothing here, or nothing found: the fact, and under it what to do about it. */
+.menu-empty-msg, .wm-empty .msg { color: {{fg}}; font-size: 13.5px; }
+.menu-empty-hint, .wm-empty .hint { color: {{fg_dim}}; font-size: 12px; }
+
+/* segmented controls, 26 px high */
+.seg { margin: 2px 0; }
+.seg button {
+  padding: 5px 0;
+  min-height: 0;
+  border-radius: 0;
+  border: 1px solid {{border}};
+  margin-left: -1px;
+  background: {{surface}};
+  box-shadow: none;
+  transition: background-color var(--fast) ease-out, color var(--fast) ease-out, border-color var(--fast) ease-out;
+}
+.seg button:first-child { margin-left: 0; border-radius: 2px 0 0 2px; }
+.seg button:last-child { border-radius: 0 2px 2px 0; }
+.seg button:only-child { border-radius: var(--ctl-radius); }
+.seg button:hover { color: {{fg}}; background: {{active}}; }
+.seg button.on { background: {{primary_soft}}; color: {{primary_text}}; border-color: {{primary_border}}; }
+.seg button:active, .seg button.on:hover:not(:disabled) { background: {{primary_soft}}; color: {{fg}}; }
+.seg button:focus-visible { outline-offset: -2px; }
+.seg button.on:focus-visible { outline-color: {{primary_text}}; outline-offset: -3px; }
+/* keep the label at the palette's contrast for disabled text, also if all of them are unavailable */
+.seg button:disabled { color: {{muted}}; opacity: 1; }
+/* Neighbours overlap by 1 px to share a border, and each is drawn over the one before it. So the
+   edge after a lit button is lit too, or that button's outline would miss its right side. */
+.seg button.on + button { border-left-color: {{primary_border}}; }
+
+switch {
+  background: {{overlay}};
+  border: 1px solid {{border_strong}};
+  border-radius: var(--ctl-radius);
+  min-width: 36px; min-height: 16px;
+  padding: 1px;
+  box-shadow: none;
+  transition: background-color var(--fast) ease-out;
+}
+switch:checked { background: {{primary_fill}}; border-color: {{primary_fill}}; }
+switch slider { background: {{fg}}; border-radius: 1px; min-width: 16px; min-height: 16px; box-shadow: none; border: none; }
+switch:checked slider { background: {{on_primary}}; }
+switch:disabled { opacity: 0.5; }
+switch image { opacity: 0; }
+
+scale { padding: 6px 0; }
+scale trough { background: {{border}}; min-height: 4px; border-radius: 0; border: none; outline-width: 0; transition: none; }
+scale trough > highlight, scale trough > fill { border: none; margin: 0; box-shadow: none; transition: none; }
+scale trough > fill { background: transparent; }
+scale highlight { background: {{primary}}; border-radius: 0; }
+scale slider {
+  background: {{fg}};
+  min-width: 12px; min-height: 12px;
+  margin: -5px 0;
+  border-radius: var(--ctl-radius);
+  border: none;
+  box-shadow: none;
+  transition: background-color var(--fast) ease-out;      /* colour only: the position never lags the pointer */
+}
+scale slider:hover, scale slider:active { background: {{primary_text}}; }
+/* Off, or its device muted (.off): the fill is grey, as in the volume indicator, so that a
+   slider without effect doesn't look live. */
+scale:disabled highlight, scale.off highlight, .quick-slider.off scale highlight { background: {{muted}}; }
+scale:disabled slider, scale.off slider, .quick-slider.off scale slider { background: {{fg_dim}}; }
+scale.off slider:hover, scale.off slider:active, .quick-slider.off scale slider:hover, .quick-slider.off scale slider:active { background: {{fg}}; }
+
+/* A list longer than its card fades at the edge where it goes on. */
+.hud-fade, .quick-fade, .menu-fade { min-height: 12px; }
+.hud-fade.top, .quick-fade.top, .menu-fade.top { background-image: linear-gradient(to top, transparent, {{bg_alt}}); }
+.hud-fade.bottom, .quick-fade.bottom, .menu-fade.bottom { background-image: linear-gradient(to bottom, transparent, {{bg_alt}}); }
+scrolledwindow scrollbar { background: transparent; border: none; }
+scrolledwindow scrollbar slider { background: {{border_strong}}; min-width: 3px; min-height: 28px; border: none; border-radius: 1px; margin: 2px; }
+scrolledwindow scrollbar:hover slider, scrolledwindow scrollbar slider:active { background: {{fg_dim}}; }
+
+/* Keyboard focus is a 1 px ring in the focus colour (GTK's is 2 px) on the widgets that the theme
+   rings. Not on every focus-visible node: the focused widget's ancestors match too, and a text
+   field's inner text would get a ring inside the field's border. */
+*:focus-visible { outline-color: {{border_focus}}; }
+button:focus-visible, switch:focus-visible, checkbutton:focus-visible, row:focus-visible, flowboxchild:focus-visible {
+  outline-width: 1px;
+  outline-color: {{border_focus}};
+}
+/* a slider's ring is on its knob, which the arrows move; around the trough it touches the icon */
+scale:focus-visible > trough { outline: none; }
+scale:focus-visible > trough > slider { outline: 1px solid {{primary_text}}; outline-offset: 2px; }
+/* on a ground that is already lit, border_focus doesn't show */
+switch:checked:focus-visible { outline: 1px solid {{fg}}; outline-offset: 2px; }

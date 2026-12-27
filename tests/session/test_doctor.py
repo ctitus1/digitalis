@@ -65,7 +65,8 @@ def fault(name: str, id_: str, about: str, seconds: float = 6) -> str:
     r = s.dg_run("doctor")
     with open(SHOWN, "a") as f:
         f.write(f"── {name}: digitalis doctor\n{r.stdout}\n")
-    check("  and as text, with exit status 1", r.returncode == 1 and r.stdout.startswith("One thing is wrong.") and found[0]["command"] in r.stdout)
+    told = r.returncode == 1 and r.stdout.startswith("One thing is wrong.") and found[0]["command"] in r.stdout
+    check("  and as text, with exit status 1" + ("" if told else f": {r.returncode}, {r.stdout}"), told)
     return found[0]["command"]
 
 
@@ -111,6 +112,15 @@ out = repair(fault("old code", "old", "hud"))
 check(f"  it says so ({out.strip()}), and nothing else was restarted", "hud" in out and pid("hud") != was["hud"] and pid("overview") == was["overview"])
 well("  the console runs the new code")
 
+# As an update from 0.3.1 finds it: `zones off` had ended the program, and the clipboard keeper is new.
+s.dg_run("zones", "off")
+s.dg_run("zones", "stop")
+os.kill(pid("clip"), signal.SIGKILL)
+out = repair(f"{tree}/tools/dev reload")
+check(f"  zones and the clipboard keeper run ({out.strip()})", "Restarted clip, zones." in out and pid("zones") and pid("clip") and not (s.dg / "zones.off").exists())
+well("  after an update everything runs that a login would start")
+s.dg_run("zones", "on")
+
 state = conf / "digitalis/state.json"
 (SAY / "right/state.json").write_text(state.read_text())
 state.write_text(state.read_text().replace(",", "", 1))
@@ -138,10 +148,11 @@ s.dg_run("shot", "start")
 local = conf / "hypr/local.conf"
 (SAY / "right/local.conf").write_text(local.read_text())
 local.write_text(local.read_text() + "general {\n  gaps_inn = 4\n}\n")
+wrong = next(n for n, line in enumerate(local.read_text().splitlines(), 1) if "gaps_inn" in line)
 (SAY / "nano").unlink()
 repair(fault("a line Hyprland rejects", "hyprland", "~/.config/hypr/local.conf"))
 check("  one mistake is one", "objects to a line" in said("doctor"))
-check(f"  opened at that line ({said('nano').strip()})", local.read_text().splitlines() and said("nano").strip() == "+7")
+check(f"  opened at that line ({said('nano').strip()})", said("nano").strip() == f"+{wrong}")
 well("  Hyprland has read it again")
 
 (conf / "digitalis/current/palette.json").unlink()

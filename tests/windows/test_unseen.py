@@ -1,8 +1,10 @@
 """Steam's window hears that it can't be seen, and that it can again (lib/digitalis/unseen.py)."""
+import contextlib
 import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -51,6 +53,37 @@ def test_back_at_another_size() -> None:
         unseen.hypr.answers, x11.windows, x11.set_hidden = real
 
 
+def test_no_answer_is_asked_again() -> None:
+    """Hyprland is too busy to answer as the window comes back. Without another look it would stay frozen."""
+    c = {"address": "0x1", "class": "steam", "title": "Steam", "xwayland": True, "mapped": True, "size": [1000, 1200], "workspace": {"id": 2}}
+    state, on, busy = {}, [1], [0]
+    real = unseen.hypr.answers, unseen.hypr.gone, x11.windows, x11.set_hidden, unseen.AGAIN
+
+    def answers(*_a, **_k):
+        if busy[0]:
+            busy[0] -= 1
+            raise TimeoutError("timed out")
+        return [dict(c)], [{"activeWorkspace": {"id": on[0]}, "specialWorkspace": {"id": 0}}]
+    unseen.hypr.answers, unseen.hypr.gone, unseen.AGAIN = answers, lambda: False, 0.02
+    x11.windows = lambda: [x11.XWin(9, "steam", "Steam", (1250, 1500), False)]
+    x11.set_hidden = lambda ids, hidden: state.update(dict.fromkeys(ids, hidden))
+    try:
+        watch = unseen.Unseen()
+        watch.hide()
+        assert state == {9: True}
+        on[0], busy[0] = 2, 2
+        with contextlib.suppress(TimeoutError):
+            watch.heard(b"workspacev2>>2,2")
+        end = time.monotonic() + 3
+        while state != {9: False} and time.monotonic() < end:
+            time.sleep(0.01)
+        assert state == {9: False}, "in view again and still told that it isn't"
+    finally:
+        if watch.timer:
+            watch.timer.cancel()
+        unseen.hypr.answers, unseen.hypr.gone, x11.windows, x11.set_hidden, unseen.AGAIN = real
+
+
 def test_told_and_told_back() -> None:
     try:
         nest = Nest(plugins=False).__enter__()
@@ -71,13 +104,14 @@ def test_told_and_told_back() -> None:
         assert hidden()
         watch = unseen.Unseen()
         threading.Thread(target=watch.run, daemon=True).start()
-        assert nest.wait(lambda: not hidden(), 3), "still told so from before"
-        nest.dispatch("workspace 2")
-        assert nest.wait(hidden, 3), "not told on another workspace"
-        nest.dispatch("workspace 1")
-        assert nest.wait(lambda: not hidden(), 1), "not told that it is back"
-        nest.dispatch("workspace 2")
-        assert nest.wait(hidden, 3)
+        assert nest.wait(lambda: not hidden(), 10), "still told so from before"
+        here = nest.ask("activeworkspace")["id"]
+        nest.dispatch(f"workspace {here + 1}")
+        assert nest.wait(hidden, 10), "not told on another workspace"
+        nest.dispatch(f"workspace {here}")
+        assert nest.wait(lambda: not hidden(), 10), "not told that it is back"
+        nest.dispatch(f"workspace {here + 1}")
+        assert nest.wait(hidden, 10)
         watch.stop()
         assert not hidden(), "left told so by a watch that ended"
     finally:

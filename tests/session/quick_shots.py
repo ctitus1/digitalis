@@ -17,7 +17,7 @@ PROGRAM = "widgets/quick/quick.py"
 enter(__file__, 280, writable=(PROGRAM,), binds={POWER: "power"})
 from PIL import Image, ImageChops  # noqa: E402
 
-SCREENS = {"1366x768@1": (1366, 768, 1), "2560x1600@1.25": (2560, 1600, 1.25)}
+SCREENS = {"1366x768@1": (1366, 768, 1), "3840x2160@2": (3840, 2160, 2), "2560x1600@1.25": (2560, 1600, 1.25)}
 QUIET = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
 HOUR = 3600
 
@@ -32,6 +32,7 @@ def net(name: str, signal: int, secure: bool = True, used: bool = False) -> dict
 
 CLIPS = {k: {"name": n, "state": "ready", "used": i} for i, (k, n) in enumerate((("a", "Night drive"), ("b", "Harbour 1080p60"), ("c", "Dancer")))}
 READS = {
+    "drives": [],
     "network": {"on": True, "dev": "wlan0", "eth": "", "ip": "192.168.1.20", "saved": {net("Studio", 1)["hex"]: "x"},
                 "nets": [net("Workshop", 84, used=True), net("Studio", 61), net("Guests", 40, secure=False), net("A network with quite a long name", 22)]},
     "bluetooth": {"adapter": True, "powered": True, "hci": None, "near": [{"mac": "33:33:33:33:33:33", "name": "Keyboard K2"}],
@@ -121,7 +122,35 @@ def video() -> None:
     state(wall="feed", wall_feed={"clip": "a", "look": "glyph"}, wall_on=True)
     shoot("display-video", "display")
     say()
-    state(wall="lidar")
+    state(wall="lidar", wall_on=False)       # or the scene's motion is in the next picture
+
+
+def many() -> None:
+    """More of everything than fits, with names of every kind."""
+    long = ("Trip to the coast in the last warm week of the year, second cut (final) 2160p60", "🌊 שלום Привет 東京", "x", "&<b>")
+    lib = {t: {f"{t}{i}": {"name": long[i] if i < 4 else f"Number {i}", "state": "ready", "used": i} for i in range(300)} for t in ("clips", "models")}
+    reels = {f"r{i}": {"name": long[i % 4], "items": [{"kind": "scene", "scene": "lidar"}] * 40} for i in range(30)}
+    say(library={**lib, "reels": reels})
+    themes = Path.home() / ".config/digitalis/themes.json"
+    was = themes.read_text() if themes.exists() else None
+    themes.write_text(json.dumps({"saved": {f"colour-{i}-long"[:14]: {"hue": i * 27} for i in range(13)}}))
+    state(wall="feed", wall_feed={"clip": "clips1", "look": "glyph"}, wall_on=True, mode="colour-3-long")
+    shoot("display-many", "display")
+    state(wall="reel", wall_reel={"name": "r29"})
+    shoot("display-reel", "display")
+    themes.unlink() if was is None else themes.write_text(was)
+    say(library={"clips": {}, "models": {}, "reels": {}})
+    state(wall="feed", wall_feed={}, mode=mode)
+    shoot("display-empty", "display")
+    say()
+    state(wall="lidar", wall_on=False)
+
+
+def screens() -> None:
+    shoot("screens", "screens")
+    s.plug("HDMI-A-9")
+    shoot("screens-two", "screens")
+    s.unplug("HDMI-A-9")
 
 
 def playing() -> None:
@@ -133,12 +162,13 @@ def playing() -> None:
 
 
 SCENES = {
-    "display": lambda: (state(wall="lidar", wall_on=True), shoot("display", "display")),
+    "display": lambda: (state(wall="lidar", wall_on=True), shoot("display", "display"), state(wall_on=False)),
     "display-off": lambda: (state(wall="lidar", wall_on=False), shoot("display-off", "display")),
-    "display-perf": lambda: (state(perf=True, fx="phosphor", wall_on=True), shoot("display-perf", "display"), state(perf=False, fx="off")),
+    "display-perf": lambda: (state(perf=True, fx="phosphor", wall_on=True), shoot("display-perf", "display"), state(perf=False, fx="off", wall_on=False)),
     "display-custom": lambda: (state(mode="custom"), shoot("display-custom", "display"), state(mode=mode)),
     "display-video": video,
-    "display-keys": lambda: (state(wall="lidar", wall_on=True), shoot("display-keys", "display", ("Tab",) * 17)),
+    "display-many": many,
+    "display-keys": lambda: (state(wall="lidar", wall_on=True), shoot("display-keys", "display", ("Tab",) * 17), state(wall_on=False)),
     "power": lambda: (battery("Discharging"), shoot("power", "power")),
     "power-low": lambda: (battery("Discharging", 9, 2.4), shoot("power-low", "power")),
     "power-charging": lambda: (battery("Charging", 68, 4.1), shoot("power-charging", "power")),
@@ -148,6 +178,8 @@ SCENES = {
     "power-none": no_battery,
     "network": lambda: shoot("network", "network"),
     "network-none": lambda: (say(network={**READS["network"], "nets": [], "ip": ""}), shoot("network-none", "network"), say()),
+    "network-hotel": lambda: (say(network={**READS["network"], "reach": "portal", "vpns": {"a": ["Office", True], "b": ["Home", False]}}),
+                              shoot("network-hotel", "network"), say()),
     "bluetooth": lambda: shoot("bluetooth", "bluetooth"),
     "bluetooth-none": lambda: (say(bluetooth={**READS["bluetooth"], "devs": [], "near": []}), shoot("bluetooth-none", "bluetooth"), say()),
     "audio": lambda: shoot("audio", "audio"),
@@ -155,7 +187,14 @@ SCENES = {
     "ai-loaded": lambda: (say(ollama={"up": True, "count": 5, "loaded": [{"name": "qwen3:35b", "size_vram": 21 << 30}]}), shoot("ai-loaded", "ai"), say()),
     "ai-ended": lambda: (say(claude={"at": time.time() - 4.2 * HOUR, "limits": [{"name": "WEEK", "pct": 67.0, "reset": iso(70 * HOUR)}, {
         "name": "5 HOURS", "pct": 82.0, "reset": iso(-HOUR)}]}, ollama={"up": False}), shoot("ai-ended", "ai"), say()),
+    "ai-off": lambda: (say(claude={"ok": False, "off": True, "error": "off"}), shoot("ai-off", "ai"), say()),
     "ai-none": lambda: (say(claude={"ok": False, "error": "no reading yet"}), shoot("ai-none", "ai"), say()),
+    "ai-many": lambda: (say(claude={"at": time.time() - 90, "limits": [
+        {"name": n, "pct": p, "reset": iso(h * HOUR), "active": p == 100.0} for n, p, h in
+        (("WEEK", 99.96, 70), ("5 HOURS", 100.0, 0.02), ("OPUS", 0.0, 70), ("A MODEL WITH A LONG NAME", 91.0, 700))]},
+        ollama={"up": True, "count": 40, "loaded": [{"name": n, "size_vram": v} for n, v in
+                (("hf.co/somebody/A-Very-Long-Model-Name-35B-Instruct-GGUF:Q4_K_M", 21 << 30), ("gemma4:31b", 0), ("small", 300 << 20))]}),
+        shoot("ai-many", "ai"), say()),
     "lighting": lambda: shoot("lighting", "lighting"),
     "lighting-off": lambda: (say(keyboard={**READS["keyboard"], "layers": []}), shoot("lighting-off", "lighting"), say()),
     "lighting-locked": lambda: (say(keyboard={**READS["keyboard"], "writable": False}), shoot("lighting-locked", "lighting"), say()),
@@ -164,6 +203,9 @@ SCENES = {
     "media-playing": playing,
     "calendar": lambda: shoot("calendar", "calendar"),
     "system": lambda: shoot("system", "system"),
+    "system-drives": lambda: (say(drives=[["Thesis", True], ["A very long name that somebody gave to a USB stick", True], ["31 GB Volume", False]]),
+                              fresh(), shoot("system-drives", "system"), say(), fresh()),
+    "screens": screens,
 }
 
 mode, screen = sys.argv[1:3]

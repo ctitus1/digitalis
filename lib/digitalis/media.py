@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import json
 import time
-from pathlib import Path
 
 from .base import STATE_DIR, Fail, usage
 from .proc import sh
 from .hypr import dispatch, hypr_ipc, hyprctl
+
+from common import procs                 # base has put widgets/ on sys.path
 
 # The user's own panels and their parts (widgets/quick); not in the repository.
 LOCAL_PANEL = STATE_DIR / "quick.local.py"
@@ -74,9 +75,7 @@ def media_window(raise_first: bool = False) -> dict | None:
     wins = []
     try:
         pid = int(q.stdout.split()[1])
-        while pid > 1 and pid not in by_pid:
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])   # its parent
-        wins = by_pid.get(pid, [])
+        wins = next((by_pid[p] for p in procs.above(pid) if p in by_pid), [])
     except (AttributeError, IndexError, ValueError, OSError):
         pass
     if not wins:                                     # no process to follow: look for the player's name

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Keep the keys and the shortcuts with what is in front.
 
 Hyprland runs its shortcuts before a layer gets a key, and can leave focus on a window that is out
@@ -19,6 +19,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import fcntl
+import math
 import os
 import re
 import select
@@ -33,14 +34,15 @@ try:
 except ImportError:                     # run as a script: widgets/ is the package root
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from common import env as _env
-from common import hypr as _hypr, runfiles  # noqa: E402
+from common import hypr as _hypr, procs, runfiles  # noqa: E402
 
 RUN = _env.runtime_dir()
 HOLDERS = RUN / "modal.d"
 RELEASE = ".release"                    # notice: every holder closes (`digitalis modal release`)
 OPENED = ".opened"                      # notice: the session was unlocked (lib/digitalis/lock.py)
 SUBMAP, VOID = "modal", "void"
-# From Super+L until the lock screen has the keyboard. Only `digitalis lock` and
+BACK = ".back"                          # the submap of the user's own that one of these came over
+# From a key that locks until the lock screen has the keyboard. Only `digitalis lock` and
 # config/hypr/scripts/lockkeys.sh end it; sync() leaves it alone.
 LOCKING = "locking"
 UNDER, BEHIND = "digitalis-under", "digitalis-behind"
@@ -69,24 +71,13 @@ def _batch(*requests: str) -> list:
     return _hypr.answers(*requests, timeout=2.0)
 
 
-def _proc(pid: int) -> tuple[str, str] | None:
-    """Return a process's state and start time (fields 3 and 22 of /proc/PID/stat), or None."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-        rest = stat[stat.rindex(")") + 2:].split()
-        return rest[0], rest[19]
-    except (OSError, ValueError, IndexError):
-        return None
-
-
 _ME: tuple = (0, "")
 
 
 def _me() -> str:
     global _ME
     if _ME[0] != os.getpid():
-        me = _proc(os.getpid())
-        _ME = (os.getpid(), f"{os.getpid()}.{me[1] if me else None}")
+        _ME = (os.getpid(), f"{os.getpid()}.{procs.born('self')}")
     return _ME[1]
 
 
@@ -96,8 +87,8 @@ def _alive(token: str) -> bool:
     A zombie doesn't count. Its layer's closelayer event can arrive before its parent reaps it.
     """
     pid, _, start = token.partition(".")
-    p = _proc(int(pid)) if pid.isdigit() else None
-    return p is not None and p[1] == start and p[0] not in ("Z", "X")
+    f = procs.stat(pid) if pid.isdigit() else []
+    return bool(f) and f[procs.BORN] == start and f[procs.STATE] not in ("Z", "X")
 
 
 def _lock(f, seconds: float) -> bool:
@@ -141,12 +132,12 @@ def _front_window(mon: dict, clients: list, front) -> str | None:
     return min(there, key=lambda c: c.get("focusHistoryID", 1 << 30))["address"]
 
 
-def _wanted(held: bool, dim: bool, refocus: bool = False) -> tuple[str, list[str]]:
-    """Return the submap and the commands that set the tags for what is in front.
+def _wanted(held: bool, dim: bool, refocus: bool = False) -> tuple[str, list[str], str | None]:
+    """Return the submap, the commands that set the tags for what is in front, and a window to focus.
 
     Args:
         dim: Tag the window behind the holder, so that its border goes out.
-        refocus: Also move focus off a hidden window. See LEFT_BEHIND.
+        refocus: Name the window that is to get the focus if a hidden one has it. See LEFT_BEHIND.
     """
     mons, clients, act, fall = _batch("monitors", "clients", "activewindow", "getoption input:special_fallthrough")
     front = {m["id"]: (m.get("specialWorkspace") or {}).get("id") or (m.get("activeWorkspace") or {}).get("id") for m in mons}
@@ -156,7 +147,7 @@ def _wanted(held: bool, dim: bool, refocus: bool = False) -> tuple[str, list[str
     addr = act.get("address") if isinstance(act, dict) else None
     stale = bool(addr) and not act.get("pinned") and not fall.get("int") \
         and (act.get("workspace") or {}).get("id") != front.get(act.get("monitor"))
-    cmds = []
+    cmds, to = [], None
     for c in clients:
         tags = {t.rstrip("*") for t in c.get("tags") or []}
         a = c["address"]
@@ -173,17 +164,18 @@ def _wanted(held: bool, dim: bool, refocus: bool = False) -> tuple[str, list[str
         # With no window in front, leave it: the void submap absorbs the keys.
         m = next((m for m in mons if m["id"] == act.get("monitor")), None)
         to = _front_window(m, clients, front.get(m["id"])) if m else None
-        if to:
-            cmds.append(f"dispatch focuswindow address:{to}")
-            stale = False
-    return (SUBMAP if held else VOID if stale else "default"), cmds
+        stale = not to
+    # An empty scratchpad or drop-down takes no key either, but Esc puts it away.
+    over = next(((m.get("specialWorkspace") or {}).get("id") for m in mons if m.get("focused")), None)
+    stale = stale or bool(over) and not any((c.get("workspace") or {}).get("id") == over for c in clients)
+    return (SUBMAP if held else VOID if stale else "default"), cmds, to
 
 
 # What a shortcut may do while the window with the focus is out of sight: nothing that acts on it.
 FREE = frozenset(("exec", "execr", "workspace", "focusworkspaceoncurrentmonitor", "togglespecialworkspace", "focusmonitor",
                   "movecurrentworkspacetomonitor", "moveworkspacetomonitor", "swapactiveworkspaces", "renameworkspace",
                   "global", "pass", "dpms", "exit", "forcerendererreload"))
-ON_WINDOW = re.compile(r"(?:dg\.sh|digitalis)\s+(?:close|snap|equalize)\b")
+ON_WINDOW = re.compile(r"(?:dg\.sh|digitalis)\s+(?:close|snap|equalize|take)\b")
 BITS = ((64, "SUPER"), (4, "CTRL"), (8, "ALT"), (1, "SHIFT"), (2, "CAPS"), (16, "MOD2"), (32, "MOD3"), (128, "MOD5"))
 FLAGS = (("locked", "l"), ("release", "r"), ("longPress", "o"), ("repeat", "e"), ("non_consuming", "n"))
 
@@ -195,6 +187,17 @@ def _free(b: dict) -> bool:
             and not ON_WINDOW.search(arg) and all(d in FREE for d in re.findall(r"\bhyprctl\b[^;&|]*?\bdispatch\s+([\w:]+)", arg)))
 
 
+def _bind(b: dict, dispatcher: str, arg: str, flags: str) -> str:
+    """Return the request for a bind on the keys of another one."""
+    mods = " ".join(name for bit, name in BITS if b.get("modmask", 0) & bit)
+    # A "#" would begin a comment, and Hyprland takes "##" for one that doesn't.
+    return f"keyword bind{flags} {mods}, {b.get('key') or 'code:%d' % b['keycode']}, {dispatcher}, {arg.replace('#', '##')}"
+
+
+def _universal(b: dict) -> bool:
+    return str(b.get("submap_universal")).lower() == "true"
+
+
 def _void_binds(binds: list[dict]) -> list[str]:
     """Return the requests that give the submap `void` the shortcuts it lacks, the user's own too.
 
@@ -203,14 +206,45 @@ def _void_binds(binds: list[dict]) -> list[str]:
     would run twice.
     """
     def line(b: dict) -> str:
-        mods = " ".join(name for bit, name in BITS if b.get("modmask", 0) & bit)
-        # A "#" would begin a comment, and Hyprland takes "##" for one that doesn't.
-        arg = (b.get("arg") or "").replace("#", "##")
-        flags = "".join(letter for field, letter in FLAGS if b.get(field))
-        return f"keyword bind{flags} {mods}, {b.get('key') or 'code:%d' % b['keycode']}, {b['dispatcher']}, {arg}"
+        return _bind(b, b["dispatcher"], b.get("arg") or "", "".join(letter for field, letter in FLAGS if b.get(field)))
     there = {line(b) for b in binds if b.get("submap") == VOID}
-    lacking = [line(b) for b in binds if not b.get("submap") and str(b.get("submap_universal")).lower() != "true" and _free(b)]
+    lacking = [line(b) for b in binds if not b.get("submap") and not _universal(b) and _free(b)]
     return [ln for ln in dict.fromkeys(lacking) if ln not in there]
+
+
+LOCKS = re.compile(r"(?:\b(?:digitalis|dg\.sh)\s+(?:lock|sleep)|/lock\.sh(?:\s+bound)?|\bloginctl\s+lock-sessions?)\s*$")
+LOCK_KEYS = "~/.config/hypr/scripts/lockkeys.sh"
+
+
+def before_lock(command: str) -> None:
+    """Enter LOCKING if this command locks. Call it before the layer that starts the command lets go of the keyboard."""
+    if LOCKS.search(command):
+        with contextlib.suppress(OSError):              # the command does it as well, later
+            hypr(f"[[BATCH]]dispatch exec {LOCK_KEYS};dispatch submap {LOCKING}", 1.0)
+
+
+def _lock_binds(binds: list[dict]) -> list[str]:
+    """Return the requests that let a lock key of the user's own enter LOCKING with the key press, as Super+L does.
+
+    The command does it as well, some 10 ms later. But when Hyprland has stood still, it reads all the
+    keys that waited before it hears of that, and a password can be among them.
+    """
+    keys = lambda b: (b.get("submap"), b.get("modmask"), b.get("key"), b.get("keycode"), b.get("release"), b.get("longPress"))
+    guarded = {keys(b) for b in binds if b.get("dispatcher") == "submap"}
+    out = []
+    for b in binds:
+        if b.get("dispatcher") == "exec" and LOCKS.search(b.get("arg") or "") and not b.get("submap") and not b.get("catch_all") and keys(b) not in guarded:
+            guarded.add(keys(b))
+            # Without p: Hyprland doesn't tell which have it, and in an app that has the shortcuts for itself the guard alone would run.
+            flags = "u" * _universal(b) + "r" * bool(b.get("release")) + "o" * bool(b.get("longPress"))
+            out += [_bind(b, "exec", LOCK_KEYS, flags), _bind(b, "submap", LOCKING, flags)]     # the last: Hyprland looks no further
+    return out
+
+
+def _guard_lock_keys() -> None:
+    with contextlib.suppress(ValueError):               # no answer: the command alone guards it
+        if lacking := _lock_binds(_batch("binds")[0]):
+            hypr("[[BATCH]]" + ";".join(lacking))
 
 
 def _fill_void() -> None:
@@ -237,7 +271,7 @@ def _record(holding: bool | None, covers: bool = False, since: int = 0, kind: st
     mine = HOLDERS / _me()
     if holding is True:
         tmp = HOLDERS / f".{mine.name}.tmp"
-        name = Path(f"/proc/{os.getpid()}/comm").read_text().strip() + (" (covers)" if covers else "")
+        name = procs.name("self") + (" (covers)" if covers else "")
         tmp.write_text(f"{name}\n{since or time.monotonic_ns()} {kind}\n")
         os.replace(tmp, mine)
     elif holding is False:
@@ -282,6 +316,19 @@ def refused() -> bool:
     return any(kind == "system" for _n, _s, kind in _others())
 
 
+def _own_submap(now: str = "default") -> list[str]:
+    """Note the user's submap that is left, "default" for none. Return the command that goes back to the one noted before."""
+    try:
+        was = (HOLDERS / BACK).read_text()
+    except OSError:
+        was = ""
+    if now != "default":
+        (HOLDERS / BACK).write_text(now)
+    elif was:
+        (HOLDERS / BACK).unlink(missing_ok=True)
+    return [f"dispatch submap {was}"] if was else []
+
+
 def sync(holding: bool | None = None, wait: float = 2.0, covers: bool = False, refocus: bool = False) -> str:
     """Set the submap and the tags from all records and Hyprland's state.
 
@@ -311,15 +358,22 @@ def sync(holding: bool | None = None, wait: float = 2.0, covers: bool = False, r
             else:
                 f.unlink(missing_ok=True)
         try:
-            want, cmds = _wanted(held, dim, refocus)
+            want, cmds, to = _wanted(held, dim, refocus)
             now = hypr("submap").strip()
             if want == VOID and now != LOCKING:
                 _fill_void()
-            # A submap of the user's own stays while nothing here needs another.
-            if want != now and now != LOCKING and (want != "default" or now in (SUBMAP, VOID)):
-                cmds.append(f"dispatch submap {'reset' if want == 'default' else want}")
+            # A submap of the user's own stays while nothing here needs another, and comes back after it.
+            if want != now and now != LOCKING:
+                if want == "default" and now in (SUBMAP, VOID):
+                    cmds += ["dispatch submap reset", *_own_submap()]     # reset first: a reload may have dropped theirs
+                elif want != "default":
+                    if now not in (SUBMAP, VOID):
+                        _own_submap(now)
+                    cmds.append(f"dispatch submap {want}")
             if cmds:
                 hypr("[[BATCH]]" + ";".join(cmds))
+            if to:                                   # a switch made since _wanted() looked stays
+                focus_in_front(to)
             return want
         except (OSError, ValueError, KeyError, TypeError) as e:
             print(f"modal: Hyprland: {e!r}", file=sys.stderr, flush=True)
@@ -346,7 +400,8 @@ _watch = None              # the file monitor on HOLDERS; False if it failed
 class _Syncer:
     """Runs sync() for a widget on a thread of its own, so that a slow Hyprland can't stop drawing.
 
-    Only the last request counts. One that got no lock is repeated after 0.1 s.
+    Only the last request counts. One that got no lock, or no answer from Hyprland, is repeated.
+    Otherwise a layer has the keys, and the shortcuts still act on the windows behind it.
     """
 
     def __init__(self) -> None:
@@ -363,19 +418,23 @@ class _Syncer:
             self.cv.notify()
 
     def run(self) -> None:
+        again = None                           # s until the last one is repeated
         while True:
             with self.cv:
-                while not self.pending:
-                    self.cv.wait()
+                self.cv.wait_for(lambda: self.pending, again)
                 self.pending = False
             try:
                 got = sync(wait=0.5)
             except OSError as e:
                 print(f"modal: {e!r}", file=sys.stderr, flush=True)
                 got = None
+            # The record is written, but the submap isn't set yet.
             if got == BUSY:
-                time.sleep(0.1)
-                self.request()                 # the record is written, the submap isn't set yet
+                again = 0.1
+            elif got == UNKNOWN and not _hypr.gone():
+                again = min(2.0, 2 * (again or 0.05))
+            else:
+                again = None
 
 
 _syncer = _Syncer()
@@ -400,6 +459,7 @@ class _Front(threading.Thread):
     def __init__(self, mon: str | None) -> None:
         super().__init__(daemon=True, name="modal-front")
         self.mon = mon
+        self.on: str | None = None             # the screen with the focus, last as it let go
         self.moved = False                     # the view changed during this hold: let_go() needs to know
         self.over = False
         self.ev: _hypr.Events | None = None
@@ -444,7 +504,7 @@ class _Front(threading.Thread):
             if self.over:
                 return
             fronts, focused = _fronts()            # after connecting, so that no change is missed
-            self.mon = self.mon or focused
+            self.mon, self.on = self.mon or focused, focused
             if not start:
                 start.append(fronts.get(self.mon))
             while fronts.get(self.mon) == start[0]:
@@ -458,6 +518,9 @@ class _Front(threading.Thread):
     def lines(self, ev: _hypr.Events) -> list[bytes]:
         """Return the next events. An Escape among them closes a holder that doesn't get the keys yet."""
         got = list(ev.lines())
+        for ln in got:
+            if ln.startswith(b"focusedmonv2>>") and not self.over:
+                self.on = ln[14:].rpartition(b",")[0].decode(errors="replace")
         if any(ln.startswith(self.ESCAPE) for ln in got):
             from gi.repository import GLib
             GLib.idle_add(_early_escape, self, time.monotonic())
@@ -465,6 +528,9 @@ class _Front(threading.Thread):
 
 
 _front: _Front | None = None                       # the present hold, or the last one
+
+
+_handing_over = False
 
 
 def _holding() -> list:
@@ -485,7 +551,25 @@ def _give_way(why: str) -> None:
         if cb is None or (w in _system and why != "release") or (w in _stay and why == "moved"):
             continue
         print(f"modal: {why}: closing", file=sys.stderr, flush=True)
-        GLib.idle_add(lambda cb=cb: (cb(), False)[1])
+        GLib.idle_add(_close, cb, why == "newer")
+
+
+def _close(cb: Callable, handing_over: bool) -> bool:
+    global _handing_over
+    _handing_over = handing_over
+    try:
+        cb()
+    finally:
+        _handing_over = False
+    return False
+
+
+def handing_over() -> bool:
+    """Return whether a window's `close` is running because another card opens.
+
+    That one dims the screen too. If this one's dimming went at once, the screen would flash between them.
+    """
+    return _handing_over
 
 
 def _front_moved(hold: _Front) -> bool:
@@ -681,6 +765,23 @@ def rest_s(win) -> float:
     return max(0.0, _moved.get(win, 0.0) + FOLLOW_S - time.monotonic())
 
 
+def _in_sight(win: dict, mons: list) -> bool:
+    """Return whether a window is on the workspace in front on its screen, or pinned."""
+    m = next((m for m in mons if m["id"] == win.get("monitor")), {})
+    front = (m.get("specialWorkspace") or {}).get("id") or (m.get("activeWorkspace") or {}).get("id")
+    return bool(win.get("pinned")) or front is not None and (win.get("workspace") or {}).get("id") == front
+
+
+def focus_is_right(act: dict, mons: list) -> bool:
+    """Return whether the window with the focus can keep it after a layer has let go of the keyboard.
+
+    It is in sight, on the screen with the focus or on the one that had it as the layer let go. Hyprland can have
+    focused the pointer's screen meanwhile. See _Stays.
+    """
+    m = next((m for m in mons if m["id"] == act.get("monitor")), {})
+    return _in_sight(act, mons) and (act.get("pinned") or m.get("focused") or _front is not None and m.get("name") == _front.on)
+
+
 def _target() -> str | None:
     """Return the window to focus on the focused screen, or None to leave focus alone.
 
@@ -690,20 +791,21 @@ def _target() -> str | None:
     m = next((x for x in mons if x.get("focused")), None)
     if not m:
         return None
-    front = (m.get("specialWorkspace") or {}).get("id") or (m.get("activeWorkspace") or {}).get("id")
-    if isinstance(act, dict) and act.get("address") and (act.get("pinned") or (act.get("workspace") or {}).get("id") == front):
+    if isinstance(act, dict) and act.get("address") and focus_is_right(act, mons):
         return None
+    front = (m.get("specialWorkspace") or {}).get("id") or (m.get("activeWorkspace") or {}).get("id")
     return _front_window(m, clients, front)
 
 
 def focus_in_front(addr: str) -> None:
-    """Focus a window, but leave every screen showing what it shows. Blocks for up to 4 s.
+    """Focus a window, but leave every screen showing what it shows. Blocks for up to 12 s.
 
     Focusing a window on a hidden workspace shows that workspace. A switch made after the window
     was chosen would be undone.
     """
-    # One request, so that nothing can happen between the two looks and the focus.
-    was, now = _hypr.ask("j/monitors", f"dispatch focuswindow address:{addr}", "j/monitors", timeout=2.0)
+    # One request, so that nothing can happen between the two looks and the focus. Hyprland does it even if
+    # nobody waits for the answer. So wait for longer than it stands still, or the view stays changed.
+    was, now = _hypr.ask("j/monitors", f"dispatch focuswindow address:{addr}", "j/monitors", timeout=10.0)
     after, cmds = {m["name"]: m for m in now}, []
     for m in was:
         (ws, ws2), (sp, sp2) = ((m[k], after.get(m["name"], m)[k]) for k in ("activeWorkspace", "specialWorkspace"))
@@ -728,14 +830,20 @@ def focus_until(target: Callable[[], str | None], still: Callable[[], bool] = la
     """Focus the window that target() names until it names none, for up to SEEN_S. Blocks.
 
     Hyprland refuses the focus until it has seen ON_DEMAND. target() chooses again each time, because
-    the user may have switched again. Stops early if still() is false.
+    the user may have switched again. Stops early if still() is false. The time in which Hyprland
+    stands still and answers nothing doesn't count, because it sees no frame then either.
     """
     end = time.monotonic() + SEEN_S
-    while time.monotonic() < end:
+    while time.monotonic() < end and still():
         time.sleep(0.02)
-        if not still() or not (want := target()):
-            break
-        focus_in_front(want)
+        try:
+            if not (want := target()):
+                break
+            focus_in_front(want)
+        except OSError:
+            if _hypr.gone():
+                raise
+            end = time.monotonic() + SEEN_S
 
 
 def let_go(win, done=None, moved: bool = False) -> None:
@@ -855,10 +963,13 @@ atexit.register(_bye)
 
 # ── the watcher ──────────────────────────────────────────────────────────────────────────────
 # The events that can change what is in front. A holder that dies closes its layer. The custom
-# event comes from binds.conf, for each key that the void submap absorbs.
+# event comes from guard.conf, for each key that the void submap absorbs.
 EVENTS = (b"closelayer>>", b"configreloaded>>", b"activespecialv2>>", b"workspacev2>>", b"activewindowv2>>",
           b"openwindow>>", b"closewindow>>", b"movewindowv2>>", b"focusedmonv2>>", b"monitoraddedv2>>",
           b"monitorremovedv2>>", b"pin>>", b"custom>>digitalis:modal-sync")
+
+# The layers that take the keyboard. The overview is left out: it focuses a window of its own choice.
+TAKERS = tuple(b"digitalis-" + n for n in (b"menu", b"keys", b"quick", b"hud", b"snap", b"auth"))
 
 # WORKAROUND(hyprland 0.53, docs/decisions/0004-modal-submap.md): when a special workspace is
 # put away or a screen goes, focus can stay on a window that is out of sight. Typed keys then
@@ -890,21 +1001,142 @@ def _launched(pid: int) -> float | None:
     while pid > 1:
         try:
             env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-            stat = Path(f"/proc/{pid}/stat").read_bytes()
         except OSError:
             break
         mine = next((e for e in env if e.startswith(b"HL_INITIAL_WORKSPACE_TOKEN=")), None)
         if mine is None or token not in (None, mine):
             break
-        rest = stat[stat.rindex(b")") + 2:].split()
-        token, born, pid = mine, int(rest[19]) / _TICK, int(rest[1])
+        if not (f := procs.stat(pid)):
+            break
+        token, born, pid = mine, int(f[procs.BORN]) / _TICK, int(f[procs.PARENT])
     return born
+
+
+def _still(command: str, warps) -> list[str]:
+    """Return the commands that do this one and leave the pointer alone. warps: cursor:no_warps as it is.
+
+    focuswindow and focusmonitor alone take the pointer along.
+    """
+    nw = int(warps.get("int", 0)) if isinstance(warps, dict) else 0
+    return ["keyword cursor:no_warps 1", f"dispatch {command}", f"keyword cursor:no_warps {nw}"]
+
+
+class _Under:
+    """Focuses a window that opened under one of TAKERS, once that layer has closed.
+
+    Not if another window got focus meanwhile, as one that was picked in a menu does.
+    """
+    # WORKAROUND(hyprland 0.53, docs/decisions/0004-modal-submap.md): a window that opens while a layer
+    # has the keyboard, or is just giving it back, gets no focus, and nothing gives it any later.
+
+    def __init__(self, active: str) -> None:
+        self.active = active.removeprefix("0x").encode()     # the window with focus
+        self.up = 0                              # how many of TAKERS are mapped
+        self.new = b""                           # the last window that opened under them
+        self.due = False
+
+    def line(self, ln: bytes) -> None:
+        word, _, arg = ln.partition(b">>")
+        if word == b"openlayer" and arg in TAKERS:
+            self.up += 1
+        elif word == b"closelayer" and arg in TAKERS:
+            self.up = max(0, self.up - 1)
+            self.due = not self.up and bool(self.new)
+        elif word == b"openwindow" and self.up and arg.split(b",", 3)[2:3] != [THAW_CLASS.encode()]:
+            self.new = arg.split(b",", 1)[0]
+        elif word == b"closewindow" and arg == self.new:
+            self.new, self.due = b"", False
+        elif word == b"activewindowv2" and arg and arg != self.active:
+            self.active, self.new, self.due = arg, b"", False
+
+    def act(self) -> None:
+        """Focus the window that is due. Call it after each burst. It stays due if Hyprland doesn't answer."""
+        if not self.due:
+            return
+        mons, clients, warps = _batch("monitors", "clients", "getoption cursor:no_warps")
+        self.due, new, self.new = False, "0x" + self.new.decode(), b""
+        front = next(((m.get("specialWorkspace") or {}).get("id") or m["activeWorkspace"]["id"] for m in mons if m.get("focused")), None)
+        there = [c for c in clients if c["workspace"]["id"] == front]
+        c = next((c for c in there if c["address"] == new), None)
+        # Not a floating X11 window, which can be a tooltip or a menu, and nothing over a full screen.
+        if c and not (c.get("xwayland") and c.get("floating")) and not any(o.get("fullscreen") for o in there):
+            hypr("[[BATCH]]" + ";".join(_still(f"focuswindow address:{new}", warps)))
+
+
+class _Stays:
+    """Keeps the focus on the screen of the window that has the keys, when only Hyprland moved it to the pointer's screen."""
+    # WORKAROUND(hyprland 0.53, docs/develop/keyboard-focus.md): when a layer closes or lets go of the keyboard,
+    # Hyprland acts as if the mouse had moved (LayerSurface.cpp, onUnmap), and focuses the screen with the
+    # pointer. The window keeps the keys, but the next shortcut and the next window go to the other screen.
+    # A person who goes to an empty screen leaves the same events, but mostly the pointer has moved, by hand or
+    # with the shortcut. It can rest there already, so the focus goes back only after a layer's end.
+
+    NEXT_S = 1.5                                 # at most from that end to such a focus, mostly 0.5 s
+
+    def __init__(self) -> None:
+        self.rest: dict | None = None            # where the pointer was when the focus was last right
+        self.due = True
+        # When a layer last closed or let go of the keyboard: inf while one holds it.
+        self.ended = -math.inf
+        # When the cheat sheet last said that its shortcut goes to a workspace. One that is in sight already has no event.
+        self.goes = -math.inf
+        self.after = False                       # whether to give the next focus back
+
+    def line(self, ln: bytes, now: float) -> None:
+        if ln.startswith(b"focusedmonv2>>"):
+            self.due, self.after = True, now < self.ended + self.NEXT_S and now >= self.goes + self.NEXT_S
+        elif ln.startswith(b"closelayer>>"):
+            self.ended = max(self.ended, now)
+        elif ln.startswith(b"workspacev2>>"):
+            self.ended = self.goes = -math.inf   # somebody goes to a workspace
+        elif ln == b"custom>>digitalis:goes":
+            self.goes = now
+        elif ln == b"submap>>" + SUBMAP.encode():
+            self.ended = math.inf
+        elif ln.startswith(b"submap>>") and self.ended == math.inf:
+            self.ended = now
+
+    def act(self) -> None:
+        """Give the focus back if a layer closed and the pointer hasn't moved. Call it after each burst. It stays due if Hyprland doesn't answer.
+
+        The order of the events doesn't tell: on a busy computer, the submap changes only after the layer has let go.
+        """
+        if not self.due:
+            return
+        mons, act, at, lock, warps = _batch("monitors", "activewindow", "cursorpos", "locked", "getoption cursor:no_warps")
+        self.due = False
+        home = next((m for m in mons if m["id"] == act.get("monitor")), None)
+        if lock.get("locked"):
+            return                               # the lock screen has the keys, wherever Hyprland put it
+        if home is None or home["focused"]:
+            # Also after a shortcut to the other screen: that focuses a window there, or none.
+            self.rest = at
+        elif at == self.rest and self.after and _in_sight(act, mons):
+            hypr("[[BATCH]]" + ";".join(_still(f"focusmonitor {home['name']}", warps)))
+        else:
+            self.rest = None
+
+
+def _placed(sp: str) -> bool:
+    """Return whether a line of the user's own puts windows on that special workspace."""
+    def text(file: Path, deep: int = 4) -> str:
+        try:
+            said = re.sub(r"(?<!#)#(?!#).*", "", file.read_text(errors="replace"))
+        except OSError:
+            return ""
+        for name in re.findall(r"^\s*source\s*=\s*(.*\S)", said, re.M) if deep else ():
+            path = file.parent / os.path.expanduser(name)
+            for f in path.parent.glob(path.name) if path.name else ():
+                said += "\n" + text(f, deep - 1)
+        return said
+    conf = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "hypr/local.conf"
+    return bool(re.search(rf"\bworkspace[\s=]+{re.escape(sp)}(?![\w-])", re.sub(r"(?m)^\s*bind.*togglespecialworkspace.*$", "", text(conf))))
 
 
 class _Late:
     """Brings a window in front if it opened on a special workspace that was put away meanwhile.
 
-    A window that was sent there, or that a rule placed there, stays. The event order tells when a
+    A window that was sent there stays, and all do where a rule of the user's own names the workspace. The event order tells when a
     special workspace was visible. Hyprland's later answer can't, because the window and the
     put-away arrive in one burst.
     """
@@ -974,15 +1206,14 @@ class _Late:
             if launch:
                 t = _launched(c.get("pid") or 0)
                 if t is None or not self._out_at(sp, t):
-                    continue                         # sent there, or placed by a rule
+                    continue                         # sent there
+            if _placed(sp):
+                continue
             to = front or str((m.get("activeWorkspace") or {}).get("id"))
             cmds.append(f"dispatch movetoworkspacesilent {to},address:{c['address']}")
             last = c["address"]
         if last:
-            # focuswindow would move the pointer to the window and show it after a key press hid it.
-            nw = int(warps.get("int", 0)) if isinstance(warps, dict) else 0
-            hypr("[[BATCH]]" + ";".join([*cmds, "keyword cursor:no_warps 1", f"dispatch focuswindow address:{last}",
-                                         f"keyword cursor:no_warps {nw}"]))
+            hypr("[[BATCH]]" + ";".join([*cmds, *_still(f"focuswindow address:{last}", warps)]))
             print(f"modal: {len(cmds)} window(s) opened on a special workspace that had gone: brought in front",
                   file=sys.stderr, flush=True)
 
@@ -1032,7 +1263,9 @@ def _follow(owed: bool = False) -> None:
     """
     ev, lives = _hypr.Events(), _Lives()
     try:
-        late = _Late(*_batch("monitors"))
+        _guard_lock_keys()
+        mons, active = _batch("monitors", "activewindow")
+        late, under, stays = _Late(mons), _Under(active.get("address", "")), _Stays()
         thaw: set[bytes] = set()                 # thaw's windows: ignore their events
         look: float | None = 0.0                 # when to sync next (time.monotonic); None: after an event
         tries = -1                               # syncs in a row without an answer; -1 before the first
@@ -1040,6 +1273,8 @@ def _follow(owed: bool = False) -> None:
             lines = ev.lines(None if look is None else look - time.monotonic(), tuple(lives.fds.values()))
             now = _boot()
             for ln in lines:
+                under.line(ln)
+                stays.line(ln, now)
                 try:
                     late.line(ln, now)
                 except ValueError:
@@ -1056,12 +1291,16 @@ def _follow(owed: bool = False) -> None:
                 elif ln.startswith(EVENTS):
                     look = 0.0
                     owed = owed or ln.startswith(LEFT_BEHIND)
+                    if ln.startswith(b"configreloaded>>"):
+                        _guard_lock_keys()
             if lives.gone():
                 look = 0.0
             try:
                 late.act()
+                under.act()
+                stays.act()
             except (OSError, ValueError, KeyError, TypeError) as e:
-                print(f"modal: a window late for its special workspace: {e!r}", file=sys.stderr, flush=True)
+                print(f"modal: a window that opened out of sight or under a layer, or the focus as one closed: {e!r}", file=sys.stderr, flush=True)
             if look is None or time.monotonic() < look:
                 continue
             got = sync(refocus=owed)
@@ -1074,6 +1313,8 @@ def _follow(owed: bool = False) -> None:
             owed = owed and got in OWED
             tries = max(tries, 0) + 1 if got in (UNKNOWN, BUSY) else 0
             look = time.monotonic() + 0.1 * 2 ** (tries - 1) if 0 < tries <= RETRIES else None
+            if (under.due or stays.due) and look is None:
+                look = time.monotonic() + 0.1
     finally:
         ev.close()
         lives.close()

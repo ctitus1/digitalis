@@ -100,6 +100,8 @@ class Whole(Gtk.BoxLayout):
     """
 
     def do_measure(self, widget: Gtk.Widget, orientation: Gtk.Orientation, for_size: int):
+        # The width doesn't depend on a height. With one, GTK would warn of each part that needs more.
+        for_size = -1 if orientation == Gtk.Orientation.HORIZONTAL else for_size
         minimum, natural, _mb, _nb = Gtk.BoxLayout.do_measure(self, widget, orientation, for_size)
         n = step(widget)
         style = widget.get_style_context()     # deprecated in GTK 4.10, without a replacement

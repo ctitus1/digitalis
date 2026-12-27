@@ -1,14 +1,14 @@
 """The media players on the session bus (MPRIS), and the way back to a player's window."""
 from __future__ import annotations
 
+import itertools
 import json
 import threading
 import time
-from pathlib import Path
 
 from gi.repository import Gio, GLib
 
-from common import labels, mediawin
+from common import labels, mediawin, procs
 
 from .core import hypr
 
@@ -36,6 +36,7 @@ class Player:
         self.active = 0.0                     # when it started to play, or changed its track
         self.can_raise = False
         self.can_next = self.can_prev = True  # until the player says otherwise
+        self.can_seek = False
 
     @property
     def app(self) -> str:
@@ -213,6 +214,8 @@ class Mpris:
             p.can_next = bool(d["CanGoNext"])
         if "CanGoPrevious" in d:
             p.can_prev = bool(d["CanGoPrevious"])
+        if "CanSeek" in d:
+            p.can_seek = bool(d["CanSeek"])
         if "Position" in d:
             p.pos, p.pos_at = d["Position"] / 1e6, time.monotonic()
         elif "Metadata" in d and p.title != old_title:
@@ -246,6 +249,15 @@ class Mpris:
     def control(self, p: Player, method: str) -> None:
         self._call(p.name, PLAYER_IF, method)
 
+    def seek(self, p: Player, to: float) -> None:
+        """Go to this second of the track."""
+        track, by = str(p.meta.get("mpris:trackid") or ""), to - p.position()
+        p.pos, p.pos_at = to, time.monotonic()
+        if track.startswith("/") and GLib.Variant.is_object_path(track):
+            self._call(p.name, PLAYER_IF, "SetPosition", GLib.Variant("(ox)", (track, round(to * 1e6))))
+        else:                                    # SetPosition needs the track's name
+            self._call(p.name, PLAYER_IF, "Seek", GLib.Variant("(x)", (round(by * 1e6),)))
+
     def focus(self, p: Player) -> None:
         """Focus the window that plays, on a thread, and ask the player to raise itself.
 
@@ -278,15 +290,7 @@ class Mpris:
         A player in a terminal has the terminal's window. Blocks on Hyprland, so not for the UI
         thread.
         """
-        pids, pid = set(), p.pid
-        for _ in range(4):
-            if pid <= 1:
-                break
-            pids.add(pid)
-            try:
-                pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-            except (OSError, ValueError, IndexError):
-                break
+        pids = set(itertools.islice(procs.above(p.pid), 4))
         try:
             clients = [c for c in json.loads(hypr("j/clients")) if c.get("mapped", True)]
         except (OSError, ValueError):

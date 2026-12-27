@@ -2,17 +2,18 @@
 """The bar on its own Waybar: the room beside every hairline is the same, whatever is visible.
 
 A figure that changes moves nothing. The battery shows what the charger does, as a picture and in
-words.
+words. Do not disturb has a mark.
 """
 import subprocess
 
 from _bar import CONFIG, Bar, enter_bar
-from _rig import Path, check, done, until
+from _rig import Path, check, done, running, until
 
 enter_bar(__file__, 90, CONFIG)
 f = Path.home() / "digitalis" / CONFIG
 f.write_text(f.read_text().replace('"interval": 20,\n    "states"', '"interval": 1,\n    "states"'))    # no power event reaches the box
 b = Bar(llm="Qwen3", dgpu="off")
+from common.panels import DND_MARK  # noqa: E402 - Bar puts widgets/ on the path
 b.screen(2560, 1600, 1)
 b.sound()
 
@@ -73,5 +74,14 @@ for kernel, percent, said in (("Charging", 68, "charging"), ("Not charging", 80,
     check(f"{kernel}: {words()['BAT'][2]}, {room} px for its mark", there and 9 <= room <= 13)
 b.power("Discharging", 68)
 check("unplugged: the mark goes", shows("BAT 68% on battery") and words()["BAT"][1] == alone[1])
+bell = lambda: any(t.startswith(DND_MARK) for *_, t in b.texts())
+mako = lambda *how: subprocess.run(["makoctl", "mode", *how], check=False, capture_output=True, text=True).stdout.split()
+mako("-a", "dnd")
+check("Do not disturb shows beside the time", until(bell, 3))
+for pid in running("mako"):
+    subprocess.run(["kill", str(pid)], check=False)
+check("and says what a new mako does", until(lambda: running("mako") and bell() == ("dnd" in mako()), 8, 0.3))
+mako("-r", "dnd")
+check("and goes with it", until(lambda: not bell(), 5))
 check(f"no trouble in the logs ({b.troubles()})", not b.troubles())
 done()

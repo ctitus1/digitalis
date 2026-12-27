@@ -54,8 +54,7 @@ void main() {
         float nb = float(uP_bands);
         float x = lit * nb;
         float fw = max(fwidth(x), 1e-3);
-        float st = floor(x) + smoothstep(0.5 - fw, 0.5 + fw, fract(x) - 0.5 + 0.5) * 0.0;
-        st = min(floor(x - 0.5 * fw) + smoothstep(-fw, fw, fract(x) - 1.0 + 0.5 * fw), nb - 1.0);
+        float st = min(floor(x - 0.5 * fw) + smoothstep(-fw, fw, fract(x) - 1.0 + 0.5 * fw), nb - 1.0);
         float t = clamp(st / max(nb - 1.0, 1.0), 0.0, 1.0);
         t *= t;
         col = t < 0.5 ? mix(uBg * 0.8, uN3, t * 2.0) : mix(uN3, uN4, t * 2.0 - 1.0);

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """The live wallpaper: the app that draws a scene behind the windows of every screen.
 
 The scenes: `rain` and `soundbar` are falling code, `lidar` and `highway` a car's laser scan of a
@@ -117,7 +117,7 @@ from control import Control  # noqa: E402
 from common import labels, resident  # noqa: E402
 from desktop import Desktop  # noqa: E402
 from music import Audio  # noqa: E402
-from pace import Pace  # noqa: E402
+from pace import Pace, Spare  # noqa: E402
 from shaders import GLYPH_SCENES  # noqa: E402
 
 # The shaders' clocks are float32 and lose precision as they grow, so they start again from zero.
@@ -136,6 +136,7 @@ DIM_CURVE = (0.16, 1.0, 0.3, 1.0)
 # fade (fadeLayersOut) would look like a cut: its curve keeps the layer almost whole until the last
 # 40 ms.
 LEAVE_S = 0.4
+COME_S = 0.25                               # the same as it is turned on
 
 
 def bezier(x: float, p1x: float, p1y: float, p2x: float, p2y: float) -> float:
@@ -174,7 +175,9 @@ class WallApp(Gtk.Application, Desktop, Control):
         self.sweep = (self.t * 2.2) % math.tau
         self.flow = self.t * 9.0
         # In performance mode it starts as a still: it must not play behind a game that is running.
-        self.paused = not (args.snapshot or args.render) and read_settings(STATE)["perf"]
+        self.perf = not (args.snapshot or args.render) and read_settings(STATE)["perf"]
+        self.calm = False                   # GTK's animations are off, so nothing moves here either
+        self.paused = self.perf             # one of the two
         self.lock_file = False              # the lock screen is up, by its PID file (_watch_lock)
         self.lock_hint = False              # the same by logind, for another lock screen
         self.locked = False
@@ -189,6 +192,7 @@ class WallApp(Gtk.Application, Desktop, Control):
         self.due = 0.0                      # when the next frame is due (_tick)
         self.begun = 0.0                    # when the current frame began
         self.pace = Pace()                  # keeps frames in step with the screen's refreshes
+        self.spare: Spare | None = None     # set where the processor draws (area.py)
         self.gen = 0                        # the frame chain's number; _schedule() ends the older
         self.ticking = False                # whether a frame chain runs
         self.chain_fps = 0.0                # its rate
@@ -233,7 +237,7 @@ class WallApp(Gtk.Application, Desktop, Control):
     # palette / state ---------------------------------------------------------
     def reload(self) -> str:
         """Read palette and state again: set the colours to ease to. Return the scene asked for."""
-        pal = load_palette(Path(self.args.palette))
+        pal = load_palette(PALETTE)
         st = read_settings(STATE, mode=pal.get("mode"))
         mode = self.args.mode or st["mode"]
         m = pal["modes"].get(mode) or pal["modes"].get("orange") or next(iter(pal["modes"].values()))
@@ -344,7 +348,7 @@ class WallApp(Gtk.Application, Desktop, Control):
         path = media.CONF / "reels" / f"{rid}.json"
         try:
             stamp = path.stat().st_mtime
-        except OSError:
+        except (OSError, ValueError):
             stamp = 0.0
         if self.reel is not None and self.reel.id == rid and self.reel_stamp == stamp:
             return False
@@ -357,9 +361,16 @@ class WallApp(Gtk.Application, Desktop, Control):
             return False
         keep = self.reel if self.reel is not None and self.reel.id == rid else None
         self.reel = media.Reel(rid, data, RUN)
+        self.reel.leaving = self._keep
         gone = keep is not None and self.reel.go_on(keep)       # its file was edited
         self.reel_stamp = stamp
         return gone
+
+    def _keep(self) -> None:
+        """Keep each screen's picture for the transition that is about to start."""
+        if not self.paused:
+            for a in self.areas:
+                a.keep()
 
     def _reel_moved(self, what: str) -> None:
         """Show the reel's current item or look, after it moved on."""
@@ -436,6 +447,7 @@ class WallApp(Gtk.Application, Desktop, Control):
         ground = "rgba({}, {}, {}, 0.80)".format(*(round(c * 255) for c in self.tag_col[3]))
         css = f"""
         .wall-tag-strip {{ background: transparent; }}
+        .wall-cover {{ background: {self.flat}; }}
         .wall-tag {{ margin: 0 34px 34px 34px; background: {ground}; border-radius: 0 2px 2px 0; }}
         .wall-tag label {{ font-family: "{self.tag_font}"; font-size: 12.5px; letter-spacing: 1.5px;
                           color: {dim}; font-feature-settings: "tnum"; }}
@@ -472,8 +484,11 @@ class WallApp(Gtk.Application, Desktop, Control):
                 self._make_window(m)
         self.hold()
         if not self.args.snapshot:
-            write_pid("wall")
-            resident.on_signal(signal.SIGUSR1, lambda: self.set_paused(True), stay=True)
+            settings = Gtk.Settings.get_default()
+            settings.connect("notify::gtk-enable-animations", lambda *_: self._still(self.perf))
+            self._still(self.perf)
+            resident.write_pid("wall")
+            resident.on_signal(signal.SIGUSR1, lambda: self._still(True), stay=True)
             resident.on_signal(signal.SIGUSR2, self._sig_reload, stay=True)
             resident.on_signal(signal.SIGTERM, self._sig_quit)
             resident.on_signal(signal.SIGINT, self._sig_quit)
@@ -503,8 +518,7 @@ class WallApp(Gtk.Application, Desktop, Control):
         except AttributeError:
             pass
         overlay = Gtk.Overlay()
-        area.holder = NativePixels(area)
-        overlay.set_child(area.holder)
+        overlay.set_child(NativePixels(area))
         if not self.args.snapshot and not self.args.no_tag:
             tag = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
             tag.add_css_class("wall-tag")
@@ -525,6 +539,10 @@ class WallApp(Gtk.Application, Desktop, Control):
             tag.set_opacity(area.dim)
         win.set_child(overlay)
         if monitor is not None:
+            # Hyprland's own fade of a layer this large held up the whole desktop on a busy GPU.
+            area.covered = 1.0
+            win.add_tick_callback(self._come_tick, area, overlay, self._cover(overlay, 1.0), [])
+            self._dim_tag(area)
             # Ask this last, after all that takes long: a window names its screen when it is
             # presented. If the screen isn't there, _monitors_changed() hears of it too and
             # _rebuild() follows.
@@ -792,7 +810,7 @@ class WallApp(Gtk.Application, Desktop, Control):
 
     def dim_goal(self, area: WallArea) -> float:
         # Hyprland dims the windows behind a scratchpad. This does the same (DIM_S).
-        return (0.4 if self.paused else 1.0) * (0.5 if self.mon_state(area)["special"] else 1.0)
+        return (0.4 if self.perf else 1.0) * (0.5 if self.mon_state(area)["special"] else 1.0)
 
     def settling(self) -> bool:
         """Return whether a picture that doesn't move needs frames yet.
@@ -823,9 +841,11 @@ class WallApp(Gtk.Application, Desktop, Control):
     def base_fps(self) -> float:
         """Return the rate wherever the wallpaper shows, 60 on AC and 30 on battery, with or without music.
 
-        At 15 the rain visibly steps. A frame takes 1 to 4 ms of the iGPU.
+        At 15 the rain visibly steps. A frame takes 1 to 4 ms of the iGPU. Where the processor draws,
+        it is what that can spare.
         """
-        return self.args.fps_battery if self.on_battery else self.args.fps_audio
+        fps = 30.0 if self.on_battery else 60.0
+        return min(fps, self.spare.fps) if self.spare else fps
 
     def area_fps(self, area: WallArea) -> float:
         """Return the rate this screen wants, for what covers it."""
@@ -974,7 +994,7 @@ class WallApp(Gtk.Application, Desktop, Control):
     def _dim_tag(self, a: WallArea) -> None:
         # The cover of _sig_quit() doesn't lie over a tag's own window, so the tag fades with it.
         if a.tag:
-            seen = a.dim * (1.0 - self.gone if a.tag_win is not None else 1.0)
+            seen = a.dim * (1.0 - max(self.gone, a.covered) if a.tag_win is not None else 1.0)
             if abs(a.tag.get_opacity() - seen) > 0.002:
                 a.tag.set_opacity(seen)
 
@@ -1023,6 +1043,9 @@ class WallApp(Gtk.Application, Desktop, Control):
             if self.paused and int(now) != self.label_s:
                 self.kick.set()                     # notices screens that went off
             self.label_s = int(now)
+            if self.spare and not self.paused and not self.all_full:
+                look = self.media.look.id if self.media is not None and self.media.look else ""
+                self.spare.look(time.monotonic(), time.process_time(), (self.view(), look, tuple(a.connector for a in self.areas)))
             self._update_labels()
         beat, led = self.pace.beat(fps_at_schedule) * fps_at_schedule, False
         for a in self.areas:
@@ -1073,8 +1096,16 @@ class WallApp(Gtk.Application, Desktop, Control):
             self.media.hold(self.paused or self.hidden() or self.broken, perf=self.paused)
 
     # signals ---------------------------------------------------------------
+    def _still(self, perf: bool) -> None:
+        """Take over performance mode, on or off, and whether the person wants things to move at all."""
+        turned, self.perf = perf != self.perf, perf
+        self.calm = not Gtk.Settings.get_default().get_property("gtk-enable-animations")
+        self.set_paused(perf or self.calm)
+        if turned:
+            self._quicken()                             # for the dim, if it was a still already
+
     def set_paused(self, on: bool) -> None:
-        """Hold a dimmed still for performance mode, or play again. Frames run on for the dim."""
+        """Hold a still, or play again. Performance mode dims it, and frames run on for that."""
         if on == self.paused:
             return
         self.paused = on
@@ -1090,7 +1121,7 @@ class WallApp(Gtk.Application, Desktop, Control):
             self._snap_colours()
         was = self.scene
         self._switch(scene)
-        self.set_paused(read_settings(STATE)["perf"])
+        self._still(read_settings(STATE)["perf"])
         self._update_labels()
         self._redraw(at_once=self.scene != was)
         self._quicken()
@@ -1129,28 +1160,39 @@ class WallApp(Gtk.Application, Desktop, Control):
             self.quit()
             return False
         self.leaving = time.monotonic()
-        prov = Gtk.CssProvider()
-        css = f".wall-leave {{ background-color: {self.flat}; }}"
-        try:
-            prov.load_from_string(css)
-        except AttributeError:
-            prov.load_from_data(css, -1)
-        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), prov,
-                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
         for a in self.areas:
             a.queue_render()                            # GTK must draw a frame itself for the cover to lie on
         for win in self.windows:
             overlay = win.get_child()
             if not isinstance(overlay, Gtk.Overlay):
                 continue
-            cover = Gtk.Box()
-            cover.add_css_class("wall-leave")
-            cover.set_can_target(False)
-            cover.set_opacity(0.0)
-            overlay.add_overlay(cover)             # not over the tag, which fades in _dim_tag()
-            win.add_tick_callback(self._leave_tick, cover)
+            win.add_tick_callback(self._leave_tick, self._cover(overlay, 0.0))
         GLib.timeout_add(int(LEAVE_S * 1000) + 400, self._left)
         return False
+
+    def _cover(self, overlay: Gtk.Overlay, opacity: float) -> Gtk.Widget:
+        """Lay the flat background over the picture, not over the tag, which fades in _dim_tag()."""
+        cover = Gtk.Box()
+        cover.add_css_class("wall-cover")
+        cover.set_can_target(False)
+        cover.set_opacity(opacity)
+        overlay.add_overlay(cover)
+        return cover
+
+    def _come_tick(self, _win, _clock, area: WallArea, overlay, cover, begun: list[float]) -> bool:
+        """Fade a new window in from the flat background, from its first picture on."""
+        if area.drew is None and area.state != "failed":
+            return GLib.SOURCE_CONTINUE
+        if not begun:
+            begun.append(time.monotonic())
+        x = min(1.0, (time.monotonic() - begun[0]) / COME_S)
+        area.covered = 1.0 - x * x * (3.0 - 2.0 * x)
+        cover.set_opacity(area.covered)
+        self._dim_tag(area)
+        if x < 1.0:
+            return GLib.SOURCE_CONTINUE
+        overlay.remove_overlay(cover)
+        return GLib.SOURCE_REMOVE
 
     def _leave_tick(self, _win, _clock, cover) -> bool:
         x = min(1.0, (time.monotonic() - self.leaving) / LEAVE_S)
@@ -1188,11 +1230,7 @@ def main() -> None:
     ap.add_argument("--mode", help="palette mode (default: current)")
     ap.add_argument("--scene", help="default: state.json 'wall'")
     ap.add_argument("--item", help="a feed, mesh, reel or scene item as JSON (tests, snapshots): state.json aside")
-    ap.add_argument("--palette", default=str(PALETTE))
     ap.add_argument("--fps", type=float, default=30)
-    ap.add_argument("--fps-battery", type=float, default=30, help="on battery")
-    ap.add_argument("--fps-audio", type=float, default=60,
-                    help="on AC: the music rate, kept in silence too")
     ap.add_argument("--no-audio", action="store_true")
     ap.add_argument("--no-tag", action="store_true", help="hide the corner telemetry tag")
     ap.add_argument("--render", help="render --frames frames of --item (or --scene) side by side into this PNG, "

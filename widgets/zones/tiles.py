@@ -22,6 +22,7 @@ import os
 import re
 import time
 
+from common import procs
 from place import BEHIND, Geo, above, area, ask, hj, hypr, logical, option, ours_to_place, settle, xpopup
 
 PROBE = 8               # px a probe moves a line
@@ -134,11 +135,7 @@ def is_term(k: dict) -> bool:
         return True
     pid = k.get("pid") or 0
     if pid > 0 and pid not in _comm:
-        try:
-            with open(f"/proc/{pid}/comm") as f:
-                _comm[pid] = f.read().strip().lower()
-        except OSError:
-            _comm[pid] = ""
+        _comm[pid] = procs.name(pid).lower()
         if len(_comm) > 500:
             _comm.clear()
     return _comm.get(pid, "") in TERM_COMMS
@@ -428,6 +425,9 @@ def turned(addr: str, focused: str | None, *cmds: str) -> list[str]:
 
 
 # ── even out ──────────────────────────────────────────────────────────────────────────────────
+OTHER_LAYOUT = "Only Hyprland's dwindle layout can be evened out, and another one is in use."
+
+
 def equalize(p: tuple | None = None) -> str:
     """Share out each row and column of a workspace evenly, and return what was done in words.
 
@@ -435,7 +435,7 @@ def equalize(p: tuple | None = None) -> str:
     """
     g = geo(0)
     if not g.dwindle:
-        return "Only Hyprland's dwindle layout can be evened out, and another one is in use."
+        return OTHER_LAYOUT
     res = ask("j/monitors", "j/clients", "j/activewindow")
     if len(res) < 2:
         return "Hyprland didn't say where the windows are. Nothing moved."
@@ -561,6 +561,28 @@ class Scene:
                         return True
         return False
 
+    def bare(self, p: tuple) -> bool:
+        """Return whether the wallpaper is under a point: no window, bar, menu or notification.
+
+        A gap or an edge that hit() answers for belongs to its window: a press there was meant for that.
+        """
+        m = next((m for m in self.mons if m["x"] <= p[0] < m["x"] + m["lw"] and m["y"] <= p[1] < m["y"] + m["lh"]), None)
+        if not m or not self.by.get(m["id"]) or any(_in(r, p) for r in self.panels):
+            return False
+        _ws, floats, ls, _box = self.by[m["id"]]
+        return not any(_in(l.f, p) for l in [*(l for _k, l in floats), *ls]) and self.hit(p) is None
+
+    def beside(self, p: tuple) -> str:
+        """Return the open special workspace that a point is beside, or "": on the dimmed desktop, clear of its windows and panels."""
+        m = next((m for m in self.mons if m["x"] <= p[0] < m["x"] + m["lw"] and m["y"] <= p[1] < m["y"] + m["lh"]), None)
+        got = self.by.get(m["id"]) if m else None
+        if not got or got[0] >= 0 or got[0] != (m.get("specialWorkspace") or {}).get("id") or any(_in(r, p) for r in self.panels):
+            return ""
+        _ws, floats, ls, box = got
+        if not (floats or ls) or ls and _in(box, p) or any(_in(l.f, p) for _k, l in floats) or self.hit(p):
+            return ""
+        return m["specialWorkspace"]["name"]
+
     def ring(self, l: Leaf) -> tuple:
         """Return the outer limit of a window's edge, which begins at the core (Leaf)."""
         r = self.g.reach
@@ -618,11 +640,11 @@ class Scene:
         It is the fan of the edge or corner that will move. On a line between two tiled windows, it
         is that of the window whose half of the gap the pointer is in, as in Hyprland. It is
         "default" on an outer border of the tiled windows, where Hyprland would show an edge's fan
-        and there is no line to move.
+        and there is no line to move, and beside an open scratchpad.
         """
         h = self.hit(p)
         if not h:
-            return None
+            return "default" if self.beside(p) else None
         if h["sides"]:
             return SHAPE[h["sides"]]
         return "default" if h["kind"] == "tiled" and h["live"] else None
@@ -653,8 +675,7 @@ class Scene:
             xs = sorted({int(round(v)) for v in xs if mx[0] <= v <= mx[2]})
             ys = sorted({int(round(v)) for v in ys if mx[1] <= v <= mx[3]})
             seen = set()
-            for l in ls:
-                ring, inner = self.ring(l), l.k
+            for ring, inner in [*((self.ring(l), l.k) for l in ls), *([(mx, (0, 0, 0, 0))] if ls and got[0] < 0 else [])]:
                 for yi in range(len(ys) - 1):
                     y0, y1 = ys[yi], ys[yi + 1]
                     if y1 <= ring[1] or y0 >= ring[3]:
@@ -701,6 +722,18 @@ def hit(p: tuple, clients: list, mons: list, layers: dict, g: Geo, inset: bool =
 
 
 # ── an edge drag ──────────────────────────────────────────────────────────────────────────────
+def look_held(*cmds: str) -> list:
+    """Send commands, and return the pointer and the windows after them.
+
+    On a busy machine an answer can take over a second. A drag then goes on with the next look. The
+    commands aren't sent again: they may have arrived, and the next step is worked out from what is there.
+    """
+    try:
+        return ask(*cmds, "j/cursorpos", "j/clients")
+    except TimeoutError:
+        return ask("j/cursorpos", "j/clients")
+
+
 def drag_line(p0: tuple, h: dict, g: Geo, held, log=lambda *a: None) -> bool:
     """Move the lines under a press between tiled windows with the pointer, until held() is False.
 
@@ -733,7 +766,7 @@ def drag_line(p0: tuple, h: dict, g: Geo, held, log=lambda *a: None) -> bool:
     while moves:
         time.sleep(max(0.0, t_ask + pace - time.monotonic()))     # one look a frame at most
         t_ask = time.monotonic()
-        res = ask(*cmds, "j/cursorpos", "j/clients")
+        res = look_held(*cmds)
         cur = next((r for r in res if isinstance(r, dict) and "x" in r), None)
         cl = next((r for r in reversed(res) if isinstance(r, list)), None)
         if cur is None or cl is None:
@@ -775,15 +808,16 @@ def drag_float(p0: tuple, h: dict, held) -> None:
     sent, end, last, pace = None, time.monotonic() + 120, False, frame_time()
     while True:
         t_ask = time.monotonic()
-        res = ask("j/cursorpos", "j/clients")
+        res = look_held()
         cur = next((r for r in res if isinstance(r, dict) and "x" in r), None)
         now = next((c for r in res if isinstance(r, list) for c in r if c["address"] == k["address"]), None)
         if cur is None or now is None:
             break
-        if sent and now["size"][0] > sent[2] + 1:
-            mw, sent = now["size"][0], None
-        if sent and now["size"][1] > sent[3] + 1:
-            mh, sent = now["size"][1], None
+        (ww, wh), asked = now["size"], sent      # one look for both, so that a corner comes back in one step
+        if asked and ww > asked[2] + 1:
+            mw, sent = ww, None
+        if asked and wh > asked[3] + 1:
+            mh, sent = wh, None
         dx, dy = round(cur["x"] - p0[0]), round(cur["y"] - p0[1])
         x, y, w, hh = x0, y0, w0, h0
         if "r" in sides:

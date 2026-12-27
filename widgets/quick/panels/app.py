@@ -13,20 +13,32 @@ import time
 import cairo
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from common import env as _env, modal, pixels, recursor, resident, words
+from common import env as _env, modal, pixels, recursor, resident, sheets, words
 from common.keep import keep, report
 from common.labels import EXIT_MS, PANEL_MS
 
-from .core import CURRENT, RUN, SOCK, bg, hypr, unix_signal_add
+from . import drives
+from .core import CURRENT, DG, RUN, SOCK, bg, hypr, launch, unix_signal_add
 from .ui import box, lbl, legacy_event, Spark, Tight
-from .base import Panel
+from .base import own_fault, Panel
 from .mpris import Mpris
 from .display import Display
 from .hover import (AHEAD_MS, AIM_DY, AIM_MS, AIM_REACH, AIM_SLOPE, DROP_WAIT_MS, DWELL_MS, GRACE_MS, Hover,
                     logical, shown_window)
-from .registry import BAR_ORDER, PANELS, TITLE, WIDTH
+from .registry import BAR_ORDER, Faulty, PANELS, stand_in, TITLE, WIDTH
 
 LayerShell = _env.layer_shell()
+
+AGAIN_MS = 400                # a second press so soon is half of a double click
+
+
+def pressed_again(gesture: Gtk.Gesture, opened: float) -> bool:
+    """Return whether this press came within AGAIN_MS of `opened`, by the event's own time.
+
+    A busy program handles a press late, so the time now says nothing.
+    """
+    late = (gesture.get_current_event_time() - int(opened * 1000)) & 0xFFFFFFFF
+    return late < AGAIN_MS or late > 0x7FFFFFFF
 
 
 class Quick(Gtk.Application):
@@ -45,12 +57,15 @@ class Quick(Gtk.Application):
         self.current: str | None = None
         self.shown = False
         self.pinned = False
+        self.asked_at = -1.0        # when a click or a key last opened a panel
+        self.switched_at = -1.0     # when one panel last took another's place
         self.timer = 0
         self.hover = None           # (module key, panel, centre x, monitor), or None
         # The panel that the pointer switched to while another was open. See on_press.
         self.followed = None
         self.chosen = None          # the last panel that a click, a key or a command pinned
         self.on_card = False
+        self.at = (-1.0, -1.0)      # the pointer's last place on the surface
         self.above = False          # on the overlay layer. See over_fullscreen
         self.left_card = 0.0        # when the pointer left the card, time.monotonic()
         # The key of a module just clicked shut, or under the pointer at a `close`. It opens no
@@ -81,10 +96,7 @@ class Quick(Gtk.Application):
 
     def load_css(self) -> None:
         self.css_dirty = False
-        try:
-            self.css.load_from_path(str(CURRENT / "hud.css"))
-        except GLib.Error:
-            pass
+        sheets.load(self.css, CURRENT / "hud.css")
 
     def restyle(self) -> None:
         """Read the changed stylesheet, or note it if no panel is visible (SIGUSR2).
@@ -147,6 +159,7 @@ class Quick(Gtk.Application):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_USER)
         self.load_css()
+        GLib.timeout_add_seconds(2, drives.follow)
         win = Gtk.Window(application=self)
         win.add_css_class("quick")
         win.set_decorated(False)
@@ -207,7 +220,9 @@ class Quick(Gtk.Application):
         win.connect("map", lambda *_: GLib.idle_add(self._drop))
         # Motion on the window, not on the card. GTK sends no event when a card slides in under a
         # pointer at rest, so pointer_at() compares with where the card will be. See card_rect.
+        # It captures, because a slider that is dragged keeps its motion to itself.
         motion = Gtk.EventControllerMotion()
+        motion.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         motion.connect("enter", lambda _c, x, y: self.pointer_at(x, y))
         motion.connect("motion", lambda _c, x, y: self.pointer_at(x, y))
         motion.connect("leave", lambda *_: self.pointer_at(None, None))
@@ -225,6 +240,11 @@ class Quick(Gtk.Application):
         unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, keep(self.recursor))
         unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: (self.quit(), False)[1])
         unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, lambda: (self.quit(), False)[1])
+        # The pointer's size, in GNOME's settings: GTK apps follow it by themselves, Hyprland doesn't.
+        Gtk.Settings.get_default().connect("notify::gtk-cursor-theme-size", lambda *_: launch(DG, "cursor"))
+        # The same with the size of text, and with motion. Performance mode changes this one too (common/motion.py), and the command then has nothing to do.
+        Gtk.Settings.get_default().connect("notify::gtk-xft-dpi", lambda *_: launch(DG, "text", "follow"))
+        Gtk.Settings.get_default().connect("notify::gtk-enable-animations", lambda *_: launch(DG, "motion", "follow"))
         resident.write_pid("quick")
         words.serve(SOCK, self.command)
         self.mpris = Mpris()
@@ -269,6 +289,7 @@ class Quick(Gtk.Application):
             else:
                 at = self.hover if self.hover and self.hover[1] == name else self.readout(name)
                 met = self.clicked()
+                self.asked_at = time.monotonic()
                 self.open(name, pinned=True, at=at, met=met)
                 if met and self.tracker:
                     # A pointer that has left the bar already causes no message, because the hover
@@ -418,6 +439,10 @@ class Quick(Gtk.Application):
         return r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
 
     def pointer_at(self, x: float | None, y: float | None) -> None:
+        if x is not None:
+            if self.on_card and (x, y) == self.at:
+                return                      # the card has shrunk or moved, not the pointer
+            self.at = x, y
         inside = x is not None and self.shown and self.on_the_card(x, y)
         if inside != self.on_card:
             self.card_hover(inside)
@@ -443,9 +468,22 @@ class Quick(Gtk.Application):
             self.button_down = True
         elif kind == Gdk.EventType.BUTTON_RELEASE:
             self.button_down = False
-            # Released over another module, its panel opens. Off the card and the bar, this closes.
-            self.on_hover(self.hover)
+            self._let_go()
         return False
+
+    def _let_go(self) -> None:
+        """Keep the panel for DWELL_MS after a drag that ended off the card, such as a slider's.
+
+        After that, a pointer still on another module opens that one, and one off the bar closes this.
+        """
+        if not self.shown or self.on_card or self.hover and self.hover[1] == self.current:
+            return
+        self._stop("grace")
+        self._stop("aim")
+        if self.over():
+            self.aim = GLib.timeout_add(DWELL_MS, self._aim_done)
+        elif not self.stays():
+            self.grace = GLib.timeout_add(DWELL_MS, self._grace_done)
 
     def over(self) -> bool:
         """Return whether the pointer is on the card or on a module that opens a panel.
@@ -557,12 +595,18 @@ class Quick(Gtk.Application):
         Uses the hover thread's copy if it is less than 6 s old. Otherwise it blocks on Hyprland.
         """
         t = self.tracker
-        if t and t.mons and time.monotonic() - t.mons_at < 6:
+        if t and t.mons and time.monotonic() - t.mons_at < 6 and self.sizes_hold(t.mons):
             return t.mons
         try:
             return [logical(m) for m in json.loads(hypr("j/monitors"))]
         except (OSError, ValueError, KeyError):
             return []
+
+    @staticmethod
+    def sizes_hold(mons: list[dict]) -> bool:
+        """Return whether GTK, which hears of a new resolution at once, has the same sizes."""
+        now = {g.get_connector(): g.get_geometry() for g in Gdk.Display.get_default().get_monitors()}
+        return all(abs(now[m["name"]].width - m["lw"]) < 2 and abs(now[m["name"]].height - m["lh"]) < 2 for m in mons if m["name"] in now)
 
     def pointer(self) -> tuple[float, dict] | None:
         """Return the pointer's x on its monitor, and that monitor, or None without an answer.
@@ -614,6 +658,12 @@ class Quick(Gtk.Application):
         n = pixels.step(self.win)
         left = left // n * n
         return max(0, left - margin)
+
+    def bar_gone(self, screens: set[str]) -> None:
+        """Close the panel if it hangs from a bar that was put away on one of these screens."""
+        gm = getattr(self, "monitor", None)
+        if self.shown and gm is not None and gm.get_connector() in screens:
+            self.close()
 
     def over_fullscreen(self, mon: dict | None = None) -> None:
         """Use the overlay layer over a fullscreen window, and the bar's top layer otherwise.
@@ -669,6 +719,10 @@ class Quick(Gtk.Application):
         start = (self.left, getattr(self, "width", width))
         if start == (left, width):
             return
+        if not Gtk.Settings.get_default().get_property("gtk-enable-animations"):
+            self.glide = None
+            self.set_geometry(left, width)
+            return
         first = self.glide is None
         self.glide = (time.monotonic(), start, (left, width))
         if first:
@@ -689,10 +743,16 @@ class Quick(Gtk.Application):
     def need_width(self, p: Panel) -> int:
         """Return the card's width: WIDTH, or more if the contents need it, in whole device pixels.
 
-        A card that is too narrow overflows its place and hangs off-centre.
+        A card that is too narrow overflows its place and hangs off-centre. The panel is laid out at
+        this width from now on, also while the card glides to it from another one's.
         """
-        return pixels.up(max(WIDTH[p.name], p.box.measure(Gtk.Orientation.HORIZONTAL, -1)[0] + 2,
-                           self.title.get_parent().measure(Gtk.Orientation.HORIZONTAL, -1)[0] + 2), pixels.step(self.win))
+        p.page.width = 0
+        p.box.queue_resize()
+        width = pixels.up(max(sheets.px(WIDTH[p.name]), p.box.measure(Gtk.Orientation.HORIZONTAL, -1)[0] + 2,
+                            self.title.get_parent().measure(Gtk.Orientation.HORIZONTAL, -1)[0] + 2), pixels.step(self.win))
+        p.page.width = width - 2                           # without the card's border
+        p.box.queue_resize()
+        return width
 
     def build_panel(self, name: str) -> Panel | None:
         """Return the panel, built at its first use, or None if building it failed.
@@ -702,11 +762,17 @@ class Quick(Gtk.Application):
         if name not in self.panels:
             try:
                 p = PANELS[name](self)
-            except Exception:  # noqa: BLE001
+            except (Exception, SystemExit) as e:  # noqa: BLE001
+                if name == "local" and PANELS[name] is not Faulty:
+                    stand_in(e, "build")
+                    return self.build_panel(name)
                 report(f"{name} build")
                 self.unbuilt.add(name)
                 return None
             self.panels[name] = p
+            # On a switch, both panels keep to the card's top left corner, and its edge cuts them.
+            p.box.set_halign(Gtk.Align.START)
+            p.box.set_valign(Gtk.Align.START)
             self.stack.add_named(p.box, name)
         return self.panels[name]
 
@@ -746,14 +812,16 @@ class Quick(Gtk.Application):
         self.fit(p, width)
         p.scroller.to_top()
         if switching:
+            now = time.monotonic()
+            if (now - self.switched_at) * 1000 < PANEL_MS:
+                # GTK would show the panel in between at full strength before it fades. Cut instead.
+                self.show_at_once(name)
+            self.switched_at = now
             self.stack.set_visible_child_name(name)         # cross-fades
             self.glide_to(self.left if left is None else left, width)
         else:
             self.glide = None
-            # Without a fade: the card isn't visible yet.
-            self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
-            self.stack.set_visible_child_name(name)
-            self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+            self.show_at_once(name)                         # the card isn't visible yet
             self.set_geometry(self.left if left is None else left, width)
         self.tell(name, "opened")
         self._stop("timer")
@@ -800,15 +868,26 @@ class Quick(Gtk.Application):
             # a region, and that would come a frame late.
             self.update_region()
 
+    def show_at_once(self, name: str) -> None:
+        self.stack.set_visible_child_full(name, Gtk.StackTransitionType.NONE)
+
     def tell(self, name: str, what: str) -> None:
         """Call opened() or closed() of a panel. Log an error once and go on.
 
         If an error got through, close() would leave the card open with the keyboard held.
         """
+        w = self.panels[name].box
+        if what == "closed" and (f := self.win.get_focus()) is not None and f.is_ancestor(w):
+            self.win.set_focus(None)
+        while what == "closed" and w is not None:        # GTK keeps the place. Tab is to begin at the top again
+            w, _none = w.get_focus_child(), w.set_focus_child(None)
         try:
             getattr(self.panels[name], what)()
-        except Exception:  # noqa: BLE001
-            report(f"{name} {what}")
+        except (Exception, SystemExit) as e:  # noqa: BLE001
+            if name == "local":
+                own_fault(e, what)
+            else:
+                report(f"{name} {what}")
 
     def note_open(self, name: str, pinned: bool, follow: bool) -> None:
         if follow:
@@ -856,7 +935,8 @@ class Quick(Gtk.Application):
             if ok and min(m) >= 0:
                 self.margins = top, side, bottom = m
         w = round(getattr(self, "width", 0))
-        h = self.card.measure(Gtk.Orientation.VERTICAL, w + 2 * side)[1] - top - bottom
+        wide = max(w + 2 * side, self.card.measure(Gtk.Orientation.HORIZONTAL, -1)[0])     # more than w in a glide
+        h = self.card.measure(Gtk.Orientation.VERTICAL, wide)[1] - top - bottom
         return round(self.left) + side - 2, 0, w + 4, top + h + 2
 
     def update_region(self) -> None:
@@ -869,6 +949,12 @@ class Quick(Gtk.Application):
         if surf is None or not self.shown:
             return                       # close() has emptied it, and it stays empty
         rect = (0, 0, 1 << 15, 1 << 15) if self.pinned else self.card_rect()
+        if self.on_card and not self.pinned:
+            # A card that shrinks under a pointer at rest keeps that place until the pointer moves.
+            # The surface would lose the pointer, and the panel would close.
+            x, y, w, h = rect
+            left, right = min(x, int(self.at[0])), max(x + w, int(self.at[0]) + 1)
+            rect = (left, y, right - left, max(h, int(self.at[1]) + 1 - y))
         if rect == self.region_key:
             return
         self.region_key = rect
@@ -1019,6 +1105,8 @@ class Quick(Gtk.Application):
                 # The pointer brought the panel here, so this click asks for it: keep it.
                 self.followed = None
                 self.chosen = self.current
+            elif self.shown and left and pressed_again(gesture, self.asked_at):
+                pass                                # the second half of a double click
             else:
                 self.close()
                 # Keep the module quiet until the pointer leaves it. A late word from the hover
@@ -1071,6 +1159,9 @@ class Quick(Gtk.Application):
                 # would move a slider instead of changing the panel.
                 self.win.set_focus(None)
                 self.open(nxt[0], pinned=True, at=nxt[1])
+                # A key moved the panel, so it stays until the pointer next moves onto it.
+                self.met = self.on_card = False
+                self.set_pinned(True)
                 GLib.idle_add(lambda: (self.win.set_focus(None), False)[1])
             return True
         return False

@@ -67,6 +67,9 @@ invalid and then withdraws its questions, because an optional PAM module can sti
 
 - All screens share one `Gtk.PasswordEntryBuffer`, which keeps what is typed out of swap and wipes it. Copies in Python can't be wiped for certain.
 - The inspector, the context menu, showing the text, the emoji picker and pasting with the middle button are blocked.
+- GTK's own input method (`GTK_IM_MODULE=simple`) reads the keys. The one for Wayland leaves dead keys to an input method that isn't there, so the é of
+  a password arrived as e.
+- `common/which_layout.py` names the keyboard layout, because the dots wouldn't show the wrong one.
 - `common/paste.py` lets a paste in only if the field still hides what is typed and the question is the one it was meant for.
 
 The widget sets `LockedHint` once it has the lock and clears it as it unlocks. `digitalis lock` clears it as well, for a lock screen that died.
@@ -104,7 +107,7 @@ all this.
 A stopped process (`SIGSTOP`, a debugger) keeps its file lock, and with it would keep you out. `sleeping.retire` ends such a one: only if it's yours, is
 exactly the command expected, and was found stopped at two looks in a row, through a pidfd so that the number can't have gone to another process.
 The lock screen does this to a stopped `digitalis sleep` or `digitalis idle watch`, which it finds in `/proc/locks`. The watch does it to a stopped
-`digitalis lock` with no lock screen left, and its main loop takes `opening.lock` back from a guard that hangs after the sleep is over.
+`digitalis lock` with no lock screen left, a new `digitalis lock` does it to one that is in its way, and its main loop takes `opening.lock` back from a guard that hangs after the sleep is over.
 
 `idle.py` applies new times under `idle-apply.lock`. It restarts hypridle first, while the watch still guards the sleep, and then tells the watch to
 read the settings again. `digitalis idle apply` puts a new watch in place, and so does a watch that couldn't be told.

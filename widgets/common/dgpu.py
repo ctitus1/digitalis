@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 from typing import NamedTuple
 
-from common import env as _env
+from common import env as _env, procs
 
 RECHECK = 30.0
 CUDA_RECHECK = 10.0
@@ -54,13 +54,15 @@ def state(node: Path | None) -> str:
         return "unknown"
 
 
-def open_devices(prefix: str):
+def open_devices(prefix: str, pids=None):
     """Yield (PID, descriptor, path) for each open file whose path begins with prefix.
+
+    With pids, only the files of these processes.
 
     Files of other users' processes are left out. This goes over some 5,000 paths every few
     seconds, so it uses plain strings and not Path.
     """
-    for pid in os.listdir("/proc"):
+    for pid in os.listdir("/proc") if pids is None else pids:
         if not pid.isdigit():
             continue
         folder = f"/proc/{pid}/fd/"
@@ -85,10 +87,8 @@ def holders() -> dict[int, str]:
     found = {}
     for pid, _fd, path in open_devices("/dev/nvidia"):
         if not path.endswith("ctl") and int(pid) not in found:
-            try:
-                found[int(pid)] = Path(f"/proc/{pid}/comm").read_text().strip()
-            except OSError:
-                pass
+            if name := procs.name(pid):
+                found[int(pid)] = name
     return found
 
 
@@ -117,10 +117,8 @@ def cuda_programs(timeout: float = 3.0) -> dict[int, str]:
     """Return every user's programs that compute on the card, as PID and name. This asks the driver."""
     found = {}
     for line in _smi("--query-compute-apps=pid", timeout):
-        try:
-            found[int(line)] = Path(f"/proc/{int(line)}/comm").read_text().strip()
-        except (OSError, ValueError):
-            pass
+        if (line := line.strip()).isdigit() and (name := procs.name(line)):
+            found[int(line)] = name
     return found
 
 

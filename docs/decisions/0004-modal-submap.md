@@ -52,6 +52,8 @@ Tried and dropped:
 - **An early Escape.** Hyprland gives a layer the keys with its first frame: 0.01 to 0.5 s after the submap on a laptop, up to 1 s on a virtual graphics card. An `Esc` before that went to the window behind, and the layer stayed (12 of 12). A bind in `modal` that doesn't consume the key now tells the holder, which closes. The window behind still gets that `Esc`, and other keys typed that early.
 - **Giving the keyboard back.** `let_go()` sets `ON_DEMAND`, waits for a frame, then sets `NONE` (right in 24 of 24). If the view changed under the layer, it first focuses the window that Hyprland would have chosen on the switch, and waits up to `SEEN_S` until Hyprland has shown a frame with `ON_DEMAND`. A limit of 0.1 s was too short for a virtual graphics card: 9 of 32 switches were undone, 0 of 96 since. The window unmaps once a pointer that moved over it has rested for `FOLLOW_S`.
 - **Changing nothing else.** `focus_in_front()` reads what the screens show before and after the focus in the same request, and restores what the focus changed.
+- **A window that opened meanwhile.** Hyprland gives no focus to one that opens under a layer with a keyboard mode, `ON_DEMAND` included, and an app started from the launcher can be that quick. Its keys went to the window before (15 of 15 on a busy GPU). The watcher focuses it once the layer has closed (11 of 11).
+- **A Hyprland that stands still,** as on a busy GPU, answers nothing for up to 3 s. A hand-over that gave up at the first missing answer brought the old workspace back. It now goes on once Hyprland does, and the overview stays mapped until then.
 - **The watcher** removes the records of dead processes and moves focus off a hidden window. It follows each holder by a pidfd, because a process that dies before its layer is up causes no event.
 - **After an unlock,** the holder goes to `ON_DEMAND` for a frame and back to `EXCLUSIVE`, which makes Hyprland give it the keyboard again.
 
@@ -71,6 +73,7 @@ Tried and dropped:
 | `tests/session/test_residents.py` | An `Esc` before the layer has the keys, for each widget as it starts |
 | `tests/session/test_switch_back.py`, `test_overview_switch.py` | A workspace switch under a menu, a panel, the console or the overview, and straight back |
 | `tests/session/test_own_keys.py` | `void`, reached with the pointer on the bar, and the shortcuts of `local.conf` in it |
+| `tests/session/test_stall.py` | All of it while Hyprland stands still, and a window that opens under a menu |
 | `tests/session/test_lock_keys.py` | The keyboard after an unlock |
 | `tests/surfaces/test_no_inotify.py` | Layers without inotify |
 

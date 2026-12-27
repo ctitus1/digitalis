@@ -1,17 +1,19 @@
 """Panel, which all panels are built on, and Part, a section of the user's own in MEDIA."""
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import subprocess
 import sys
 import time
+import traceback
 from typing import TYPE_CHECKING
 
 from gi.repository import GLib, Gtk
 
-from .core import CONF, last_line, launch
-from .ui import box, lbl, note, press, Scroller, spacer, Tight
+from .core import CONF, last_line, launch, RUN
+from .ui import box, lbl, note, Page, press, Scroller, spacer
 
 if TYPE_CHECKING:
     from .app import Quick
@@ -46,9 +48,6 @@ class Panel:
     # reading from the last FRESH_S counts as current.
     ahead = False
     FRESH_S = 1.0
-    # True: always as wide as registry.WIDTH, and longer names are cut. If the text set the width,
-    # the card would be off-centre under its module.
-    steady = True
 
     def __init__(self, app: "Quick"):
         self.app = app
@@ -57,8 +56,9 @@ class Panel:
         self.awaiting: set[str] = set()
         self.got_at: dict[str, float] = {}
         self.box = box(True, 0)
-        if self.steady:
-            self.box.set_layout_manager(Tight(orientation=Gtk.Orientation.VERTICAL))
+        # Longer names are cut. If the text set the width, the card would be off-centre under its module.
+        self.page = Page(orientation=Gtk.Orientation.VERTICAL)
+        self.box.set_layout_manager(self.page)
         self.body = box(True, 2, "quick-body")
         self.problem_note = note(bad=True)           # why the reading failed. See fail
         self.problem_note.add_css_class("lead")
@@ -178,6 +178,22 @@ class Part:
     def closed(self) -> None: ...
 
 LOCAL_PANEL = CONF / "digitalis" / "quick.local.py"
-
-
+# What is wrong with that file, for `digitalis doctor`: {"file": its time, "tries", "why", "line"}.
+OWN_NOTE = RUN / "own-panel.json"
 MEDIA_PARTS: list[type] = []
+
+
+def own_note(**said) -> None:
+    with contextlib.suppress(OSError):             # the panel matters more than its note
+        OWN_NOTE.parent.mkdir(parents=True, exist_ok=True)
+        OWN_NOTE.write_text(json.dumps({"file": LOCAL_PANEL.stat().st_mtime_ns, **said}))
+
+
+def own_fault(e: BaseException, what: str = "") -> str:
+    """Log an error in the user's own file and note it for the doctor. Return it as a sentence."""
+    line = getattr(e, "lineno", 0) if isinstance(e, SyntaxError) else \
+        next((f.lineno for f in reversed(traceback.extract_tb(e.__traceback__)) if f.filename == str(LOCAL_PANEL)), 0)
+    why = str(e) if isinstance(e, Unread) else f"{type(e).__name__}: {e.msg if isinstance(e, SyntaxError) else e}".rstrip(": ")
+    print(f"quick: {LOCAL_PANEL}: {what + ': ' if what else ''}{e!r}", file=sys.stderr, flush=True)
+    own_note(why=why, line=line)
+    return f"{LOCAL_PANEL.name} has a mistake{f' in line {line}' if line else ''}.\n{why}"

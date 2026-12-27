@@ -10,6 +10,8 @@ belong to something else, `Super+Ctrl+Esc` gives it back to you.
 Tap `Super`, type the first letters of a program and press `Enter`. `frfx` finds Firefox, because letters may be missing as long as the rest are in
 order. Open a second program the same way and the two share the screen; `Super+Q` closes the one you're in.
 
+The same field finds files, settings and shortcuts, and it works out sums: try `15% of 80`, or `how do I take a screenshot`.
+
 If a new window isn't where you expected, you may have changed workspace. The numbers at the left of the bar are the workspaces, and a click goes to
 one.
 
@@ -31,8 +33,8 @@ rather have peace, `Super+W` turns the wallpaper off, and on again.
 
 ## Rest on a reading
 
-Leave the pointer on **VOL** for a moment and the **SOUND** panel drops. Now slide along the bar: the panel changes as you go, and that's how you find out
-what is there. Move away from it and it closes.
+Leave the pointer on **VOL** for a moment and the **SOUND** panel drops. Slide along the bar and the panel changes as you go. Move away from it and it
+closes.
 
 While you only rest on it, your window still has the keyboard. Click the reading if you want to use the panel from the keyboard, and press `Esc` to
 leave. The mode's name is the exception: a click there goes to the next mode.
@@ -40,15 +42,15 @@ leave. The mode's name is the exception: a click there goes to the next mode.
 ## Drag a window onto another
 
 With two windows open, hold `Super` and drag one over the other with the left button. Half of the window underneath lights up; let go and the two
-share its space. The other three sides work the same way, so you can build a layout without learning a word for it.
+share its space. The other three sides work the same way. `Esc` before you let go puts the window back.
 
 To even things out afterwards, double-click the gap between two windows. If you want a window to float over the rest instead, press `Super+G`, and
 again to put it back.
 
 ## Ask for the rest
 
-Press `Super+/`, or `Super+F1` on a keyboard where `/` needs `Shift`, and type what you want to do, such as `screenshot` or `lock`. Every shortcut is in that list, and `Enter` runs the one you've picked,
-so you don't have to remember it to use it.
+Press `Super+/`, or `Super+F1` on a keyboard where `/` needs `Shift`, and type what you want to do, such as `screenshot` or `lock`. Every shortcut is
+in that list, and `Enter` runs the one you've picked.
 
 For things that have no key, `Super+Shift+T` opens the Digitalis menu.
 
@@ -62,6 +64,7 @@ If this isn't for you, log out and pick **Ubuntu** from the gear menu: GNOME is 
 
 ## From here
 
+- [Coming from another desktop](from-another-desktop.md) has the Start menu, minimising, the Task Manager and the rest under their names here.
 - [At a glance](features.md) has everything else, one line each.
 - [Change a shortcut, the touchpad or the keyboard layout](../guides/shortcuts-and-input.md) in a file that updates leave alone.
 - [Use your own video or 3D model as the wallpaper](../guides/wallpapers.md).

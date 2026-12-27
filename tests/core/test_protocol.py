@@ -58,7 +58,7 @@ def test_each_word_that_is_sent_is_listed() -> None:
     sent += [("osd.fifo", w) for w in re.findall(r"""(?:say='|print ")(\w+)""", keys)]
     sent += [("osd.fifo", w) for w in re.findall(r"(?m)^\s*(?:osd|show) (\w+)|\|\| show (\w+)", (SCRIPTS / "hwkeys.sh").read_text()) for w in w if w]
     sent += [("menu.fifo", w.strip()) for ws in re.findall(r"(?m)^    ([a-z |]+)\)", (SCRIPTS / "menu.sh").read_text()) for w in ws.split("|")]
-    called = {"menu_tell": "menu.fifo", "menu_open": "menu.fifo", "osd_say": "osd.fifo"}
+    called = {"menu_tell": "menu.fifo", "menu_say": "menu.fifo", "menu_open": "menu.fifo", "osd_say": "osd.fifo"}
     for f in (REPO / "lib/digitalis").glob("*.py"):
         for n in ast.walk(ast.parse(f.read_text())):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):

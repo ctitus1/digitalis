@@ -4,6 +4,7 @@ from __future__ import annotations
 import atexit
 import contextlib
 import fcntl
+import math
 import os
 import signal
 import subprocess
@@ -14,7 +15,12 @@ from pathlib import Path
 from .base import HOME, RUN, write_atomic
 from .services import SERVICE, SUPERVISORS
 
-from common.env import WIDGET_ONLY       # base puts widgets/ on sys.path
+from common import procs                 # base puts widgets/ on sys.path
+from common.env import WIDGET_ONLY
+
+# In the environment of a command of the user's that a change of colours runs (run_command in own.py).
+# Without it, one that itself runs `digitalis theme` would start itself without end.
+WITHIN = "DIGITALIS_WITHIN_RELOAD"
 
 TERMINAL = os.environ.get("DIGITALIS_TERMINAL", "ghostty")    # keep in step with $term in hyprland.conf
 
@@ -35,6 +41,12 @@ def sh(*cmd: str, check: bool = False, capture: bool = False, timeout: float | N
 
 LOG_KEEP = 256 << 10                     # bytes of a log above which open_log cuts it
 _children: list[subprocess.Popen] = []
+
+
+def is_quiet(seconds: float = 2) -> bool | None:
+    """Return whether Do not disturb is on, or None if mako doesn't answer in so many seconds. It is mako's mode "dnd"."""
+    r = sh("makoctl", "mode", capture=True, timeout=seconds)
+    return "dnd" in r.stdout.split() if r and r.returncode == 0 else None
 
 
 def reap() -> None:
@@ -76,7 +88,7 @@ def open_log(log: Path):
 def spawn(*cmd: str, env: dict | None = None, log: Path | None = None, pass_fds: tuple = ()) -> bool:
     """Start a detached process. Return False if it couldn't be started.
 
-    It gets this environment without WIDGET_ONLY, plus `env`. Its stderr is appended to `log`, if
+    It gets this environment without WIDGET_ONLY and WITHIN, plus `env`. Its stderr is appended to `log`, if
     that can be opened.
     """
     reap()
@@ -85,7 +97,7 @@ def spawn(*cmd: str, env: dict | None = None, log: Path | None = None, pass_fds:
     except OSError:
         log, err = None, subprocess.DEVNULL
     try:
-        base = {k: v for k, v in os.environ.items() if k not in WIDGET_ONLY}
+        base = {k: v for k, v in os.environ.items() if k not in (*WIDGET_ONLY, WITHIN)}
         _children.append(subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                           stderr=err, start_new_session=True, pass_fds=pass_fds,
                                           env={**base, **(env or {})}))
@@ -99,11 +111,12 @@ def spawn(*cmd: str, env: dict | None = None, log: Path | None = None, pass_fds:
 def terminal(*cmd: str, cls: str = "", title: str = "", cwd: Path | None = None, opacity: float | None = None) -> bool:
     """Open a terminal window that runs a command: TERMINAL, or kitty if that isn't installed.
 
-    Both take the same options. Only the one for `opacity` differs. Without it, the terminal's own
-    opacity applies.
+    Closing it asks nothing, because the window is there for that command only. Without `opacity`,
+    the terminal's own applies.
     """
     term = TERMINAL if have(TERMINAL) else "kitty"
-    flags = [f"--class={cls}"] if cls else []
+    flags = ["-o", "confirm_os_window_close=0"] if term == "kitty" else ["--confirm-close-surface=false"]
+    flags += [f"--class={cls}"] if cls else []
     flags += [f"--title={title}"] if title else []
     flags += [f"--working-directory={cwd}"] if cwd else []
     if opacity is not None:
@@ -137,6 +150,22 @@ def elsewhere() -> bool:
     return os.path.realpath(HOME) != os.path.realpath(home) or bool(run) and os.path.isdir(real) and os.path.realpath(run) != real
 
 
+def outside() -> bool:
+    """Return whether this process isn't in a Hyprland session that runs, as over ssh or from cron.
+
+    So it is in a tmux from before the last login too. This doesn't ask Hyprland, which would cost
+    each key a turn of its main thread.
+    """
+    name = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not name or not os.environ.get("WAYLAND_DISPLAY"):
+        return True
+    try:
+        with open(f"{os.environ.get('XDG_RUNTIME_DIR', '')}/hypr/{name}/hyprland.lock") as f:
+            return not os.path.exists(f"/proc/{int(f.readline())}")
+    except (OSError, ValueError):
+        return True
+
+
 def signal_proc(name: str, sig: int) -> None:
     if elsewhere():
         return
@@ -150,8 +179,7 @@ def pids_of(name: str) -> list[int]:
     """
     if elsewhere():
         return []
-    r = sh("pgrep", "-u", str(os.getuid()), "-x", name, capture=True)
-    return [int(x) for x in r.stdout.split() if x.isdigit() and in_session(int(x))] if r else []
+    return [p for p in pids_named(name)[name] if in_session(p)]
 
 
 def in_session(pid: int) -> bool:
@@ -169,20 +197,9 @@ def pids_named(*names: str) -> dict[str, list[int]]:
     are included, and in a try elsewhere() there are none.
     """
     found: dict[str, list[int]] = {n: [] for n in names}
-    if elsewhere():
-        return found
-    uid = os.getuid()
-    for p in os.listdir("/proc"):
-        if p.isdigit():
-            try:
-                if os.stat(f"/proc/{p}").st_uid != uid:
-                    continue                 # another user's session
-                with open(f"/proc/{p}/comm", "rb") as f:
-                    comm = f.read().rstrip(b"\n").decode(errors="replace")      # a name can be any bytes
-            except OSError:
-                continue
-            if comm in found:
-                found[comm].append(int(p))
+    for p in () if elsewhere() else procs.mine():
+        if (name := procs.name(p)) in found:
+            found[name].append(p)
     return found
 
 
@@ -209,8 +226,7 @@ def signal_user_cava(pids: list[int] | None = None) -> None:
     """
     for pid in pids_of("cava") if pids is None else pids:
         try:
-            argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-            if any(a.decode(errors="ignore").startswith(str(RUN)) for a in argv):
+            if any(a.startswith(str(RUN)) for a in procs.argv(pid)):
                 continue
             os.kill(pid, signal.SIGUSR2)
         except OSError:
@@ -218,7 +234,7 @@ def signal_user_cava(pids: list[int] | None = None) -> None:
 
 
 def notify(title: str, body: str = "", icon: str = "", urgency: str = "normal",
-           tag: str = "digitalis", subject: str = "") -> None:
+           tag: str = "digitalis", subject: str = "", stays: bool = False) -> str:
     """Show a notification. templates/mako knows these cards by their desktop-entry hint.
 
     With a body it asks for the time to read it, which counts unless the user has set a time.
@@ -226,15 +242,18 @@ def notify(title: str, body: str = "", icon: str = "", urgency: str = "normal",
     Args:
         subject: The heading, such as "Battery". The title needn't repeat it.
         tag: A new card replaces the last one with the same tag, if that had the same subject.
+        stays: Until it's clicked.
+    Return its number, or "" without one.
     """
-    args = ["notify-send", "-a", subject or "Digitalis", "-u", urgency, "-h", "string:desktop-entry:digitalis",
+    args = ["notify-send", "-p", "-a", subject or "Digitalis", "-u", urgency, "-h", "string:desktop-entry:digitalis",
             "-h", f"string:x-canonical-private-synchronous:{tag}"]
     if icon:
         args += ["-i", icon]
-    if body and urgency != "critical":
-        from common.cards import reading_time    # late: few commands say anything
-        args += ["-t", str(reading_time(title + body))]
-    sh(*args, title, body)
+    if stays or body and urgency != "critical":
+        from common import cards                 # late: few commands say anything
+        args += ["-t", str(cards.STAYS if stays else cards.reading_time(title + body))]
+    done = sh(*args, "--", title, body, capture=True)      # a title that begins with "-" is no option
+    return done.stdout.strip() if done else ""
 
 
 def is_ours(name: str, pid: int) -> bool:
@@ -243,8 +262,7 @@ def is_ours(name: str, pid: int) -> bool:
     A PID file can outlive its process, and the kernel gives the number to another one.
     """
     try:
-        argv = [a.decode(errors="ignore") for a in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") if a]
-        return runs(name, argv, os.readlink(f"/proc/{pid}/cwd"))
+        return runs(name, procs.argv(pid), os.readlink(f"/proc/{pid}/cwd"))
     except OSError:
         return False
 
@@ -274,22 +292,17 @@ def copies(*names: str) -> dict[str, list[int]]:
     """
     from common.runfiles import holds            # late: most commands never need it
     seen: dict[str, list[tuple[bool, int, int, int]]] = {n: [] for n in names}
-    uid, me = os.getuid(), os.getpid()
-    scripts = {os.path.basename(SERVICE[n].script).encode() for n in names}
-    for p in os.listdir("/proc"):
-        if not p.isdigit() or int(p) == me:
+    scripts = {os.path.basename(SERVICE[n].script) for n in names}
+    for p in procs.mine():
+        argv = procs.argv(p)
+        if p == os.getpid() or scripts.isdisjoint(map(os.path.basename, argv[1:])):
             continue
         try:
-            if os.stat(f"/proc/{p}").st_uid != uid:
-                continue
-            words = Path(f"/proc/{p}/cmdline").read_bytes().split(b"\0")
-            if scripts.isdisjoint(map(os.path.basename, words[1:])):
-                continue
-            argv, cwd = [w.decode(errors="ignore") for w in words if w], os.readlink(f"/proc/{p}/cwd")
+            cwd = os.readlink(f"/proc/{p}/cwd")
             for name in names:
-                if runs(name, argv, cwd) and (how := holds(int(p), RUN / f"{name}.lock")) and in_session(int(p)):
-                    stat = Path(f"/proc/{p}/stat").read_text().rpartition(")")[2].split()
-                    seen[name].append((how == "held", int(stat[19]), int(p), int(stat[1])))      # start time, PID, parent
+                if runs(name, argv, cwd) and (how := holds(p, RUN / f"{name}.lock")) and in_session(p):
+                    stat = procs.stat(p)
+                    seen[name].append((how == "held", int(stat[procs.BORN]), p, int(stat[procs.PARENT])))
         except (OSError, IndexError, ValueError):
             continue
     # A program that is just starting another one is there twice until the new one has its own name.
@@ -305,9 +318,10 @@ def found_again(name: str) -> int | None:
     """Return the program that holds NAME.lock, and write its PID file, which was lost or wrong.
 
     Return None if the lock is free, or if a child of a dead one has it. Return None too if it is
-    younger than START_S, because that one is about to write the file itself.
+    younger than START_S, because that one is about to write the file itself. A command that is no
+    service, such as `digitalis sleep`, isn't looked for.
     """
-    if (lock_age(name) or 0) < START_S:
+    if name not in SERVICE or (lock_age(name) or 0) < START_S:
         return None
     from common.runfiles import holds, pid_files, put_pid
     pid = next((p for p in copies(name)[name] if holds(p, RUN / f"{name}.lock") == "held"), None)
@@ -323,18 +337,9 @@ def script_pids(name: str, arg: str) -> list[int]:
 
     For a program without a PID file of its own. The lock screen's names its supervisor.
     """
-    out = []
-    for p in () if elsewhere() else os.listdir("/proc"):
-        if p.isdigit() and int(p) != os.getpid():
-            try:
-                if os.stat(f"/proc/{p}").st_uid != os.getuid():
-                    continue
-                argv = [a.decode(errors="ignore") for a in Path(f"/proc/{p}/cmdline").read_bytes().split(b"\0") if a]
-            except OSError:
-                continue
-            if len(argv) > 1 and Path(argv[0]).name.startswith("python") and Path(argv[1]).name == f"{name}.py" and arg in argv and in_session(int(p)):
-                out.append(int(p))
-    return out
+    def runs_it(argv: list[str]) -> bool:
+        return len(argv) > 1 and Path(argv[0]).name.startswith("python") and Path(argv[1]).name == f"{name}.py" and arg in argv
+    return [p for p in (() if elsewhere() else procs.mine()) if p != os.getpid() and runs_it(procs.argv(p)) and in_session(p)]
 
 
 def running_pid(name: str) -> int | None:
@@ -391,6 +396,33 @@ def send_word(name: str, words: str) -> bool:
         return False
 
 
+def osd_say(line: str) -> bool:
+    return fifo_say("osd.fifo", line)
+
+
+def fifo_say(name: str, line: str) -> bool:
+    """Send a line to the FIFO of the volume card or the menus. Return False at once if nothing reads it.
+
+    widgets/common/protocol.py lists the lines.
+    """
+    try:
+        fd = os.open(RUN / name, os.O_WRONLY | os.O_NONBLOCK)      # ENXIO without a reader
+    except OSError:
+        return False
+    try:
+        os.write(fd, line.encode() + b"\n")
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def ping(name: str) -> bytes:
+    """Return what to send to RUN/NAME for a sign of life (widgets/common/protocol.py)."""
+    return {"menu.sock": b'{"op": "ping"}\n', "wall.sock": b'{"status": true}\n'}.get(name, b"ping")
+
+
 def once_started(name: str, tell_it, wait: float = 3.0) -> bool:
     """Return what tell_it() returns, and repeat it while that program is still starting.
 
@@ -409,11 +441,8 @@ def gone(pid: int) -> bool:
     A process is a zombie as soon as its first thread ends. Until the others end too, a few ms
     later, it still holds its files and with them its single-instance lock.
     """
-    try:
-        f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-        return f[0] == "Z" and int(f[17]) <= 1       # 17: num_threads
-    except (OSError, IndexError, ValueError):
-        return True
+    f = procs.stat(pid)
+    return not f or f[procs.STATE] == "Z" and int(f[procs.THREADS]) <= 1
 
 
 def stop_proc(pid: int, timeout: float = 3.0, kill: bool = True) -> bool:
@@ -489,7 +518,7 @@ def start_daemon(name: str, *cmd: str, env: dict | None = None, log: Path | None
                         continue
                 # Another call started it a moment ago and it has no PID file yet, or it has lost
                 # that, or a child has outlived a dead one. Only the last lets this start go on.
-                if time.time() - os.fstat(fd).st_mtime < START_S or found_again(name):
+                if age_of(fd) < START_S or found_again(name):
                     return False
                 # Give the new process a file of its own to lock. Without a lock, a start before it
                 # has written its PID file would make a second one.
@@ -543,6 +572,12 @@ def single_instance(name: str, wait: float = 0.0) -> bool:
     return True
 
 
+def age_of(fd: int) -> float:
+    """Return the seconds since a lock was taken: for ever if the clock has been set back since."""
+    age = time.time() - os.fstat(fd).st_mtime
+    return age if age >= 0 else math.inf
+
+
 def lock_age(name: str) -> float | None:
     """Return the seconds since start_daemon took NAME.lock, or None if nobody holds it."""
     try:
@@ -553,7 +588,7 @@ def lock_age(name: str) -> float | None:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         return None                                      # start_daemon hands the lock to what it starts
     except OSError:
-        return time.time() - os.fstat(fd).st_mtime
+        return age_of(fd)
     finally:
         os.close(fd)
 

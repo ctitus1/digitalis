@@ -5,6 +5,8 @@ display. polkitd, PAM and the session's agent are never used.
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 
 import _rig
@@ -189,6 +191,36 @@ for msg, cmd, names in ((WORD, WORD * 5, ("ct",)), ("A long message. " * 60, "ap
     check(f"460 px wide ({at.get_width():.0f}: {msg[:8]}, {len(names)} names)", at.get_width() == auth.CARD_WIDTH)
     ui.cancel()
     spin(0.1)
+
+# all of a command can be read, and no sign in it changes what it looks like or where the field is
+def ask_to_run(cmd):
+    ui.cancel()
+    spin(0.1)
+    ui.enqueue(auth.Request("org.freedesktop.policykit.exec", "Short", {"command_line": cmd}, "r", [Who("ct")], Reply()))
+    spin(2, ui.win.get_mapped)
+    spin(0.3)
+    return ui.command.get_text()
+
+
+check("a short command doesn't scroll", ask_to_run("apt install x") == "apt install x" and not ui.more.get_visible())
+long = "sh -c '" + "echo a; " * 200 + "touch HIDDEN; " + "echo b; " * 200 + "'"
+check("a long command is all there, and says that it goes on", ask_to_run(long) == long and ui.more.get_visible() and not ui.command.get_layout().is_ellipsized())
+_rig.keys((Gdk.KEY_Page_Down, 0), (ord("p"), 0))
+check("Page Down reads on, and the field keeps the keys", spin(1, lambda: ui.scroll.get_vadjustment().get_value() > 0 and field.get_text() == "p"))
+check("line breaks stay on the line", ask_to_run("sh -c 'a" + "\n" * 60 + "b'") == "sh -c 'a" + "⏎ " * 60 + "b'")
+check("and the card on the screen", ui.card.get_height() < 400)
+check("a mark that turns the text round is written out", ask_to_run("sh a\u202egpj.b\u202c\u00a0c") == "sh a\\u202egpj.b\\u202c\\u00a0c")
+check("an endless one says how much is left out", "[10000 characters aren't shown]" in ask_to_run("x" * (auth.COMMAND_MAX + 10_000)))
+ui.cancel()
+
+# a program of anybody's can have any name, so it's shown with its path
+theirs = tmp / "gnome-control-center"
+shutil.copy("/usr/bin/sleep", theirs)
+for exe, want in ((str(theirs), str(theirs)), ("/usr/bin/sleep", None)):
+    with subprocess.Popen([exe, "60"]) as p:
+        name = auth.asker(auth.Request("org.test.run", "", {"polkit.subject-pid": str(p.pid)}, "n", [], None))[0]
+        p.kill()
+    check(f"who asks: {name}", name.replace("~", str(auth.HOME), 1) == want if want else "/" not in name)
 
 # the account list shows whole names, whichever is chosen, and a long one chosen doesn't widen the
 # card

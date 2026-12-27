@@ -38,9 +38,11 @@ What was tried and wasn't enough:
 - It runs as a process of its own, because the terminal or menu it was started from is about to close.
 - What waits for the user and can come first, does: `session end HOW -- COMMAND` runs the command before anything closes. A password prompt that came
   after the windows had gone left the session half ended for as long as it stood there.
-- Whatever waits for an answer has a time limit, `ASKS_S`. Nothing else can end the session meanwhile, and a second request says so.
+- Whatever waits for an answer has a time limit, `ASKS_S` or `WINDOWS_S`. Nothing else can end the session meanwhile, and a second request says so.
 - Animations go off next, so that Hyprland destroys a closed window at once and not after its fade.
-- Only a click on the notification ends an app that still has a window. No answer means no.
+- An app that still has a window is waited for, and once it has closed the end goes on by itself. Whoever saved and walked away has left.
+- Only a choice of its own ends such an app, not the click on the notification, because everywhere else a click opens what a card is about.
+  No answer in `WINDOWS_S` means no.
 - A restart is scheduled `SESSION_END_MARGIN` seconds ahead, so that a refusal comes before anything has ended. Once Hyprland has exited, the same command runs again without a delay and replaces the schedule.
 - `systemctl reboot --firmware-setup` sets the firmware's flag before it asks for the restart. After a refusal, the flag is cleared.
 - Supervisors stop before what they supervise. The keyboard lighting is left alone, because ending it writes to the keyboard, and it ends by itself when Hyprland has gone.
@@ -51,7 +53,7 @@ What was tried and wasn't enough:
   Hyprland starts Xwayland with `-core`. Left alone it would dump core on the lost connection, if an X11 app has run, and GNOME would report that.
   The PIDs come from the instance's own `hyprland.lock`, so a nested Hyprland isn't touched.
 - `hyprctl dispatch exit` still crashes. So whatever offers a way out has to call `digitalis session end`.
-- An app that never closes its window holds the session until someone answers.
+- An app that never closes its window keeps the session open, unless someone chooses to end it.
 - `None` from `windows_now()` is never an empty list. `tests/core/test_ending.py` holds that, and `tests/session/test_logout.py` logs out of a sealed session.
 - The restart itself is tried by hand only. `systemctl reboot --firmware-setup --dry-run` sets the firmware's flag for real.
 

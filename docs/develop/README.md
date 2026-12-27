@@ -16,8 +16,9 @@ The desktop runs from its Git checkout with nothing to build. A change is an edi
 
 2. Find the place. `python3 tools/docs json` answers from the code, and [Architecture](architecture.md#the-code) says what each folder is for.
    For a new reading, panel, command, effect or setting, start from its [recipe](recipes.md).
-3. Look at it. `tools/dev shot quick:audio --mode neon` takes a picture in a sealed session, away from your desktop.
-4. Prove it. `tools/check` runs the linters and the short tests in half a minute. [Testing](testing.md) says which test fits a change.
+3. Look at it. `tools/dev shot quick:audio --mode neon` takes a picture in a sealed session, away from your desktop,
+   and `--against main` says where it differs from the one before your change.
+4. Prove it. `tools/check` runs the linters and the short tests in under a minute. [Testing](testing.md) says which test fits a change.
 5. Say it. Commit [one subject at a time](writing.md#commits), and update the page that describes what you changed.
    `python3 tools/docs write` fills in what the pages take from the code.
 6. Run `tools/check --changed` before a commit and `tools/check --full` before a merge.
@@ -31,8 +32,8 @@ A program reads its code once, as it starts. After the merge, this restarts the 
 ~/digitalis/tools/dev reload
 ```
 
-It asks [`digitalis doctor`](debugging.md#look-first) which programs are older than their files. If templates have changed, it renders them again.
-Then it waits until everything answers. `tools/dev reload hud menu` restarts these two in any case.
+It asks [`digitalis doctor`](debugging.md#look-first) which programs are older than their files, and which should run and don't. If templates have
+changed, it renders them again. Then it waits until everything answers. `tools/dev reload hud menu` restarts these two in any case.
 
 It goes through Hyprland. Started from a terminal, a widget would hand that terminal's environment to every app you open from it.
 

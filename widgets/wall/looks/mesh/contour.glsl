@@ -35,7 +35,7 @@ float planeD() {
     vec3 n = planeN();
     vec3 c = 0.5 * (uBoxLo + uBoxHi), e = 0.5 * (uBoxHi - uBoxLo);
     float mid = dot(c, n), r = dot(e, abs(n));          // the box's reach along n, either side of its middle
-    return mix(mid, mid + 0.4 * r, 0.5 + 0.5 * sin(uTime * (0.05 + 0.4 * uP_sweep)));
+    return mix(mid, mid + 0.4 * r, 0.5 + 0.5 * sin(0.05 * uTime + 0.4 * uR_sweep));
 }
 
 //! pass bg screen clear depth

@@ -13,10 +13,12 @@ import os
 import time
 from pathlib import Path
 
-from common import dgpu, hw
+from common import dgpu, hw, procs
 
 GAP_S = 10.0                    # an average over a longer time is no reading
-LOOK_S = 5.0                    # a look for new clients goes over all open files, 6 ms
+LOOK_S = 5.0                    # between looks for new clients, in young processes
+YOUNG_S = 20.0                  # a program opens the GPU soon after its start
+FULL_S = 60.0                   # between looks into all processes: 4 to 40 ms each
 # Names for the programs, by script, because every one of these processes is "python3".
 NAMES = {"wall.py": "wallpaper", "quick.py": "panels", "zones.py": "drag zones", "hud.py": "system console",
          "osd.py": "volume card", "keys.py": "cheat sheet"}
@@ -59,9 +61,9 @@ def engines(info: dict[str, str]) -> dict[str, tuple[int, int | None]]:
 
 def program(pid: str) -> str:
     """Return the name that a process goes by in a panel."""
-    comm = _read(f"/proc/{pid}/comm")
+    comm = procs.name(pid)
     if comm.startswith("python"):
-        argv = _read(f"/proc/{pid}/cmdline").split("\0")
+        argv = procs.argv(pid)
         script = os.path.basename(argv[1]) if len(argv) > 1 else comm
         return NAMES.get(script, script.removesuffix(".py"))
     return comm[:1].upper() + comm[1:]
@@ -76,8 +78,9 @@ class Meter:
     def __init__(self) -> None:
         self.pci, self.freq, self.top = "", None, None
         self.busiest: list[tuple[str, float]] = []   # programs of the last reading: (name, %)
-        self._files: list[tuple[str, str]] = []
-        self._looked = -LOOK_S
+        self._files: dict[str, list[tuple[str, str]]] = {}      # by client: (PID, descriptor), often several
+        self._seen: dict[str, float] = {}            # each process, and when it was first there
+        self._looked = self._looked_all = -FULL_S
         self._last: tuple[float, dict] | None = None
         gpu = hw.display_gpu()                      # the one wired to the panel, else the boot GPU
         if gpu is None or gpu["driver"] not in ("i915", "xe"):
@@ -95,17 +98,39 @@ class Meter:
     def found(self) -> bool:
         return bool(self.pci)
 
+    def _info(self, pid: str, fd: str) -> dict[str, str]:
+        """Return the fdinfo of a descriptor if it is a client of this GPU, else {}."""
+        info = {k: v.strip() for k, _, v in (ln.partition(":") for ln in _read(f"/proc/{pid}/fdinfo/{fd}").splitlines())}
+        return info if "drm-client-id" in info and info.get("drm-pdev") == self.pci else {}
+
+    def _look(self, now: float) -> None:
+        """Find the clients: in every process once in FULL_S, and in the young ones in between."""
+        self._looked = now
+        every = now - self._looked_all >= FULL_S
+        first = now if self._seen else now - YOUNG_S         # the first look is into all of them anyway
+        self._seen = {pid: self._seen.get(pid, first) for pid in os.listdir("/proc") if pid.isdigit()}
+        if every:
+            self._looked_all, self._files = now, {}
+        among = None if every else [pid for pid, since in self._seen.items() if now - since < YOUNG_S]
+        for pid, fd, _path in dgpu.open_devices("/dev/dri/", among):
+            if (info := self._info(pid, fd)) and (pid, fd) not in (known := self._files.setdefault(info["drm-client-id"], [])):
+                known.append((pid, fd))
+
     def _clients(self) -> dict[str, tuple[str, dict]]:
         """Return the DRM clients of this GPU by ID, each with its PID and its engines."""
         now = time.monotonic()
         if now - self._looked >= LOOK_S:
-            self._looked = now
-            self._files = [(pid, fd) for pid, fd, _path in dgpu.open_devices("/dev/dri/")]
+            self._look(now)
         found = {}
-        for pid, fd in self._files:                 # a client can have several descriptors
-            info = {k: v.strip() for k, _, v in (ln.partition(":") for ln in _read(f"/proc/{pid}/fdinfo/{fd}").splitlines())}
-            if "drm-client-id" in info and info.get("drm-pdev") == self.pci:
-                found.setdefault(info["drm-client-id"], (pid, engines(info)))
+        for client, files in list(self._files.items()):
+            while files:                            # all of a client's descriptors say the same: one will do
+                info = self._info(*files[0])
+                if info.get("drm-client-id") == client:
+                    found[client] = files[0][0], engines(info)
+                    break
+                files.pop(0)                        # closed, or another client's by now
+            else:
+                del self._files[client]
         return found
 
     def read(self) -> tuple[int, int | None, int | None] | None:

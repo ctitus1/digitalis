@@ -26,7 +26,7 @@ def refuse(*_a, **_k):
 
 
 kbd.fcntl = kbd.find_device = kbd.glob = None
-kbd.subprocess = type("subprocess", (), {"Popen": refuse, "run": refuse})
+kbd.cava.start = refuse
 kbd.log = lambda _m: None
 kbd.sound.follow = lambda _started: None
 state = tmp / "config" / "digitalis" / "state.json"
@@ -218,13 +218,14 @@ class Cava:
 
     def __init__(self, *_a, **_k):
         out, self.say = os.pipe()
+        os.set_blocking(out, False)
         self.stdout = os.fdopen(out, "rb", buffering=0)
         born.append(self)
 
     kill = wait = lambda self, timeout=None: None
 
 
-kbd.subprocess = type("subprocess", (), {"Popen": Cava, "PIPE": None, "DEVNULL": None})
+kbd.cava.start = Cava
 quiet, loud = b"0;" * kbd.BARS, b"7;" * kbd.BARS
 
 

@@ -1,8 +1,17 @@
 # long, covers: config/hypr/ lib/digitalis/session.py lib/digitalis/services.py lib/digitalis/residents.py lib/digitalis/watch.py widgets/ templates/
 """A login: all that `digitalis session` and hyprland.conf start is there once and logs nothing."""
+import os
+from pathlib import Path
+
 from _rig import RESIDENTS, Session, check, done, enter, running, time
 
 enter(__file__)
+# A python3 without Ubuntu's modules is first in the login's PATH, as with conda, pyenv or a virtual environment
+other = Path.home() / "other/python3"
+other.parent.mkdir()
+other.write_text("#!/bin/sh\nexit 9\n")
+other.chmod(0o755)
+os.environ["PATH"] = f"{other.parent}:{os.environ['PATH']}"
 s = Session({"wall_on": True})
 check(f"all of it is up after {time.monotonic() - s.t0:.1f} s (missing: {s.up(0)})", not s.up(0))
 time.sleep(1)                                        # a second one of anything would be there by now

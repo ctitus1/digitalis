@@ -11,9 +11,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 NOW = Path("/run/box/quick.json")
-sys.path[:0] = [str(REPO / "widgets" / "quick"), str(REPO / "widgets")]
+sys.path[:0] = [str(REPO / "widgets" / "quick"), str(REPO / "widgets"), str(REPO / "tests" / "quick")]
 
-from panels import ai, audio, bluetooth, lighting, network, power, wallpaper  # noqa: E402
+from _drives import Monitor, Volume  # noqa: E402
+from panels import ai, audio, bluetooth, drives, lighting, network, power, wallpaper  # noqa: E402
 from panels.app import Quick  # noqa: E402
 
 
@@ -34,6 +35,8 @@ ai.AI.fetch = lambda self: None
 ai.AI.read_ollama = staticmethod(lambda: now("ollama"))
 power.Power.read_profile = staticmethod(lambda: now("profile"))
 wallpaper.WallPicker.library = lambda self: now("library")
+drives._monitor = Monitor(*(Volume(name, "/run", mounted) for name, mounted in now("drives")))
+drives.follow = lambda: False
 real = lighting.out
 lighting.out = lambda *cmd, **kw: json.dumps(now("keyboard")) if "kbd" in cmd else real(*cmd, **kw)
 

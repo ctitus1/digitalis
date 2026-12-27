@@ -11,27 +11,28 @@ from gi.repository import Gio, Gtk, Pango
 
 from common import claudeuse, labels
 from common.labels import SEP
-from common.ollama import url as ollama_url
+from common.ollama import get as ollama_get, url as ollama_url  # noqa: F401
 
-from .core import DG, HOME, bg, last_line, launch, out, Reader
-from .ui import G, act, Arm, box, clear, group, item, Keyed, lbl, meter, note, section, set_item
+from .core import DG, HOME, bg, last_line, launch, out, Reader, run
+from .ui import G, act, Arm, box, button, clear, group, item, Keyed, lbl, meter, note, section, set_item
 from .values import NONE, colour, put, say
 from .base import Panel
-
-
-HEAD = 38                                     # characters that fit in the header beside "AI"
 
 
 RECENT_S = 300                                # s. At an open, an older reading is renewed
 
 
 def until(iso: str | None, pct: float) -> str:
-    """Return "Resets Thu 14:59, in 2 days 3 h" for an ISO time, or the last figure after it."""
+    """Return "Resets Thu 14:59, in 2 days 3 h" for an ISO time, or the last figure after it.
+
+    Beyond a week it has the date: "Resets 24 Jan 14:59".
+    """
     at = claudeuse.epoch(iso)
     if at is None:
         return ""
-    t = time.strftime("%a %H:%M", time.localtime(at))
     left = at - time.time()
+    time.tzset()                                  # the time zone can change after login
+    t = time.strftime("%a %H:%M" if abs(left) < 6 * 86400 else "%-d %b %H:%M", time.localtime(at))
     return f"Reset {t}. Last seen at {percent(pct)}." if left <= 0 else f"Resets {t}, in {labels.span(left)}"
 
 
@@ -41,27 +42,11 @@ def percent(value: float) -> str:
 
 
 def age_word(at: float | None) -> str:
-    """Return how old the reading is, for the section's tag."""
+    """Return how old the reading is, for the header."""
     if not at:
         return ""
     age = time.time() - at
-    return "JUST NOW" if age < 60 else f"{labels.span(age)} ago".upper()
-
-
-# Not through the session's http_proxy: no_proxy often lacks 127.0.0.1.
-_OLLAMA_OPENER = None
-
-
-def ollama_get(path: str, body: dict | None = None):
-    global _OLLAMA_OPENER
-    import urllib.request
-    if _OLLAMA_OPENER is None:
-        _OLLAMA_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    req = urllib.request.Request(f"{ollama_url()}/api/{path}",
-                                 data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"Content-Type": "application/json"} if body is not None else {})
-    with _OLLAMA_OPENER.open(req, timeout=2 if body is None else 20) as r:
-        return json.load(r)
+    return "just now" if age < 60 else f"{labels.span(age)} ago"
 
 
 def opencode_path() -> str | None:
@@ -73,19 +58,30 @@ def opencode_path() -> str | None:
 class AI(Panel):
     """Claude's plan limits and Ollama's models. common/claudeuse.py says where the limits are from.
 
-    `digitalis claude-usage on` turns them on.
+    `digitalis claude-usage on` turns them on, and so does the button that is there while they're off.
     """
     name = "ai"
     ahead = True
     interval = 5000
 
     def build(self) -> None:
-        self.age = lbl("", "quick-tag quick-num", 1.0)
         self.limits = box(True)
         self.lnames: tuple = ()                   # the limits in order. Two can have one name
         self.lrows: list[tuple] = []
         self.c_err = note()                       # why there is no usage, such as no login
         self.c_err.set_max_width_chars(48)
+
+        # Off, it says what the command would do: it writes to Claude Code's settings.
+        self.offer = box(spacing=12, cls="quick-opt")
+        words = lbl("Show how much of your plan is used. This adds Digitalis to Claude Code's status line.", "quick-note", 0.0)
+        words.set_wrap(True)
+        words.set_hexpand(True)
+        self.turn = button("TURN ON", "quick-btn", self.turn_on)
+        self.turn.set_valign(Gtk.Align.CENTER)
+        self.offer.append(words)
+        self.offer.append(self.turn)
+        self.offer.set_visible(False)
+        self.turning, self.turn_err = False, ""
 
         self.o_state = lbl(NONE, "quick-tag", 1.0)
         self.models = box(True)
@@ -96,8 +92,7 @@ class AI(Panel):
         # Ollama on this machine, or elsewhere through OLLAMA_HOST.
         self.has_ollama = bool(shutil.which("ollama")) or bool(os.environ.get("OLLAMA_HOST"))
         tools = [(G["claude"], "CLAUDE CODE", ("agent", "claude"), claude_bin),
-                 (G["console"], "OPENCODE", ("agent", "opencode"), opencode_path()),
-                 (G["robot"], "MODELS", ("llm",), self.has_ollama)]
+                 (G["console"], "OPENCODE", ("agent", "opencode"), opencode_path())]
         acts = group("Open")
         acts.add_css_class("quick-acts")
         for glyph, word, cmd, there in tools:
@@ -105,17 +100,20 @@ class AI(Panel):
                 acts.append(act(glyph, word, lambda c=cmd: (self.app.close(), launch(DG, *c))))
         rows = []
         if self.has_claude:
-            rows += [section("CLAUDE", self.age), self.limits, self.c_err]
+            rows += [section("CLAUDE"), self.limits, self.offer, self.c_err]
         if self.has_ollama:
             rows += [section("OLLAMA", self.o_state), self.models]
-        self.first_act = acts.get_first_child()
-        if acts.get_first_child() is not None:
+        self.first_act = acts.get_first_child()    # takes the focus of a model that is on its way out
+        if self.first_act is not None:
             rows.append(acts)
         if not (self.has_claude or self.has_ollama):
             rows.insert(0, note("Nothing to read yet. Claude's limits and local Ollama models appear here."))
             rows[0].add_css_class("lead")
         for w in rows:
             self.body.append(w)
+        if self.has_ollama:
+            self.foot("All models", lambda: (self.app.close(), launch(DG, "llm")))
+            self.first_act = self.first_act or self.box.get_last_child()
         self.mkey = None
         self.d: dict | None = None                 # Ollama's last reading
         self.unloading: set[str] = set()
@@ -137,12 +135,28 @@ class AI(Panel):
         if self.fetching or time.time() - (labels.finite(claudeuse.read().get("at")) or 0) < RECENT_S:
             return
         self.fetching = True
-        self.age.set_text("UPDATING…")
+        self.sub("updating…")
 
         def done(_res) -> None:
             self.fetching = False
             self.usage()
         bg(lambda: out(DG, "claude-usage", "refresh", timeout=100), done)
+
+    def turn_on(self) -> None:
+        """Show the limits from now on, and get the first reading. That takes about 3 s."""
+        if self.turning:
+            return
+        self.turning, self.turn_err = True, ""
+        self.turn.set_label("TURNING ON…")
+
+        def done(res) -> None:
+            self.turning = False
+            self.turn.set_label("TURN ON")
+            ok, said = res if isinstance(res, tuple) else (False, str(res))
+            self.turn_err = "" if ok else last_line(said) or "The limits weren't turned on."
+            self.usage.stale()
+            self.usage()
+        bg(lambda: run(DG, "claude-usage", "on", timeout=100), done)
 
     def disarm_all(self) -> None:
         for _row, _vram, arm, _nt in (parts for _w, parts in self.model_rows.rows.values()):
@@ -154,6 +168,7 @@ class AI(Panel):
         self.disarm_all()                          # the next first press only asks
 
     def opened(self) -> None:
+        self.turn_err = ""
         if self.stuck:                             # from the last time the panel was open
             self.stuck.clear()
             self.mkey = None
@@ -200,7 +215,6 @@ class AI(Panel):
         # Leave out a limit without a usable number. The endpoint can change.
         lims = [{**x, "name": str(x.get("name") or "LIMIT"), "pct": max(0.0, pct)}
                 for x in lims if isinstance(x, dict) and (pct := labels.finite(x.get("pct"))) is not None]
-        self.age.set_text("UPDATING…" if self.fetching else age_word(labels.finite(u.get("at"))) if lims else "")
         names = tuple(x["name"] for x in lims)
         if names != self.lnames:                # rebuild only for another set of limits
             clear(self.limits)
@@ -210,8 +224,7 @@ class AI(Panel):
                 r = box(spacing=10, cls="quick-limit")
                 v, lv, when = lbl("", "quick-val", 1.0), meter(), lbl("", "quick-status", 0.0)
                 lv.set_valign(Gtk.Align.CENTER)       # 6 px as every meter, not the row's height
-                # In small letters, as in the header.
-                key = lbl(n.lower(), "quick-limit-name")
+                key = lbl(n.capitalize(), "quick-limit-name")
                 key.set_ellipsize(Pango.EllipsizeMode.END)
                 key.set_max_width_chars(16)
                 same.add_widget(key)
@@ -227,17 +240,17 @@ class AI(Panel):
             put(v, percent(x["pct"]) if x in now else NONE, lev)
             lv.set_value(min(100.0, math.floor(x["pct"] * 10 + 1e-6) / 10) if x in now else 0)
             colour(lv, lev)
-            when.set_text(SEP.join(filter(None, (until(x.get("reset"), x["pct"]), "closest to its limit" if x.get("active") and x in now and len(now) > 1 else ""))))
+            how = ("" if x not in now else "used up" if x["pct"] >= 100 else
+                   "closest to its limit" if x.get("active") and len(now) > 1 else "")
+            when.set_text(SEP.join(filter(None, (until(x.get("reset"), x["pct"]), how))))
             when.set_visible(bool(when.get_text()))
         err = last_line(str(u.get("error") or ""), 120)
-        say(self.c_err, "" if lims else err or "No reading yet")
-        # "Off" or "not read yet" is a note, not a fault.
-        self.c_err.remove_css_class("bad")
-        # Always set the header, so that limits that are gone leave no figure there.
-        said = SEP.join(f"{x['name'].lower()} {int(x['pct'] + 1e-6)}%" for x in now)
-        if len(said) > HEAD:                       # too long: it would lose the last limit's figure
-            said = f"{len(now)} limits{SEP}highest {max(int(x['pct'] + 1e-6) for x in now)}%"
-        self.sub(said or ("limits reset" if lims else "off" if u.get("off") else "no reading"))
+        off = bool(u.get("off")) and not lims
+        self.offer.set_visible(off)
+        say(self.c_err, "" if lims else self.turn_err if off else err or "No reading yet")
+        # "Not read yet" is a note, not a fault. That it can't be turned on is one.
+        (self.c_err.add_css_class if off else self.c_err.remove_css_class)("bad")
+        self.sub("updating…" if self.fetching else age_word(labels.finite(u.get("at"))) if lims else "off" if off else "no reading")
 
     def show_ollama(self, d) -> None:
         if isinstance(d, Exception):
@@ -251,11 +264,11 @@ class AI(Panel):
         self.d = d
         late = bool(d.get("late"))
         self.o_state.set_text("—" if not d.get("up") else "LAST READING" if late and d["loaded"] is not None
-                              else "…" if late else "RUNNING" if d["loaded"] else "IDLE")
+                              else "…" if late else "LOADED" if d["loaded"] else "IDLE")
         if not self.has_claude:
             self.sub("—" if not d.get("up") else "still trying…" if late else
                      f"{len(d['loaded'])} loaded" if d["loaded"] else "Ollama idle")
-        (self.o_state.add_css_class if d.get("up") else self.o_state.remove_css_class)("on")
+        (self.o_state.add_css_class if d.get("up") and d["loaded"] else self.o_state.remove_css_class)("on")
         loaded = [m for m in d.get("loaded") or [] if isinstance(m, dict)]
         there = {m.get("name") for m in loaded}
         self.unloading &= there                    # out of memory: done
@@ -310,6 +323,9 @@ class AI(Panel):
         vram = lbl("", "quick-val", 1.0)
         holder: list = []
         row, tag = item(G["robot"], name, "unload", True, lambda: holder[0].press(), extra=vram)
+
+        # The end of a long name tells versions apart.
+        row.get_child().get_first_child().get_next_sibling().set_ellipsize(Pango.EllipsizeMode.MIDDLE)
 
         def armed(on: bool) -> None:
             if name not in self.unloading:

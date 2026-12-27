@@ -45,9 +45,10 @@ digitalis doctor --json                  # what is wrong with it, each with the 
 ```sh
 tools/dev shot quick:audio --mode neon   # a picture of a panel, from a sealed session with made-up readings
 tools/dev shot bar --hover TEMP          # menus, notifications, effects, scenes, the bar at several widths: tools/dev --help
+tools/dev shot menu --against main       # what your change did to a picture: how much differs, and where
 tools/dev try --keys super+t             # a person's own files in a sealed session: what each key did, what can't be read
 tools/dev box 'COMMAND'                  # any command or script there. Don't write a rig
-tools/check                              # after each edit: lint, docs and every short test, in half a minute
+tools/check                              # after each edit: lint, docs and every short test, in under a minute
 tools/check --changed                    # before a commit: also the long tests that cover what you changed
 tools/check --full                       # before a merge: everything. --vm: a new Ubuntu, from the installer to the uninstaller
 tools/dev reload                         # after a merge, from the running checkout: restart what still runs older code

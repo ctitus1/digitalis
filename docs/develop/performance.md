@@ -42,6 +42,7 @@ A change that goes over one of these needs a reason in its commit. The figures o
 | The wallpaper | `digitalis wall bench rain model:knot:ink --secs 10`, and `--json` to keep the figures |
 | One pass of a wallpaper effect | `DIGITALIS_WALL_PROFILE=1` |
 | A program at rest | `top -b -d 20 -n 2 -p "$(cat "$XDG_RUNTIME_DIR/digitalis/quick.pid")"`. Read the second table |
+| What wakes a program at rest | `grep ^voluntary /proc/PID/task/*/status`, twice, a minute apart. A busy computer changes these counts much less than times. `tests/session/test_rest.py` counts the two that follow the pointer |
 
 Nothing in the repository measures Hyprland's own frames. The figures above came from a program that counted the screen's updates in a session at rest.
 

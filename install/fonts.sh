@@ -11,6 +11,10 @@
 # download fails, the script reports it and goes on, and the desktop uses other fonts until the next
 # run.
 set -euo pipefail
+case "${1:-}" in
+  ""|--dry-run) ;;
+  *) echo "usage: install/fonts.sh [--dry-run]" >&2; [[ "$1" == -h || "$1" == --help ]] && exit 0; exit 2 ;;
+esac
 NF_TAG=v3.5.1
 NF_URL="https://github.com/ryanoasis/nerd-fonts/releases/download/$NF_TAG"
 GF_COMMIT=a04e6ec99c9aed70c07bcefd8ef4de8b17673cdc

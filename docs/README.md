@@ -10,19 +10,21 @@ If you haven't seen it yet, the [README](../README.md) shows it moving. If you'v
 
 | I want to | Look here |
 |---|---|
+| Find what I know from Windows, macOS or GNOME | [What it's called here](start/from-another-desktop.md) |
 | Find a shortcut | `Super+/`, or [all of them](reference/keys.md) on one page |
 | Get the keyboard back | `Super+Ctrl+Esc` ([why it can go missing](reference/menus.md#who-has-the-keyboard)) |
 | Change a shortcut | [In a file of your own](guides/shortcuts-and-input.md#change-a-shortcut) |
 | Have an app always float | [A window rule](guides/shortcuts-and-input.md#have-an-app-always-float) |
 | Change the keyboard layout | [Keyboard layout](guides/shortcuts-and-input.md#change-the-keyboard-layout) |
 | Scroll the other way, or speed up the pointer | [Touchpad and mouse](guides/shortcuts-and-input.md#turn-the-scrolling-round-or-speed-up-the-pointer) |
+| Start a program when I log in | [Switch it on in the menu](guides/settings.md#start-a-program-when-you-log-in) |
 | Put two windows side by side | [Drag one onto the other](guides/windows.md#put-two-windows-side-by-side) |
 | Join a Wi-Fi network | [NET on the bar](guides/settings.md#join-a-network) |
 | Pair headphones | [BT on the bar](guides/settings.md#pair-headphones) |
 | Turn down one app | [VOL on the bar](guides/settings.md#turn-one-app-down-or-change-the-output) |
 | Lock or sleep later | [Choose the times](guides/lock-and-sleep.md#choose-when-it-locks-and-sleeps) |
 | Make the battery last | [What costs power](guides/battery.md) |
-| Record the screen with sound | [Two words in a file](guides/capture.md#record-with-sound-or-on-the-graphics-card) |
+| Record the screen with sound | [A button on the capture toolbar](guides/capture.md#record-the-screen) |
 | Have my own video as the wallpaper | [Drop it on the manager](guides/wallpapers.md#add-a-file) |
 | Mix my own colour | [The hue slider](guides/colour.md#mix-a-colour-of-your-own) |
 | Set a second screen's resolution or scale | [Resolution and scale](guides/second-screen.md#set-the-resolution-and-scale) |
@@ -40,9 +42,10 @@ If you haven't seen it yet, the [README](../README.md) shows it moving. If you'v
 |---|---|
 | [Install Digitalis](start/install.md) | One script puts Digitalis beside GNOME. You look at its list first, let it run, and pick Hyprland the next time you log in. |
 | [Your first day](start/first-day.md) | Six things to try in your first ten minutes, and how to take each of them back. |
+| [Coming from another desktop](start/from-another-desktop.md) | What you know from GNOME, Windows, macOS or i3, and where it is here. |
 | [At a glance](start/features.md) | What Digitalis can do, the key for it, and the page that says how. `Super+/` lists every shortcut on the desktop itself. |
 | [What it changes](start/what-it-changes.md) | Everything the installer touches on your computer, and why. Its dry run has the list for yours. |
-| [Take Digitalis off again](start/undo.md) | One script removes it and puts back what it had moved aside. GNOME was there all along. |
+| [Take Digitalis off again](start/undo.md) | One script removes it and puts back what it had moved aside. |
 
 ## Every day
 
@@ -51,6 +54,7 @@ If you haven't seen it yet, the [README](../README.md) shows it moving. If you'v
 | [Find an app, a window or a shortcut](guides/find-things.md) | Nearly everything here is a search field: open it, type a few letters of what you want, press `Enter`. |
 | [Arrange your windows](guides/windows.md) | Windows tile themselves, and you can rearrange them with the mouse: drag one onto another and the tile splits where you drop it. The keys do all of it too. |
 | [Change a setting: sound, Wi-Fi, Bluetooth, power](guides/settings.md) | Rest the pointer on a reading in the bar and its panel drops, with the controls. There's no settings window to look for. |
+| [Make it easier on the eyes](guides/comfort.md) | Warmer colours in the evening, larger text, a larger pointer, and less motion. |
 | [Take a screenshot or record the screen](guides/capture.md) | `Print Screen` freezes the picture and opens the capture toolbar: draw what you want, press `Enter`, and it's a file and on the clipboard. |
 | [Control what's playing](guides/music.md) | The title on the bar is the remote control: click it to go to the player, right-click for the next track, middle-click for the one before, and scroll to move 5 seconds. |
 | [Use a second screen](guides/second-screen.md) | Plug it in and press `Super+P` until the card says what you want. It's remembered: unplug the screen, come back tomorrow, plug it in, and it's as you left it. |

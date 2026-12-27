@@ -40,7 +40,7 @@ void main() {
     float now = src(uv).a;
     float old = was.r * keep;
     // .g: the echo's age, 0 where the new frame wins.
-    float age = now >= old ? 0.0 : min(was.g + 0.035, 1.0);
+    float age = now >= old ? 0.0 : min(was.g + 0.035 * frames60(), 1.0);
     outColor = vec4(max(now, old), age, 0.0, 1.0);
 }
 

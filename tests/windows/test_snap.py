@@ -1,5 +1,6 @@
 # long, covers: widgets/snap/
 """The capture overlay's plumbing, with grim and Hyprland made up: no display, nothing captured."""
+import os
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,10 @@ import snap  # noqa: E402  (first: it sets the path)
 import files  # noqa: E402
 import frames  # noqa: E402
 import record  # noqa: E402
+
+BACKENDS = record.backends               # some tests put others in their place
+
+files.to_clipboard = lambda _png: "no clipboard in a test"      # never the desk's own
 
 
 def test_a_capture_that_cannot_start_leaves_nothing_running() -> None:
@@ -104,7 +109,7 @@ def test_a_slow_capture_holds_up_nothing() -> None:
         time.sleep(0.1)
         return True
     snap.grab = slow
-    for cancel, shown in ((lambda a: None, 1), (lambda a: a.locking(), 0), (lambda a: a.command(["toggle", "shot"]), 0)):
+    for cancel, shown in ((lambda a: None, 1), (lambda a: a.locking(), 0), (lambda a: a.early_escape(), 0), (lambda a: a.command(["toggle", "shot"]), 0)):
         a = snap.Snap(None)
         a.layer, a.tools, up = True, {"grim": True}, []
         a.present = lambda *args, up=up: up.append(args)
@@ -138,6 +143,22 @@ def test_a_slow_capture_holds_up_nothing() -> None:
     held[0] = False
 
 
+def test_a_password_prompt_that_came_meanwhile() -> None:
+    """The freeze takes a moment. Over a prompt that came in it, the toolbar would get the password."""
+    a, was = app(), snap.modal.refused
+    a.present = lambda *_a: a.did.append("shown")
+    try:
+        for prompt in (True, False):
+            snap.modal.refused = lambda on=prompt: on
+            asked = a.freezing = {"kind": "shot", "area": "area"}
+            real, snap.gdk_monitor = snap.gdk_monitor, lambda _name: object()
+            a.frozen(asked, [SimpleNamespace(name="X")], True, {"unlocked": True}, 0.0)
+            snap.gdk_monitor = real
+            assert ("shown" in a.did) != prompt, (prompt, a.did)
+    finally:
+        snap.modal.refused = was
+
+
 def test_a_key_pressed_again_before_the_capture() -> None:
     """The same key again is one capture.
 
@@ -152,7 +173,7 @@ def test_a_key_pressed_again_before_the_capture() -> None:
         for settling in (False, True):           # while grim is at it, and while a window still glides
             a = snap.Snap(None)
             a.layer, a.tools = True, {"grim": True}
-            a.settle = SimpleNamespace(wait=lambda settling=settling: 0.05 if settling else 0)
+            a.settle = SimpleNamespace(escaped=0.0, wait=lambda settling=settling: 0.05 if settling else 0)
             a.present = lambda kind, *_: up.append(kind)
             a.command(first)
             a.command(then)
@@ -164,7 +185,7 @@ def test_a_key_pressed_again_before_the_capture() -> None:
     # the second one waits for a window to come to rest, and the first is taken meanwhile: the later
     # one
     a, rest = snap.Snap(None), [0, 0.15]
-    a.tools, a.settle = {"grim": True}, SimpleNamespace(wait=lambda: rest.pop(0))
+    a.tools, a.settle = {"grim": True}, SimpleNamespace(escaped=0.0, wait=lambda: rest.pop(0))
     a.command(["screen"])
     a.command(["screen"])
     spin(0.5)
@@ -274,6 +295,26 @@ def test_a_recording_whose_screen_goes_ends() -> None:
         record.notify, snap.gdk_monitor, record.backends = real
 
 
+def test_the_film_of_a_capture_tool_that_died_is_named() -> None:
+    """The recorder finishes its file by itself when snap ends. The next snap says where that is, once."""
+    told, real = [], (record.notify, record.notify_open, record.first_frame, snap.REC_MARK)
+    record.notify = lambda title, *_a, **_k: told.append((title,))
+    record.notify_open = lambda title, body, _pic, out, _tag: told.append((title, body, out))
+    record.first_frame = lambda _v: "x"
+    try:
+        with tempfile.TemporaryDirectory() as t:
+            film, snap.REC_MARK = Path(t) / "film.mp4", Path(t) / "recording"
+            film.write_bytes(bytes(5000))
+            snap.REC_MARK.write_text(f'rec {film.stat().st_mtime - 65.5:.3f}\n{{"pid": 1, "start": "gone", "out": "{film}", "label": "x"}}\n')
+            a = app(tools={}, tools_t=time.monotonic(), bar_tell=lambda: None)
+            assert a.adopt() and not a.rec.active() and not snap.REC_MARK.exists()
+            spin(3, lambda: told)
+            assert [(x[0], x[2]) for x in told] == [("Recording saved", film)] and told[0][1].startswith("1:05"), told
+            assert not a.adopt() and len(told) == 1
+    finally:
+        record.notify, record.notify_open, record.first_frame, snap.REC_MARK = real
+
+
 def test_the_hint_says_what_enter_does() -> None:
     t = object()
     for args, want in ((("shot", "area", t, True), ("CAPTURE", True)), (("rec", "screen", t, True), ("RECORD", True)),
@@ -314,12 +355,42 @@ def test_enter_without_a_recorder_keeps_the_overlay() -> None:
             assert a.did == did, (can, a.did)
 
 
+def test_the_card_of_a_screenshot_has_a_small_picture() -> None:
+    """mako keeps the pictures of its last 50 cards as they came, and 50 whole screens are 600 MB."""
+    cards, real = [], (files.notify_open, files.SHOTS, files.to_clipboard)
+    files.notify_open, files.to_clipboard = lambda *a: cards.append(a), lambda _png: ""
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            files.SHOTS = Path(d)
+            for w, h, small in ((2560, 1600, (256, 160)), (2000, 2, (256, 1)), (30, 20, (30, 20))):
+                files.save_shot(lambda: True, bytes(w * h * 3), w, 0, 0, w, h)
+                spin(2, lambda: cards)
+                _title, _body, pic, _out, _tag = cards.pop()
+                assert (pic.get_width(), pic.get_height()) == small
+    finally:
+        files.notify_open, files.SHOTS, files.to_clipboard = real
+
+
+def test_a_file_has_the_time_of_the_present_zone() -> None:
+    """The toolbar's program is as old as the session. (TZ stands in for /etc/localtime: the C library keeps both.)"""
+    was = os.environ.get("TZ")
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            for zone, off in (("AAA+3", -3), ("BBB-4", 4)):
+                os.environ["TZ"] = zone
+                hour = time.strftime("%Y%m%d-%H", time.gmtime(time.time() + off * 3600))
+                assert files.stamp(Path(d), "png").name.startswith(f"digitalis-{hour}"), zone
+    finally:
+        os.environ.pop("TZ") if was is None else os.environ.update(TZ=was)
+        time.tzset()
+
+
 def test_a_failure_says_what_the_error_tells() -> None:
     """The disk is full, there is no right to write, or neither is known.
 
-    Then the message names both, as things to check.
+    Then the message names both, as things to check. The picture is on the clipboard, if that took it.
     """
-    said, real = [], (files.stamp, files.notify, files.SHOTS)
+    said, real = [], (files.stamp, files.notify, files.SHOTS, files.to_clipboard)
     files.SHOTS = Path("/nowhere/Screenshots")
     files.notify = lambda title, body, **_k: said.append((title, body))
 
@@ -328,14 +399,76 @@ def test_a_failure_says_what_the_error_tells() -> None:
             raise e
         return stamp
     try:
+        files.to_clipboard = lambda _png: "no clipboard here"
         for e, word in ((OSError(28, "No space left on device"), "no space left"), (OSError(13, "Permission denied"), "The Screenshots folder can't be written to"),
                         (OSError(5, "Input/output error"), "Check the disk's free space and that the Screenshots folder")):
             files.stamp = fails(e)
             files.save_shot(lambda: True, bytes(48), 4, 0, 0, 4, 4)
             title, body = said.pop()
             assert title == "The screenshot wasn't saved" and word in body, body
+        files.to_clipboard = lambda _png: ""
+        files.save_shot(lambda: True, bytes(48), 4, 0, 0, 4, 4)
+        assert said.pop()[0] == "Screenshot copied, not saved"
     finally:
-        files.stamp, files.notify, files.SHOTS = real
+        files.stamp, files.notify, files.SHOTS, files.to_clipboard = real
+
+
+def test_a_film_without_sound_is_better_than_none() -> None:
+    """The recorders are tried with the sound asked for, and then again without."""
+    assert [snap.options({"audio": v})["audio"] for v in (None, False, True, "yes", "microphone", ["x"])] == [
+        "off", "off", "computer", "computer", "microphone", "off"]
+    real, tried = (record.settings, record.stamp, record.CASTS, record.REC_LOG), []
+    with tempfile.TemporaryDirectory() as t:
+        record.settings, record.backends = lambda: {"audio": "microphone"}, BACKENDS
+        record.CASTS, record.REC_LOG = Path(t), Path(t) / "log"
+        try:
+            a = app(tools={"wf-recorder": True})
+            a.rec.next = lambda: tried.extend(cmd for _label, cmd in a.rec.chain)
+            a.rec.pending = True
+            a.rec.start("A", None, True)
+        finally:
+            record.settings, record.stamp, record.CASTS, record.REC_LOG = real
+    assert [[w for w in cmd if "audio" in w] for cmd in tried] == [["--audio=@DEFAULT_SOURCE@"], []], tried
+
+
+def test_a_recording_ends_while_its_file_can_still_be_finished() -> None:
+    """A full disk leaves an MP4 without its index, which nothing plays."""
+    real, r = record.os.statvfs, app().rec
+    stopped = []
+    r.out, r.stop = Path("/x.mp4"), lambda why: stopped.append(why)
+    try:
+        for free in (1 << 40, 100 << 20):
+            record.os.statvfs = lambda _p, free=free: SimpleNamespace(f_bavail=free >> 12, f_frsize=4096)
+            r.watch_disk()
+            assert bool(stopped) == (free < record.SPARE), (free, stopped)
+    finally:
+        record.os.statvfs = real
+
+
+def test_a_black_bar_leaves_nothing_of_what_it_covers() -> None:
+    import marks
+    pic = bytes(range(1, 241)) * 5               # 20 x 20 px, none of them black
+    bar = marks.Mark("A", "hide", 104.6, 53.2, 108.3, 56.9, 1.25)
+    got = marks.paint(pic, 20, 20, 100, 50, [bar], (1, 0, 0), "Sans")
+    for i in range(400):
+        x, y, was, now = i % 20, i // 20, pic[i * 3:i * 3 + 3], got[i * 3:i * 3 + 3]
+        assert now == (bytes(3) if 4 <= x < 9 and 3 <= y < 7 else was), (x, y, was, now)
+
+
+def test_a_large_box_is_drawn_whole_in_its_parts() -> None:
+    import cairo
+    import marks
+    box = marks.Mark("A", "box", 50.4, 60.2, 420.7, 330.9, 1.25)
+    drawn = []
+    for parts in ([(0, 0, 500, 400)], box.parts("Sans")):
+        s = cairo.ImageSurface(cairo.FORMAT_ARGB32, 500, 400)
+        for part in parts:
+            cr = cairo.Context(s)
+            cr.rectangle(*part)
+            cr.clip()
+            box.draw(cr, (1, 0, 0), "Sans")
+        drawn.append(bytes(s.get_data()))
+    assert len(box.parts("Sans")) == 4 and drawn[0] == drawn[1]
 
 
 def test_a_slip_of_the_pointer_selects_nothing() -> None:
@@ -361,6 +494,18 @@ def test_a_long_name_keeps_both_its_ends() -> None:
     assert files.short("digitalis-20261222-044359.mp4") == "digitalis-20261222-044359.mp4"
     cut = files.short("digitalis-" + "x" * 40 + "-044359-12.mp4")
     assert len(cut) == 34 and cut.startswith("digitalis-") and cut.endswith("-044359-12.mp4") and "…" in cut, cut
+
+
+def test_a_card_whose_words_look_like_an_option() -> None:
+    """A recorder's last words can. notify-send then prints its usage, and no card comes."""
+    said, real = [], files.launch
+    files.launch = lambda *cmd: said.append(subprocess.run(cmd, env={"PATH": "/usr/bin", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"},
+                                                           capture_output=True, text=True, check=False).stdout)
+    try:
+        files.notify("Nothing was recorded", "--help")
+    finally:
+        files.launch = real
+    assert said == [""], said
 
 
 if __name__ == "__main__":

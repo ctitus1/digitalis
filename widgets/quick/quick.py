@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """Run the bar's panels, one resident GTK 4 process for the session.
 
 Resting the pointer on a module of the bar opens its panel, and a click pins it: see Quick in

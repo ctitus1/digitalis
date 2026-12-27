@@ -5,7 +5,7 @@ import json
 import re
 import shutil
 
-from gi.repository import Gtk, Pango
+from gi.repository import GLib, Gtk, Pango
 
 from common.labels import SEP
 
@@ -63,22 +63,22 @@ def device_vol(target: str) -> tuple[float, bool] | None:
 
 class Audio(Panel):
     name = "audio"
-    steady = True
     ahead = True
     interval = 900
 
     def build(self) -> None:
         self.setv: dict[str, Latest] = {}
+        self.muted: dict[str, bool] = {}              # target -> whether it was at the last reading
         self.out = Slider(G["vol"], lambda v: self.set_vol("@DEFAULT_AUDIO_SINK@", v),
                           lambda: self.mute("@DEFAULT_AUDIO_SINK@"), name="Output volume")
         self.mic = Slider(G["mic"], lambda v: self.set_vol("@DEFAULT_AUDIO_SOURCE@", v),
-                          lambda: self.mute("@DEFAULT_AUDIO_SOURCE@"), name="Input volume")
+                          lambda: self.mute("@DEFAULT_AUDIO_SOURCE@"), name="Microphone volume")
         self.sinks, self.sources, self.apps = box(True), box(True), box(True)
         self.lists = {"sinks": Keyed(self.sinks), "sources": Keyed(self.sources)}
         self.defaults: dict[str, int | None] = {}     # "sinks" or "sources" -> the default's node
         self.virtual: dict[int, str] = {}             # sources that a program made, node -> name
         self.app_list = Keyed(self.apps, gone=lambda s: s.drop())
-        self.apps_head = section("APPLICATIONS")
+        self.apps_head = section("APPS")
         self.cards = MediaCards(self.app)
         for w in (self.cards, section("OUTPUT"), self.out, self.sinks, section("INPUT"), self.mic,
                   self.sources, self.apps_head, self.apps):
@@ -90,8 +90,14 @@ class Audio(Panel):
         self.foot("Advanced mixer", lambda: self.open_app("pavucontrol"), needs="pavucontrol")
 
     def set_vol(self, target: str, v: int) -> None:
+        """Set a volume, and end a mute: who moves the slider wants to hear it."""
+        def put(x: int) -> None:
+            out("wpctl", "set-volume", "-l", "1.0", target, f"{x / 100:.2f}")
+            if x > 0 and self.muted.get(target):          # after the volume, or the old one would sound
+                self.muted[target] = False
+                GLib.idle_add(lambda: (self.act("wpctl", "set-mute", target, "0"), False)[1])
         if target not in self.setv:
-            self.setv[target] = Latest(lambda x, t=target: out("wpctl", "set-volume", "-l", "1.0", t, f"{x / 100:.2f}"))
+            self.setv[target] = Latest(put)
         self.setv[target](v)
 
     def act(self, *cmd: str) -> None:
@@ -182,7 +188,8 @@ class Audio(Panel):
                 # The defaults from wpctl, because a device's volume is the one of its route. The
                 # streams from the dump, which saves a process for each.
                 "out": device_vol("@DEFAULT_AUDIO_SINK@"),
-                "in": device_vol("@DEFAULT_AUDIO_SOURCE@"),
+                # Without a default, WirePlumber gives the output for it.
+                "in": device_vol("@DEFAULT_AUDIO_SOURCE@") if any(s[3] for s in sources) else None,
                 "virtual": virtual, "apps": shown, "more": max(0, len(apps) - 6)}
 
     def refresh(self) -> None:
@@ -203,6 +210,7 @@ class Audio(Panel):
             s.set_visible(bool(there))             # the line under the heading says it
             s.set_sensitive(vol is not None)
             v, muted = vol or (0.0, False)
+            self.muted["@DEFAULT_AUDIO_SOURCE@" if mic else "@DEFAULT_AUDIO_SINK@"] = muted
             icon = (G["mic_off"] if muted else G["mic"]) if mic else vol_glyph(v, muted) if vol else G["vol"]
             s.display(min(v, 100), "—" if vol is None else "muted" if muted else f"{round(v)}%", icon, muted,
                       over=v > 100.5)
@@ -246,4 +254,5 @@ class Audio(Panel):
         self.more.set_visible(bool(more))
         for i, _n, (v, muted) in d["apps"]:
             s = self.app_list.rows[i][1]
+            self.muted[str(i)] = muted
             s.display(min(v, 100), "muted" if muted else f"{round(v)}%", vol_glyph(v, muted), muted, over=v > 100.5)

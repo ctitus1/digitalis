@@ -20,6 +20,7 @@ MESSAGES = {
         Word("emoji", "", "Open or close the emoji picker"),
         Word("keys", "", "Open or close the cheat sheet"),
         Word("win", "", "Open or close the options of the focused window"),
+        Word("titlebar", "", "The same, at the pointer, which is on the title bar's button"),
         Word("menu", "", "Open or close the Digitalis menu"),
         Word("power", "", "Open or close the power menu"),
         Word("clip", "", "Open or close the clipboard history"),
@@ -50,14 +51,18 @@ MESSAGES = {
     "zones.sock": (
         Word("snap", "l|r|u|d", "Put the focused window on that half. Told again, maximise it"),
         Word("equalize", "", "Even out the tiles"),
+        Word("zones", "", "Read again whether drag zones are on"),
         PING,
     ),
     "hud.sock": (PING,),
     "osd.fifo": (
-        Word("vol", "PCT MUTED", "Show the volume. MUTED is 0 or 1"),
-        Word("mic", "MUTED", "Show whether the microphone is muted"),
+        Word("vol", "PCT MUTED|none", "Show the volume. MUTED is 0 or 1. `none`: there is no output"),
+        Word("mic", "MUTED|none", "Show whether the microphone is muted. `none`: there is none"),
+        Word("light", "PCT", "Show the level of the keyboard's light"),
         Word("brt", "up|down|show", "Step the brightness and show it, or only show it"),
         Word("caps", "", "Show Caps Lock, read from Hyprland a moment later"),
+        Word("layout", "", "Go to the next keyboard layout and show its name"),
+        Word("dnd", "0|1", "Show whether Do not disturb is on"),
         Word("disp", "[show]", "Show the screen arrangements, or step to the next one"),
         Word("scratch", "[away]", "Say that the scratchpad is empty, or stop saying it"),
         Word("quit", "", "Exit"),
@@ -85,7 +90,7 @@ REQUESTS = {
 }
 
 # "signal" of a module in templates/waybar-config.jsonc: run its command again
-BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC = 1, 2, 7, 8, 9, 10
+BAR_CLAUDE, BAR_OWN, BAR_KBD, BAR_PERF, BAR_MODE, BAR_REC, BAR_SCREENS = 1, 2, 7, 8, 9, 10, 11
 
 SIGNALS = (
     Sig("USR2", ("hud", "quick", "zones", "auth", "overview", "menu", "keys", "snap", "osd"), "Read the colours again"),
@@ -101,6 +106,7 @@ SIGNALS = (
     Sig(BAR_CLAUDE, ("waybar",), "Read **CLAUDE** again"),
     Sig(BAR_OWN, ("waybar",), "Run the user's own readings again"),
     Sig(BAR_KBD, ("waybar",), "Read **KBD** again"),
+    Sig(BAR_SCREENS, ("waybar",), "Count the screens again"),
     Sig(BAR_PERF, ("waybar",), "Read **PERF** again"),
     Sig(BAR_MODE, ("waybar",), "Read the mode tab again"),
     Sig(BAR_REC, ("waybar",), "Read the recording's time again"),

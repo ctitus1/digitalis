@@ -12,7 +12,7 @@ from _rig import RESIDENTS, TV, Session, check, done, enter, running, time, unti
 
 enter(__file__)
 s = Session({"wall_on": True})
-OURS = [n for n in RESIDENTS if n not in ("bar", "waybar", "mako", "hypridle", "watch", "auth-watch", "thaw", "modal")]
+OURS = [n for n in RESIDENTS if n not in ("bar", "waybar", "mako", "hypridle", "watch", "auth-watch", "thaw", "modal", "clip")]
 first = {n: running(*RESIDENTS[n]) for n in OURS}
 gone = lambda: [n for n in OURS if running(*RESIDENTS[n]) != first[n]]
 

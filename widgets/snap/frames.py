@@ -6,10 +6,11 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from fractions import Fraction
 
 from common import modal
-from common.hypr import follow
+from common.hypr import follow, request
 from common.hypr import get as hj
 from files import notify
 from gi.repository import Gdk, GLib
@@ -26,7 +27,9 @@ def unlocked() -> bool:
     logind hears of a lock only once it is up, and never of hyprlock's. If Hyprland doesn't answer,
     this tells the user why there is no capture.
     """
-    locked = (hj("locked") or {}).get("locked")
+    for _ in range(3):                   # a busy computer can be late, and a picture would be lost
+        if (locked := (hj("locked") or {}).get("locked")) is not None:
+            break
     if locked:
         print("snap: the session is locked: no capture", file=sys.stderr, flush=True)
     elif locked is None:
@@ -108,6 +111,30 @@ def parse_ppm(b: bytes) -> tuple[int, int, int]:
     return vals[0], vals[1], i + 1
 
 
+@contextmanager
+def no_effect(frames: list[Frame]):
+    """Take the screen effect off for a picture, which would have its lines and its bend in it."""
+    path = (hj("getoption decoration:screen_shader") or {}).get("str") or ""
+    if not path.startswith("/"):
+        yield
+        return
+    def shader(value: str) -> None:
+        for _ in range(3):                  # a busy Hyprland can be late, and the effect must come back
+            try:
+                if (said := request(f"keyword decoration:screen_shader {value}").strip()) == "ok":
+                    return
+                print(f"snap: the screen effect: {said}", file=sys.stderr, flush=True)
+            except OSError as e:
+                print(f"snap: the screen effect: {e!r}", file=sys.stderr, flush=True)
+    shader("[[EMPTY]]")                     # Hyprland drops a value that is really empty
+    try:
+        time.sleep(0.03)
+        grab(frames, pointer=False)         # waits for a frame. The first can still have the effect
+        yield
+    finally:
+        shader(path)
+
+
 def grab(frames: list[Frame], plain: bool = True, pointer: bool = True) -> bool:
     """Take the pixels of every frame with grim. Return False if any are missing.
 
@@ -181,6 +208,8 @@ MOVES = {b"workspacev2>>": ("workspacesIn", "workspacesOut"), b"activespecialv2>
 ANIM_PARENT = {"workspacesIn": "workspaces", "workspacesOut": "workspaces", "specialWorkspace": "workspaces",
                "specialWorkspaceIn": "specialWorkspace", "specialWorkspaceOut": "specialWorkspace",
                "windowsIn": "windows", "windowsMove": "windows", "windows": "global", "workspaces": "global"}
+# The layers that hold the keyboard while they are open, and fade after they let go of it.
+FADING = ("digitalis-menu", "digitalis-hud", "digitalis-overview")
 SETTLE_MAX = 0.5                          # s that a capture waits for one, at most
 
 
@@ -206,8 +235,12 @@ class Settle(threading.Thread):
     the outlines and a window capture would miss the window.
     """
 
-    def __init__(self) -> None:
+    ESCAPE = b"custom>>digitalis:escape"    # from binds.conf
+
+    def __init__(self, escape) -> None:
+        """escape() is called on this thread when Esc is pressed."""
         super().__init__(daemon=True, name="snap-settle")
+        self.escape, self.escaped = escape, 0.0      # and when, by time.monotonic()
         self.until = 0.0                    # time.monotonic() when the last animation ends
         self.times = anim_times(hj("animations"))
         self.thaw: set[bytes] = set()       # widgets/thaw's 10 ms windows: nothing moves for them
@@ -220,6 +253,10 @@ class Settle(threading.Thread):
         follow(self.saw, name="snap: events")
 
     def saw(self, ln: bytes) -> None:
+        if ln.startswith(self.ESCAPE):
+            self.escaped = time.monotonic()
+            self.escape()
+            return
         if ln.startswith(b"configreloaded>>"):
             self.times = anim_times(hj("animations"))
             return
@@ -235,6 +272,19 @@ class Settle(threading.Thread):
         names = next((v for k, v in MOVES.items() if ln.startswith(k)), None)
         if names:
             self.until = max(self.until, time.monotonic() + max(self.times.get(n, 0.3) for n in names))
+
+
+def cards_gone(escaped: float) -> None:
+    """Wait until a card that was just closed has faded, 0.3 s at most. An open one stays in the picture.
+
+    escaped: when Esc was last pressed. A busy card can still hold the keyboard shortly after it.
+    """
+    end = time.monotonic() + 0.3
+    while (now := time.monotonic()) < end and (now < escaped + 0.5 or not modal.held_elsewhere()):
+        levels = [lv for m in (hj("layers") or {}).values() for lv in m.get("levels", {}).values()]
+        if not any(x.get("namespace") in FADING for lv in levels for x in lv):
+            return
+        time.sleep(0.02)
 
 
 def visible_windows(clients: list, monitors: list) -> list[dict]:

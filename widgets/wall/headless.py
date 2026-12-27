@@ -10,6 +10,7 @@ import functools
 import json
 import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -19,8 +20,18 @@ from OpenGL import GL
 
 import board
 from base import MEDIA, PROCEDURAL
+from gl import compile_program
 from music import fake_audio
 from scenes import Scenes
+
+
+REPO = Path(__file__).resolve().parents[2]
+# What Hyprland gives a screen effect: a picture's corner and where it is in the picture.
+SCREEN_VS = """in vec2 pos;
+in vec2 texcoord;
+out vec2 v_texcoord;
+void main() { gl_Position = vec4(pos, 0.0, 1.0); v_texcoord = texcoord; }
+"""
 
 
 def render(args, WallApp) -> int:
@@ -89,7 +100,7 @@ def render(args, WallApp) -> int:
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, fbo)
             GL.glViewport(0, 0, w, h)
             # The screen has 1.25 at 2560 px: the same picture, smaller.
-            px = a.px or w / 2048.0
+            px = float(a.px or w / 2048.0)
             if app.media is not None:
                 app.media.hold(False)
                 if app.media.source is not None and hasattr(app.media.source, "clock"):
@@ -224,10 +235,15 @@ def _compile_all(api: str, header: str, gles: bool, failed: list[str]) -> int:
                                    ("cube", "CUBE_VS", "CUBE_FS", ()), ("skin", "SKIN_VS", "SKIN_FS", ("tPos", "tNrm")),
                                    ("shard", "SHARD_VS", "SKIN_FS", ("tPos", "tNrm"))):
             if hasattr(mesh, vs) and hasattr(mesh, fs):
-                jobs.append((f"mesh.py {name}", functools.partial(mesh._compile, header, getattr(mesh, vs),
-                                                                  getattr(mesh, fs), vary)))
+                jobs.append((f"mesh.py {name}", functools.partial(compile_program, header, getattr(mesh, vs),
+                                                                  getattr(mesh, fs), varyings=vary)))
     except ImportError as e:
         jobs.append(("mesh.py", e))
+    # Hyprland compiles the screen effects as GLES. The mode's colours are any here.
+    if gles:
+        for path in sorted((REPO / "templates/shaders").glob("*.frag")):
+            code = re.sub(r"\{\{\s*\w+\s*\|\s*vec3\s*\}\}", "vec3(0.5)", path.read_text()).removeprefix("#version 300 es\n")
+            jobs.append((f"the screen effect {path.stem}", functools.partial(compile_program, "#version 300 es\n", SCREEN_VS, code)))
     every = Scenes(header, gles, (b"\0", 1, 1))
     jobs += [(f"the scene {name}", functools.partial(_scene, every, name)) for name in PROCEDURAL]
     for what, build in jobs:

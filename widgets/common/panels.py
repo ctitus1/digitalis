@@ -17,7 +17,10 @@ OWN_MARK = "\u2064"
 
 # In their order on the bar, which the arrow keys follow. There are three widths (lists, standard,
 # wide), so that sliding along the bar seldom resizes the card. The calendar is as wide as its grid,
-# and the two with a player have room for the title of a song.
+# the two with a player have room for the title of a song, and DISPLAY for five scenes.
+SCREENS_MARK = "\U000f0379"             # the bar's screen icon, which has no word
+DND_MARK = "\U000f009b"                 # the crossed-out bell while Do not disturb is on
+
 BAR_PANELS = (
     PanelInfo("media", "MEDIA", 476, (("PLAYING", "PLAYING"), ("PAUSED", "PAUSED"), ("NOT", "NOT PLAYING")),
               "Everything that plays or is paused, each with its buttons."),
@@ -26,12 +29,14 @@ BAR_PANELS = (
               "Processor, memory, disk, GPUs and network, with the last minute drawn."),
     PanelInfo("bluetooth", "BLUETOOTH", 380, (("BT", "BT"),), "Your devices, and the ones nearby to pair."),
     PanelInfo("network", "NETWORK", 380, (("NET", "NET"),), "The connection, and the Wi-Fi networks in reach."),
-    PanelInfo("audio", "SOUND", 476, (("VOL", "VOL"),), "Volume, microphone, devices, and a slider for each app."),
-    PanelInfo("display", "DISPLAY", 440, (("BRT", "BRT"), ("PERF", "PERF"), ("", "the mode")),
+    PanelInfo("audio", "SOUND", 476, (("VOL", "VOL"), ("MIC", "MIC")), "Volume, microphone, devices, and a slider for each app."),
+    PanelInfo("display", "DISPLAY", 598, (("BRT", "BRT"), ("PERF", "PERF"), ("", "the mode")),
               "Brightness, mode, wallpaper, screen effect, window gaps and performance mode."),
+    PanelInfo("screens", "SCREENS", 440, ((SCREENS_MARK, "the screen icon"),),
+              "Every screen, how they are arranged, and what each one shows."),
     PanelInfo("lighting", "KEYBOARD LIGHTING", 440, (("KBD", "KBD"),), "The layers on the keys, their brightness and speed."),
-    PanelInfo("power", "POWER", 440, (("BAT", "BAT"), ("⏻", "the power button")), "The battery, the power profile, idle times, and leaving the session."),
-    PanelInfo("calendar", "TIME", 352, (("", "the clock"),), "A calendar, the time zone and Do not disturb."),
+    PanelInfo("power", "POWER", 440, (("BAT", "BAT"), ("⏻", "the power button")), "The battery, the power profile, lock and sleep times, and leaving the session."),
+    PanelInfo("calendar", "TIME", 352, (("", "the clock"), (DND_MARK, "the crossed-out bell")), "A calendar, the time zone and Do not disturb."),
 )
 PANEL_NAMES = tuple(p.name for p in BAR_PANELS)
 HOVER_WORDS = {word: p.name for p in BAR_PANELS for word, _name in p.readouts if word}

@@ -63,21 +63,42 @@ let at = 0
 const fold = s => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
 const safe = s => s.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 
-function score(e, words) {
-  let sum = e.row ? 2 : e.anchor ? 3 : 12         // a page before its parts, a part before a row
-  for (const w of words) {
-    const i = e.name.indexOf(w)
-    if (i == 0) sum += e.name.length == w.length ? 60 : 30
-    else if (i > 0) sum += /[\w]/.test(e.name[i - 1]) ? 8 : 22
-    else {
-      const j = e.text.search(new RegExp(`(^|[^a-z0-9])${w.replace(/[^\w]/g, "\\$&")}`))
-      if (j >= 0) sum += 9 - Math.min(5, j / 60)
-      else if (e.page.includes(w)) sum += 5
-      else if (e.text.includes(w)) sum += 2
-      else return 0
-    }
-  }
-  return sum - Math.min(4, e.name.length / 30)
+// What people say for a thing, and what the pages call it.
+const SAME = { __proto__: null,
+  animation: "motion", app: "program", audio: "sound", autostart: "log in", big: "scale", bigger: "scale", color: "colour", customise: "change", customize: "change", dock: "taskbar",
+  external: "second", font: "text", hibernate: "sleep", hotkey: "shortcut", internet: "network", keybinding: "shortcut", kill: "close", language: "layout", login: "log in", maximize: "maximise",
+  minimize: "minimise", mirror: "duplicate", monitor: "screen", mouse: "pointer", multiple: "second", mute: "quiet", older: "back", record: "recording", remap: "change", shutdown: "shut down",
+  speaker: "sound", startup: "log in", theme: "colour", timeout: "later", trackpad: "touchpad", uninstall: "remove", volume: "sound", wifi: "wi-fi", wireless: "wi-fi", zoom: "scale",
+}
+const FILLER = new Set("a an and any are at be can do does for from get how i in into is it me my of on or so that the then there to turn use want what when where which who why will with".split(" "))
+const LESS = { "Change it": .6, "How it works inside": .5, "The records": .35, "About it": .4, "": .4 }          // pages that few people look for
+
+function asked(text) {                             // the words of a question, each with what else it can be called
+  const words = fold(text).split(/[\s+?!,]+/).filter(Boolean), telling = words.filter(w => !FILLER.has(w))
+  return (telling.length ? telling : words).map(w => {
+    const stem = w.length > 6 ? w.replace(/(ies|s|ing)$/, m => m == "ies" ? "y" : "") : w.length > 4 ? w.replace(/s$/, "") : w
+    return [...new Set([w, stem, SAME[w] ?? SAME[stem]].filter(Boolean))]
+  })
+}
+
+function hit(e, w) {                                // how well one word fits an entry
+  const i = e.name.indexOf(w)
+  if (i == 0) return e.name.length == w.length ? 60 : 30
+  if (i > 0) return /[\w]/.test(e.name[i - 1]) ? 8 : 22
+  if (!e.text.includes(w)) return e.page.includes(w) ? 5 : 0
+  const j = e.text.search(new RegExp(`(^|[^a-z0-9])${w.replace(/[^\w]/g, "\\$&")}`))
+  return j >= 0 ? 9 - Math.min(5, j / 60) : 2
+}
+
+function rank(all, words) {                         // the entries that fit, the best first. A rare word counts for more, and one may be missing
+  const hits = all.map(e => words.map(ways => Math.max(...ways.map((w, i) => hit(e, w) * (ways[0].startsWith(w) ? 1 : .8)))))
+  const rare = n => n ? Math.log2(2 + all.length / n) : 3                    // a word that no page has says little
+  const weight = words.map((_, k) => rare(hits.filter(h => h[k]).length)), whole = weight.reduce((a, b) => a + b, 0)
+  return all.map((e, n) => {
+    const has = weight.reduce((sum, w, k) => sum + (hits[n][k] && w), 0) / whole
+    const sum = (e.row ? 2 : e.anchor ? 3 : 12) + weight.reduce((sum, w, k) => sum + hits[n][k] * w, 0) / whole * words.length      // a page before its parts, a part before a row
+    return [has < .5 ? 0 : (sum - Math.min(4, e.name.length / 30)) * has ** 3 * (LESS[e.group] ?? 1), e]
+  }).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0])
 }
 
 const lit = (s, words) => words.length ? safe(s).replace(new RegExp(words.map(w => safe(w).replace(/[^\w&#;]/g, "\\$&")).join("|"), "gi"), "<mark>$&</mark>") : safe(s)
@@ -87,15 +108,15 @@ function around(text, words) {                     // the text from a little bef
 }
 
 function search() {
-  const words = fold(field.value).split(/[\s+]+/).filter(Boolean), [pages, entries] = INDEX
-  search.all ??= entries.map(([p, anchor, name, text, row]) => ({ p, anchor, row, name: fold(name), text: fold(text), page: fold(pages[p][0]), shown: name, said: text }))
-  const best = words.length ? search.all.map(e => [score(e, words), e]).filter(x => x[0]).sort((a, b) => b[0] - a[0])
+  const ways = asked(field.value), words = ways.flat(), [pages, entries] = INDEX
+  search.all ??= entries.map(([p, anchor, name, text, row]) => ({ p, anchor, row, name: fold(name), text: fold(text), page: fold(pages[p][0]), group: pages[p][2], shown: name, said: text }))
+  const best = words.length ? rank(search.all, ways)
     : search.all.filter(e => !e.anchor).map(e => [1, e])
   const one = new Set(), list = best.filter(([, e]) => { const k = e.p + e.shown; return !one.has(k) && one.add(k) }).slice(0, 40)
   $("output", box).textContent = words.length ? `${best.length} FOUND` : `${pages.length} PAGES`
   found.innerHTML = list.map(([, e], i) => `<a role="option" id="f${i}" tabindex="-1" href="${up}${pages[e.p][1]}${e.anchor && "#" + e.anchor}">`
     + `<span>${lit(e.shown || pages[e.p][0], words)}</span><small>${e.anchor ? safe(pages[e.p][0]) : ""}</small>${e.said ? `<p>${lit(around(e.said, words), words)}</p>` : ""}</a>`).join("")
-    || `<p class="none">Nothing has all of these words. Fewer of them find more.</p>`
+    || `<p class="none">Nothing is called that here. Try another word for it.</p>`
   move(0, 0)
 }
 function move(by, to) {

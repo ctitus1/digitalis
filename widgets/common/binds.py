@@ -38,7 +38,8 @@ KEYS = {
     "bracketleft": Name("[", "[", "left bracket"), "bracketright": Name("]", "]", "right bracket"),
     "mouse:272": Name("Left drag", "left drag", "mouse left button"), "mouse:273": Name("Right drag", "right drag", "mouse right button"),
     "mouse:274": Name("Middle", "middle button", "mouse middle button"),
-    "mouse_down": Name("Wheel ↓", "scroll down", "mouse wheel down scroll"), "mouse_up": Name("Wheel ↑", "scroll up", "mouse wheel up scroll"),
+    # Hyprland names the wheel by what the page does: mouse_down is the wheel turned up, away from you.
+    "mouse_up": Name("Wheel ↓", "scroll down", "mouse wheel down scroll"), "mouse_down": Name("Wheel ↑", "scroll up", "mouse wheel up scroll"),
     "AudioRaiseVolume": Name("Vol +", "Volume up", "volume up louder"), "AudioLowerVolume": Name("Vol −", "Volume down", "volume down quieter"),
     "AudioMute": Name("Mute", "Mute"), "AudioMicMute": Name("Mic mute", "Microphone mute", "microphone"),
     "MonBrightnessUp": Name("Bright +", "Brightness up", "brightness up"), "MonBrightnessDown": Name("Bright −", "Brightness down", "brightness down"),
@@ -122,6 +123,7 @@ class Line(NamedTuple):
     dispatcher: str
     file: Path
     line: int
+    held: str = ""           # the modifiers as written
 
     @property
     def chord(self) -> tuple[int, str, bool]:
@@ -145,7 +147,7 @@ def lines(file: Path, known: dict[str, str], deep: int = 4) -> list[Line]:
     `known` has the variables so far, such as {"mod": "SUPER"}, and gets those of this file.
     """
     try:
-        text = file.read_text(errors="replace")
+        text = file.read_text(errors="replace").replace("\0", "")      # a file that a full disk cut can have some
     except OSError:
         return []
     return lines_of(text, file, known, deep)
@@ -168,14 +170,15 @@ def lines_of(text: str, file: Path, known: dict[str, str], deep: int = 4) -> lis
             submap = "" if value == "reset" else value
         elif name_ == "source" and deep:
             path = Path(os.path.expanduser(value))
-            for f in sorted(path.parent.glob(path.name)) if path.is_absolute() else sorted(file.parent.glob(value)):
+            path = path if path.is_absolute() else file.parent / value
+            for f in sorted(path.parent.glob(path.name)) if value and path.name else ():
                 found += lines(f, known, deep - 1)
         elif not submap and (m := re.fullmatch(r"(un)?bind([a-z]*)", name_)):
             flags = None if m[1] else m[2]
             part = [f.strip() for f in value.split(",", 4 if "d" in m[2] else 3)] + [""] * 5
             told = part.pop(2) if flags and "d" in flags else ""
             mask = sum({bit for bit, word in BITS if word in part[0].upper()})
-            found.append(Line(flags, mask, part[1], told or f"{part[2]} {part[3]}".strip(), part[2], file, n))
+            found.append(Line(flags, mask, part[1], told or f"{part[2]} {part[3]}".strip(), part[2], file, n, part[0]))
     return found
 
 
@@ -300,5 +303,6 @@ def built_in() -> dict[tuple[str, ...], Bind]:
 
 def plain(command: str) -> str:
     """Return a command in one spelling: `$dg X`, `$menus X` and the scripts behind them are `digitalis X`."""
-    command = {"$launcher": "$menus launcher", "$lock": "$dg lock"}.get(command.strip(), command)
+    command = {"$launcher": "$menus launcher", "$lock": "$dg lock"}.get(command.strip().removesuffix(" bound"), command)
+    command = re.sub(r"^\S*/lock\.sh\b.*", "digitalis lock", command)
     return re.sub(r"^(?:\$dg|\$menus|\S*/(?:dg|menu)\.sh|\S*/?digitalis)(?=\s)", "digitalis", command.strip())

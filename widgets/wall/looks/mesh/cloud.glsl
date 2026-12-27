@@ -28,6 +28,7 @@ void main() { outColor = vec4(finish(stage(vUV, uP_react)), 1.0); }
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aNrm;
 out vec4 vCol;
+flat out vec2 vDot;
 vec3 swirl(vec3 q, float t) {
     return vec3(sin(q.y * 1.7 + t + cos(q.z * 1.3)), sin(q.z * 1.9 - t * 0.8 + cos(q.x * 1.1)),
                 sin(q.x * 1.5 + t * 1.1 + cos(q.y * 1.7)));
@@ -67,13 +68,12 @@ void main() {
         size = big;
     }
     vCol = vec4(col * a, a);
-    gl_PointSize = size;
+    vDot = roundPoint(size);
+    gl_PointSize = pointSize(vDot);
 }
 //! fragment
 in vec4 vCol;
+flat in vec2 vDot;
 void main() {
-    vec2 c = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(c, c);
-    if (r2 > 1.0) discard;
-    outColor = vCol * smoothstep(1.0, 0.45, r2);
+    outColor = vCol * pointCover(vDot);
 }

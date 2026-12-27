@@ -49,7 +49,7 @@ def nmcli() -> str:
     rows = "\n".join(f"{used}:{name}:{signal}:{lock}:{name.encode().hex()}" for used, name, signal, lock in NETWORKS)
     return f"""#!/bin/sh
 case "$*" in
-    *"WIFI g") echo enabled ;;
+    *"WIFI,"*) echo enabled:enabled:full ;;
     *DEVICE,TYPE,STATE*) echo wlan0:wifi:connected ;;
     *IP4.ADDRESS*) echo 192.0.2.17/24 ;;
     *GENERAL.CONNECTION*) echo {NETWORKS[0][1]} ;;
@@ -114,10 +114,10 @@ def changed(before, after):
     return ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 * (v > DIFFERENT)).getbbox()
 
 
-def settled(area: tuple):
+def settled(area: tuple, most: float = 3):
     """Return an area of the screen once it stands still.
 
-    A clock or a wallpaper never does: it is taken after 3 s.
+    A clock or a wallpaper never does: it is taken after so many seconds.
     """
     last, still = grim(area), 0
 
@@ -127,7 +127,7 @@ def settled(area: tuple):
         still = 0 if changed(last, now) else still + 1
         last = now
         return still >= STILL
-    until(same, 3, APART)
+    until(same, most, APART)
     return last
 
 
@@ -176,13 +176,14 @@ def shoot_bar(bar: Bar, name: str, size: tuple[int, int], scale: float, hover: s
         note(f"{hover} isn't on this bar.")
         return False
     before = grim()
-    bar.do(f"movecursor {int(at)} 14")
+    mouse = _rig.Pointer()                              # the panels hear a mouse, and not movecursor
+    mouse.move(int(at), 14)
     opened = until(lambda: "digitalis-quick" in bar.cards(), 4)
     note(f"{hover} opens {'a panel' if opened else 'nothing'}.")
     after = settled((0, 0, *size))
     box = changed(before.crop((0, strip, *size)), after.crop((0, strip, *size)))
     after.crop((0, 0, width, min(size[1], strip + box[3] + strip) if box else strip)).save(SAY / f"{name}.png")
-    bar.do(f"movecursor {int(size[0] / scale / 2)} {int(size[1] / scale - 5)}")
+    mouse.move(int(size[0] / scale / 2), int(size[1] / scale - 5))
     until(lambda: "digitalis-quick" not in bar.cards(), 3)
     return bool(opened)
 
@@ -216,7 +217,7 @@ def shoot_notice(bar: Bar, name: str, size: tuple[int, int], urgency: str, stay:
     notify(title, body, urgency=urgency, subject=subject)
     up = until(lambda: subprocess.run(["makoctl", "list"], capture_output=True, text=True).stdout.count("Notification ") == 2
                and "notifications" in bar.layers(), 5)
-    settled((0, int(40 * bar.scale), *size)) if up else None
+    settled((0, int(40 * bar.scale), *size), 1) if up else None      # Digitalis's own card goes after 2.4 s
     grim().save(SAY / f"{name}.png")
     watch.join()
     for who, whose in ((title, "of Digitalis"), (other, "of another program")) if stay else ():

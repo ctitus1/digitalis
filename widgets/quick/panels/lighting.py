@@ -64,7 +64,7 @@ class Lighting(Panel):
         # The embedded controller handles Fn+F8, and Linux can't see its level. This brightness is a
         # share of it. The hint is in words, because "×" looks like a close button.
         self.controls = box(True, 2)
-        for w in (*groups, self.about, section("BRIGHTNESS", lbl("FN+F8 SETS THE CEILING", "quick-tag")),
+        for w in (*groups, self.about, section("BRIGHTNESS", lbl("Fn+F8 sets the maximum", "quick-reel")),
                   self.bright, self.errs["brightness"], section("SPEED"), self.speed, self.errs["speed"]):
             self.controls.append(w)
         self.body.append(self.setup)

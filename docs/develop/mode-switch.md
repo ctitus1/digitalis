@@ -40,16 +40,16 @@ flowchart LR
   accTitle: digitalis theme writes the files of every app, then signals each program that is running
   n0["<b>digitalis theme</b><br>theme.py"]
   n1["<b>apply_mode</b><br>switch.py"]
-  n2["<b>Files</b><br>51 from templates"]
+  n2["<b>Files</b><br>50 from templates"]
   n3["<b>Signals</b><br>once all is written"]
-  n4["<b>current/</b><br>19 files"]
+  n4["<b>current/</b><br>18 files"]
   n5["<b>Apps, in ~/.config</b><br>ghostty, kitty, mako, starship, btop, cava, MangoHud, gtk-3, gtk-4, qt6ct, fastfetch, nvim, waybar, terminator, fontconfig"]
   n6["<b>Elsewhere</b><br>7 files"]
   n7["<b>SIGUSR2</b><br>ghostty, btop, cava"]
   n8["<b>SIGUSR1</b><br>kitty, nvim"]
   n9["<b>SIGRTMIN+9</b><br>waybar"]
   n10["<b>SIGRTMIN+10</b><br>waybar"]
-  n11["<b>SIGUSR2 to the widgets</b><br>wall, kbd, quick, hud, snap, overview, menu, zones, auth, keys"]
+  n11["<b>SIGUSR2 to the widgets</b><br>wall, kbd, menu, quick, zones, overview, snap, hud, auth, keys"]
   n0 --> n1
   n1 --> n2
   n1 --> n3
@@ -89,8 +89,7 @@ IRIDIUM works the same way in `iridium.py`, with nobody to let go. A GTK app rea
 ### Lock screen pictures
 
 Locking can't wait for a picture to be drawn, so after each switch `digitalis lockart build` draws them in the background, with `boot/lock.py`.
-One build runs at a time, under `lockart.lock`. A set gets its name once it's complete, and `hyprlock-art.conf` is pointed at it only if the mode is still
-the same.
+One build runs at a time, under `lockart.lock`. A set gets its name once it's complete.
 
 The sets are in `~/.config/digitalis/current/lock/`. Those of the built-in modes that stand still are kept, and beside them the last 3 for hues of your own and
 the last 3 for IRIDIUM, which has one every 30°.

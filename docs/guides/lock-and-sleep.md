@@ -29,24 +29,26 @@ Leave the laptop alone on battery, and this happens:
 
 | After | What |
 |---|---|
-| <!--n:idle_dim-->4<!--/n--> min | The built-in screen dims to 15%, if it's brighter than that |
+| <!--n:idle_dim-->4<!--/n--> min | The built-in screen dims to 15%, or to a third if that's less |
 | <!--n:idle_lock-->5<!--/n--> min | The screen locks |
 | <!--n:idle_off-->6<!--/n--> min | The screens go off |
 | <!--n:idle_sleep-->30<!--/n--> min | It locks if it hasn't, and sleeps |
 
-Plugged in, a laptop does none of it. A computer without a battery always does.
+Plugged in, a laptop does none of it, unless its charger is too weak and the battery runs down past 20%. A computer without a battery always does.
 
 To change that, rest on **BAT** in the bar and look under **WHEN IDLE**, or go to *Lock and sleep times…* in the Power menu.
 
 - *Lock after* moves the first three together: the screen dims a minute before, and goes off a minute after. **NEVER** switches off all three.
 - *Sleep after* stands on its own, and still locks first. It never comes less than a minute after the screens have gone off.
-- *Plugged in* is **STAY AWAKE**, or **SAME TIMERS** to do as on battery. The row is there only if the computer has a battery.
+- *Plugged in* is **STAY AWAKE**, or **SAME TIMES** to do as on battery. The row is there only if the computer has a battery.
+- *Stay awake for now* holds all of it off, on battery too, until you switch it off or log out. The times stay as they are.
 
 In a terminal, this locks after 10 minutes and never sleeps by itself:
 
 ```sh
 digitalis idle lock 10m
 digitalis idle sleep never
+digitalis idle awake on       # for now: off ends it, and so does logging out
 ```
 
 A key or the pointer brings a dimmed screen back, and so does plugging in with **STAY AWAKE** on. If you pull the plug, the times start to count again.

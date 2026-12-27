@@ -9,7 +9,8 @@
     app       the window that they all hang in
     mpris     the players on the session bus, for MEDIA and AUDIO
     wallpaper DISPLAY's wallpaper section
-    audio, display, network, bluetooth, power, clock (TIME), media, system, ai, lighting: one each
+    screenmap the picture of how the screens lie, for SCREENS and its window (widgets/screens)
+    audio, display, network, bluetooth, power, clock (TIME), media, system, ai, lighting, screens: one each
 
 Importing this package puts widgets/ on the path, for `common`, and loads gtk4-layer-shell, which
 has to come before GTK.

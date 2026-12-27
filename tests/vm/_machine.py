@@ -71,6 +71,11 @@ def drawing() -> list[str]:
     return ["-device", f"virtio-vga,xres={SIZE[0]},yres={SIZE[1]}", "-display", "none"]
 
 
+# The environment of a program that the Hyprland session started.
+IN_HYPRLAND = ("export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus WAYLAND_DISPLAY=wayland-1 XDG_CURRENT_DESKTOP=Hyprland "
+               "XDG_SESSION_TYPE=wayland PATH=$HOME/.local/bin:$PATH; export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr 2>/dev/null | head -1); ")
+
+
 class Machine:
     """One machine. Its disk is a layer over the one it was made from, which stays as it is."""
 
@@ -178,9 +183,7 @@ class Machine:
 
     def desk(self, command: str, seconds: float = 60) -> str:
         """Run a command with the environment of the Hyprland session, and return what it said."""
-        return self.out("export XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus WAYLAND_DISPLAY=wayland-1 XDG_CURRENT_DESKTOP=Hyprland "
-                        "XDG_SESSION_TYPE=wayland PATH=$HOME/.local/bin:$PATH; export HYPRLAND_INSTANCE_SIGNATURE=$(ls -t /run/user/1000/hypr 2>/dev/null | head -1); "
-                        + command, seconds)
+        return self.out(IN_HYPRLAND + command, seconds)
 
     def tty(self, command: str, seconds: float = 900, answers: tuple[tuple[str, str], ...] = ()) -> tuple[int, str, int]:
         """Run it in a terminal, as a person does. Return its exit code, what it said, and how often it asked for the password."""

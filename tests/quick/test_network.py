@@ -21,7 +21,7 @@ def net(ssid: str, **k) -> dict:
 def panel(nets: list[dict], saved: dict | None = None):
     p = q.Network(App())
     p.sent = []
-    p.do = lambda ssid, _msg, *_cmd, stdin=None: p.sent.append((ssid, stdin))
+    p.do = lambda ssid, _msg, *_cmd, stdin=None, **_k: p.sent.append((ssid, stdin))
     p.show({"on": True, "dev": "wlan0", "eth": "", "ip": "", "saved": saved or {}, "rescan": False, "nets": nets})
     return p
 
@@ -35,7 +35,7 @@ def test_password_stays_with_its_network() -> None:
     p.show({**p.d, "nets": [{**a, "signal": 30}, b]})          # a live read under it keeps what is typed
     assert p.pass_entry.get_text() == "secret-of-A"
     p.pick("B")
-    assert p.asking == "B" and p.pass_box.get_parent() is p.rows["B"][0]
+    assert p.asking == "B" and p.pass_box.get_parent() is p.rows.rows["B"][0]
     assert p.pass_entry.get_text() == "" and not p.pass_entry.get_delegate().get_visibility()
     p.connect_to()
     assert p.sent == [], p.sent
@@ -84,9 +84,71 @@ def test_no_answer_is_not_no_adapter() -> None:
             p.sub_bad = False
             p.reader()
             assert spin(lambda: p.sub_bad) and p.last_sub == "Couldn't refresh", p.last_sub
-            assert p.wifi_head.get_visible() and p.list.get_visible() and list(p.rows) == ["Home"]
+            assert p.wifi_head.get_visible() and p.list.get_visible() and list(p.rows.rows) == ["Home"]
     finally:
         os.environ["PATH"] = path
+
+
+def fake_read(vpns: dict | None = None, **said) -> dict:
+    """What read() makes of nmcli's answers, by its -f argument."""
+    said = {"WIFI,WIFI-HW,CONNECTIVITY": "enabled:enabled:full", "DEVICE,TYPE,STATE": "wlan0:wifi:connected",
+            "IP4.ADDRESS": "192.0.2.17/24", **said}
+    real = q.out, q.Network.profiles
+    q.out = lambda *cmd, **_k: next((v for k, v in said.items() if k in cmd), "")
+    q.Network.profiles = staticmethod(lambda: ({}, vpns or {}))
+    try:
+        return q.Network.read()
+    finally:
+        q.out, q.Network.profiles = real
+
+
+def test_a_free_network_that_encrypts_needs_no_password() -> None:
+    lines = " :Air:70:OWE:41\n :Both:60:OWE-TM:42\n :Home:50:WPA3 WPA2:43"
+    d = fake_read(**{"IN-USE,SSID,SIGNAL,SECURITY,SSID-HEX": lines})
+    assert [n["secure"] for n in d["nets"]] == [False, False, True]
+
+
+def test_the_ways_to_be_online_only_in_part() -> None:
+    p = panel([])
+    for reach, note in (("portal", ""), ("limited", "no internet"), ("full", "")):
+        p.show(fake_read(**{"WIFI,WIFI-HW,CONNECTIVITY": f"enabled:enabled:{reach}"}))
+        assert p.sign_in.get_visible() == (reach == "portal") and p.status.get_text().endswith(note or "17"), reach
+    p.show(fake_read(**{"WIFI,WIFI-HW,CONNECTIVITY": "enabled:disabled:none", "IP4.ADDRESS": ""}))
+    assert "a switch on the computer" in p.status.get_text() and not p.wifi.get_sensitive()
+
+
+def test_a_vpn_goes_on_and_off() -> None:
+    p, ran = panel([]), []
+    p.do = lambda key, _msg, *cmd, **_k: ran.append((key, *cmd))
+    p.show(d := fake_read({"u2": "Work", "u1": "home"}, UUID="u1\nother\n"))
+    assert list(p.vpns.rows) == [("u1", "home"), ("u2", "Work")] and p.status.get_text().endswith("VPN")
+    p.pick_vpn("u2")
+    assert ran == [("u2", "nmcli", "con", "up", "uuid", "u2")]
+    p.pick_vpn("u1")                                          # asks first
+    assert len(ran) == 1
+    p.vpns.rows["u1", "home"][1][2].confirm()
+    assert ran[1:] == [("u1", "nmcli", "con", "down", "uuid", "u1")]
+    p.show({**d, "vpns": {}})
+    assert not p.vpn_head.get_visible() and not p.vpns.rows
+
+
+def test_who_may_not_change_the_systems_networks_gets_their_own() -> None:
+    real, sent = (q.run, q.out), []
+    q.run = lambda *cmd, **_k: (sent.append(cmd), (False, "Command '['nmcli']' timed out after 45 seconds"))[1]
+    told, q.launch = [], lambda *cmd: told.append(cmd)
+    try:
+        for value, own in (("yes", False), ("auth", True), ("", False)):
+            q.out = lambda *_c, value=value, **_k: f"org.freedesktop.NetworkManager.settings.modify.system:{value}\n"
+            p, n = panel([net("A")]), len(sent)
+            del p.do
+            p.refresh = lambda: None
+            p.join("A", "secret-of-A")
+            assert spin(lambda n=n: len(sent) > n) and (sent[-1][-2:] == ("private", "yes")) == own, sent
+            assert "secret-of-A" not in " ".join(sent[-1])
+            assert spin(lambda p=p: "A" in p.errors) and p.errors["A"] == "It took too long. Try again."
+        assert len(told) == 3 and told[0][-2:] == ("A", "It took too long. Try again.")       # the panel is closed
+    finally:
+        q.run, q.out = real
 
 
 class Bus:
@@ -108,16 +170,16 @@ class Bus:
         return q.GLib.Variant("(a{sa{sv}})", (d,))
 
 
-def test_saved_networks_are_read_afresh() -> None:
+def test_profiles_are_read_afresh() -> None:
     bus = Bus({"/1": ("u1", b"A", 5), "/2": ("u2", b"", 9), "/3": ("u3", "Café".encode(), 1)})
     real, q.Gio.bus_get_sync = q.Gio.bus_get_sync, lambda *_a: bus
     try:
-        assert q.Network.saved_networks() == {"41": "u1", "436166C3A9": "u3"}
+        assert q.Network.profiles()[0] == {"41": "u1", "436166C3A9": "u3"}
         bus.profiles["/1"] = ("u1", b"B", 5)                       # its SSID edited: the same uuid
         bus.profiles["/3"] = None                                 # deleted between the two questions
-        assert q.Network.saved_networks() == {"42": "u1"}
+        assert q.Network.profiles()[0] == {"42": "u1"}
         bus.profiles["/3"] = ("u3", b"B", 7)                       # two profiles for one network
-        assert q.Network.saved_networks() == {"42": "u3"}
+        assert q.Network.profiles()[0] == {"42": "u3"}
     finally:
         q.Gio.bus_get_sync = real
 
@@ -127,7 +189,7 @@ def test_an_ssid_that_is_not_utf8() -> None:
 
     The panel shows NetworkManager's own reading of them, and each row brings up its own profile.
     """
-    said = {"WIFI": "enabled", "DEVICE,TYPE,STATE": "wlan0:wifi:disconnected",
+    said = {"WIFI,WIFI-HW,CONNECTIVITY": "enabled:enabled:full", "DEVICE,TYPE,STATE": "wlan0:wifi:disconnected",
             "IN-USE,SSID,SIGNAL,SECURITY,SSID-HEX": " :Café:70:WPA2:436166E9\n :Cafè:60:WPA2:436166E8"}
     bus = Bus({"/1": ("ue", b"Caf\xe9", 5), "/2": ("ue2", b"Caf\xe8", 9)})
     real, q.Gio.bus_get_sync, out, q.out = q.Gio.bus_get_sync, lambda *_a: bus, q.out, lambda *cmd, **_k: said.get(cmd[3], "")
@@ -185,6 +247,26 @@ def test_a_refused_password_is_asked_for_again() -> None:
         q.run = real
     assert q.Network.explain("no secrets", enterprise=True)[1] is False
     assert q.Network.explain("", doing="disconnecting…")[0] == "It didn't disconnect."
+
+
+def test_a_scan_that_misses_a_network_keeps_its_password() -> None:
+    p = panel([net("A"), net("B")])
+    p.pick("B")
+    p.pass_entry.set_text("half typ")
+    p.show({**p.d, "nets": [net("A"), net("C")]})
+    assert p.asking == "B" and p.pass_entry.get_text() == "half typ" and list(p.rows.rows) == ["A", "B", "C"]
+    p.show({**p.d, "on": False})
+    assert p.asking is None and p.pass_entry.get_text() == "" and not p.rows.rows
+
+
+def test_more_networks_than_a_list_should_have() -> None:
+    p = panel([net(str(i)) for i in range(20)])
+    assert len(p.rows.rows) == p.FEW and "10 more" in p.more.get_child().get_text() and p.more.get_visible()
+    p.show_all()
+    assert len(p.rows.rows) == 20 and not p.more.get_visible()
+    p.closed()
+    p.show(p.d)
+    assert len(p.rows.rows) == p.FEW
 
 
 def test_still_on_only_while_it_is() -> None:

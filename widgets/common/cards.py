@@ -7,6 +7,7 @@ APPS = 6000              # one from an app that doesn't say
 OURS = 2400              # one of Digitalis's
 CLICK = 8000             # one of Digitalis's that a click opens
 LONGEST = 12000
+STAYS = 0                # until it's clicked: the welcome
 
 
 def reading_time(text: str) -> int:

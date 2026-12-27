@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """The wallpaper manager's window: `digitalis wall manage`, Super+Alt+W, or MANAGE in DISPLAY.
 
 It is a window (app id digitalis.wallpaper) and not a layer, because the file chooser and drags from
@@ -14,6 +14,7 @@ run on threads (bg).
 """
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -22,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 for _p in (HERE.parent, HERE):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
-from common import env as _env, labels  # noqa: E402
+from common import env as _env, find, hypr, labels  # noqa: E402
 from common.runfiles import drop_pid, write_pid  # noqa: E402
 from common.settings import clean, read as read_settings  # noqa: E402
 
@@ -34,13 +35,15 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from common import paint, sheets  # noqa: E402
+from common.current import colours  # noqa: E402
 import library as L  # noqa: E402
 import lookmeta  # noqa: E402
 import own  # noqa: E402
 from manage.base import (  # noqa: E402
-    APPLY_MS, APP_ID, CONF, CSS, DROP_ACTIONS, FADE, FX_COLS, GLYPH, KIND_TAB, LIST_W, MEDIA, NARROW, PARAM_HZ,
+    APPLY_MS, APP_ID, CSS, DROP_ACTIONS, FADE, FX_COLS, GLYPH, KIND_TAB, LIST_W, MEDIA, NARROW, PARAM_HZ,
     PREVIEW_MS, REELS_W, SCENE_W, SEP, SIDE_W, STATE, STRIP_FPS, TABS, TAB_ARGS,
-    TAB_KIND, TAB_WORD, TILE_H, TILE_W, UNDO_MAX, WIN_H, WIN_W, bg, box, btn, ident, item_args, lbl, read_json,
+    TAB_KIND, TAB_WORD, TILE_H, TILE_W, UNDO_MAX, WIN_H, WIN_W, bg, box, btn, ident, item_args, lbl,
     mode_key, run_dg, same, scene_still, scene_tiles, spacer)
 from manage.pictures import FxRenders, Pictures  # noqa: E402
 from manage.wallsock import WallSock  # noqa: E402
@@ -50,6 +53,7 @@ from manage.effects import Effects  # noqa: E402
 from manage.playlists import Playlists  # noqa: E402
 from manage.files import Files  # noqa: E402
 from manage.keys import Keys  # noqa: E402
+from manage.menus import Menus  # noqa: E402
 
 
 NO_LIBRARY = "The library couldn't be read"
@@ -69,7 +73,7 @@ def changed_word(was: dict, item: dict) -> str:
 
 
 # ───────────────────────────────────────────────────────────── the window
-class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
+class Manager(Settings, Effects, Playlists, Files, Menus, Keys, Gtk.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.win: Gtk.ApplicationWindow | None = None
@@ -83,6 +87,11 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         self.own_faults: dict[Path, str] = {}   # those that can't be drawn, and why
         self.tab = "scenes"
         self.tiles: dict[str, dict[str, Gtk.Widget]] = {t: {} for t, _k in TABS}
+        self.order: dict[str, list[str]] = {t: [] for t, _k in TABS}       # their keys as they lie in the grid
+        self.near: dict[str, set[Tile]] = {t: set() for t, _k in TABS}     # those that hold a picture (show_near)
+        self.near_due: set[str] = set()
+        self.bare = False                        # the tab has nothing in it to pick
+        self.query: list[str] = []               # the words of the search, folded
         self.edit: dict | None = None            # the picked item, as the panes have it
         self.edit_for: tuple | None = None       # the (tab, key) it belongs to
         self.history: list[dict] = []            # what was on before each change, for Ctrl+Z
@@ -114,17 +123,16 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         self.peeking = False
         self.peek_tick = 0
         self.css = Gtk.CssProvider()
-        self.css_key = None
-        self.ground_is: Gdk.RGBA | None = None
-        self.ground_for = None
         self.reel_sel: str | None = None
         self.reel_sig = None
+        self.items_of: str | None = None         # the playlist whose items are listed
         self.filling = False
         self.sel: dict[str, str | None] = {}     # the picked tile of each tab, or None
         self.reel_menu: Gtk.Button | None = None
         self.reel_menu_pop: Gtk.Popover | None = None
         self.title_row_box: Gtk.Box | None = None
         self.rename_back = None                  # what Esc calls while a name is being typed
+        self.rename_save = None                  # and what the window's end calls then
         self.default_note = self.short_note = ""
         self.note_until = 0.0
         self.hero_view: StripView | None = None
@@ -162,6 +170,9 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
             self.tab = tab                          # first_fill shows it
         elif tab:
             self.show_tab(tab)
+        if first:                                   # the first frame has this tab's panes already, still empty
+            self.stack.set_visible_child_name(self.tab)
+            self.lay_out()
         self.closing_down = False                   # if it was closing while its last pick is saved, it stays
         self.win.present()
         if "--add" in args:
@@ -178,8 +189,8 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         self.win = win
         write_pid("wall-manager")                   # while it is there, LiveHue.apps renders the stylesheet
         root = box(True, 0, "wm-root")
-        # The head is the window's only title bar, and what it is dragged by: hypr-plugins.conf
-        # gives this window none of Hyprland's.
+        # The head is the window's only title bar: hypr-plugins.conf gives this window none of
+        # Hyprland's. zones.py moves the window by it.
         head = box(spacing=0, cls="wm-head")
         tab = lbl("WALLPAPER", "wm-tab")
         head.append(tab)                            # as tall as the head, so it meets the line below
@@ -196,9 +207,12 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         for w in (self.head_status, self.head_state):       # in a narrow window the tooltip has it whole
             cut_name(w, self.head_status, lambda: self.head_full)
         self.head_full = ""
-        grip = Gtk.WindowHandle()
-        grip.set_child(head)
-        root.append(grip)
+        twice = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
+        twice.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        # As on a title bar (templates/hypr-plugins.conf). GTK's own request is ignored: rules.conf.
+        twice.connect("pressed", lambda _g, n, *_p: bg(lambda: hypr.batch("dispatch fullscreen 1")) if n == 2 else None)
+        head.add_controller(twice)
+        root.append(head)
         # tabs, filter, + ADD
         bar = box(spacing=0, cls="wm-bar")
         self.tab_btns: dict[str, tuple[Gtk.Button, Gtk.Label]] = {}
@@ -267,11 +281,14 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                 fb.add_css_class("wm-scenes")
             fb.set_filter_func(self.filter_tile)
             fb.connect("child-activated", lambda f, c, t=t: self.activated(t, c))
+            self.right_clicks(fb)
             self.grids[t] = fb
             sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True, hexpand=not media)
             sc.set_child(fb)
             fb.set_vadjustment(sc.get_vadjustment())         # scrolls the focused tile into view
             self.lists[t] = sc
+            for sig in ("changed", "value-changed"):
+                sc.get_vadjustment().connect(sig, lambda _a, t=t: self.near_soon(t))
             page = box(True)
             if media:
                 sc.set_size_request(LIST_W[0], -1)          # LIST_W[1] in a narrow window (_fit_due)
@@ -298,8 +315,6 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         root.append(body)
         # foot
         foot = box(spacing=0, cls="wm-foot")
-        self.foot_tab = lbl("◢", "wm-foot-tab")
-        foot.append(self.foot_tab)
         self.foot_note = lbl("", "wm-note", 0.0, ellipsize=True)
         self.note_tip = ""
         cut_name(self.foot_note, self.foot_note, lambda: self.note_tip or self.foot_note.get_text())
@@ -319,7 +334,8 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         self.drop_frame.set_can_target(False)
         self.drop_frame.set_visible(False)
         ov.add_overlay(self.drop_frame)
-        win.set_child(WidthWatch(ov, self.fit))         # its width decides the panes' widths
+        self.root = WidthWatch(ov, self.fit)            # its width decides the panes' widths
+        win.set_child(self.root)
         # Accept every action. Files offers a drag to another app only as a move, and a target that
         # takes only copies never gets it. The file is copied into the library all the same, and
         # Files deletes nothing.
@@ -336,7 +352,7 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         keys.connect("key-released", self.key_released)
         win.add_controller(keys)
         win.connect("close-request", self.closing)
-        win.connect("notify::focus-widget", lambda *_: GLib.idle_add(self.clear_of_fades))
+        win.connect("notify::focus-widget", lambda *_: self.laid_out(win, self.clear_of_fades))
         win.connect("notify::is-active", lambda w, _p: None if w.is_active() else self.peek_over())
         # Once a second, stat() what changes outside: the index and the playlists, state.json, and
         # the stylesheet when the mode changes.
@@ -396,18 +412,8 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         return False
 
     def load_css(self) -> None:
-        try:
-            st = CSS.stat()
-            key = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            key = None
-        if key == self.css_key:
+        if not sheets.refresh(self.css, CSS):
             return
-        self.css_key = key
-        if key is None:
-            self.css.load_from_string("window { background: #1d1b19; color: #f0ece9; }")
-        else:
-            self.css.load_from_path(str(CSS))
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_USER)
         if self.key_hints:                          # another font has other widths
@@ -415,27 +421,22 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
 
     def ground(self) -> Gdk.RGBA:
         """Return the panes' ground, the theme's `bg_alt`, for what is drawn here (Fade)."""
-        if self.ground_for != self.css_key or self.ground_is is None:
-            pal = read_json(CONF / "digitalis" / "current" / "palette.json")
-            c = Gdk.RGBA()
-            if not c.parse(str(((pal.get("modes") or {}).get(pal.get("mode")) or {}).get("bg_alt") or "")):
-                c.parse("#1d1b19")
-            self.ground_for, self.ground_is = self.css_key, c
-        return self.ground_is
+        return paint.rgba(colours()["bg_alt"])
 
-    def clear_of_fades(self) -> bool:
+    def clear_of_fades(self) -> None:
         """Scroll the focused control out from under its pane's fade."""
         f = self.win.get_focus() if self.win else None
+        # Where it is in the scrolled content: its place on the screen is the last frame's.
         for sc in (self.fx_scroll, self.side_scroll, self.reels_scroll, self.items_sc, *self.lists.values()):
             if f is None or not f.is_ancestor(sc):
                 continue
-            ok, b = f.compute_bounds(sc)
-            adj = sc.get_vadjustment()
+            view, adj = sc.get_child(), sc.get_vadjustment()
+            ok, b = f.compute_bounds(view.get_child() if isinstance(view, Gtk.Viewport) else view)
             if ok and b.get_height() + 2 * FADE < adj.get_page_size():
-                over = min(0, b.get_y() - FADE) or max(0, b.get_y() + b.get_height() + FADE - adj.get_page_size())
+                y = b.get_y() - adj.get_value()
+                over = min(0, y - FADE) or max(0, y + b.get_height() + FADE - adj.get_page_size())
                 if over:
                     adj.set_value(adj.get_value() + over)
-        return False
 
     def build_empty(self, kind: str) -> Gtk.Widget:
         return empty_note("No videos yet" if kind == "feed" else "No models yet",
@@ -540,9 +541,12 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         rows = self.tab == "reels" and any(len(r["items"]) > 1 for r in self.lib.get("reels", {}).values())
         rest = ("Drag an item to move it", "Drag to reorder") if rows else ("Changes are saved as you make them", "Saved as you go") \
             if self.tab == "reels" else ("Changes show at once",) * 2
-        self.default_note, self.short_note = (f"Importing {busy}…",) * 2 if busy else rest
+        self.default_note, self.short_note = (f"Importing {busy} file{'s' * (busy != 1)}…",) * 2 if busy else rest
         if self.note_until < time.monotonic():
             self.quiet()
+        if self.bare != (bare := not n[self.tab]):
+            self.bare = bare
+            self.show_keys()
 
     def resolved(self, item: dict | None, lib: dict | None = None) -> tuple[dict, str]:
         """Return library.resolve(item), with the reason cut to its first line.
@@ -588,8 +592,7 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                 item = labels.state_item(self.st) if why else item
             elif item.get("name") not in self.lib.get("reels", {}):
                 item = {"kind": "reel", "name": "since deleted"}     # it plays on until something else is picked
-        off = "" if on or self.showing() else f"OFF{SEP}"
-        self.head_item, self.head_off = item, off
+        self.head_item = item if on or self.showing() else None      # None: the wallpaper is off
         self.fit_head()
         bits = []
         fps = self.status.get("fps")
@@ -604,14 +607,17 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
             bits.append(err if len(err) <= 40 else err[:39] + "…")
         self.head_state.set_text(SEP.join(bits))
         self.head_state.set_visible(bool(bits))
-        self.head_full = "\n".join(x for x in (off + labels.item_name(item, self.lib), err) if x)
+        self.head_full = "\n".join(x for x in (labels.item_name(item, self.lib) if self.head_item else "Off", err) if x)
 
     def fit_head(self) -> None:
         """Show what plays, naming as many layers as the head has room for, then a count."""
+        if self.head_item is None:
+            self.head_status.set_text("Off")
+            return
         room = self.head_status.get_width() or 10 ** 6
         n = len(self.head_item.get("layers") or ()) if self.head_item["kind"] != "reel" else 0
         for most in range(n, -1, -1):
-            text = self.head_off + labels.item_name(self.head_item, self.lib, most=most)
+            text = labels.item_name(self.head_item, self.lib, most=most)
             if not most or self.head_status.create_pango_layout(text).get_pixel_size()[0] <= room:
                 break
         self.head_status.set_text(text)
@@ -654,14 +660,15 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                     else self.entries(kind))
             want = {k for k, _e in rows} | ({"+add"} if kind != "scene" else set())
             for k in [k for k in have if k not in want]:
+                self.near[t].discard(have[k])
                 fb.remove(have.pop(k).get_parent())
+            self.order[t] = [k for k, _e in rows] + (["+add"] if kind != "scene" else [])
             for i, (k, e) in enumerate(rows):
                 tile = have.get(k)
                 if tile is None:
                     tile = Tile(k, kind, *self.tile_size(kind))
                     have[k] = tile
                     fb.insert(tile, i)
-                    self.load_picture(tile, kind, k, e)
                 elif tile.get_parent().get_index() != i:
                     fb.remove(tile.get_parent())
                     fb.insert(tile, i)
@@ -671,15 +678,14 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                     mine = labels.own_scene(k)
                     err = self.wrong(mine)
                     tile.fill(e["fam"], e["var"], "", "error" if err else "ready", err=err, current=current)
-                    if mine is not None and (tile.pic.tex is None or tile.made != self.made(kind, k)):
-                        self.load_picture(tile, kind, k, e)
+                    tile.words = find.fold("\n".join((k, labels.scene_name(k), *(a for a, i in labels.WALL_ALIASES.items() if i == k))))
                 else:
                     st = e.get("state", "ready")
                     tile.fill("", e.get("name") or k, self.tile_meta(kind, e), st, e.get("stage", ""),
                               float(e.get("p") or 0.0), e.get("error", "") if st == "error" else
                               ("Not where it was" if st == "missing" else ""), current=current)
-                    if st == "ready" and (tile.pic.tex is None or tile.made != self.made(kind, k)):
-                        self.load_picture(tile, kind, k, e)
+                    if tile.named != (names := (k, str(e.get("name", "")), str(e.get("collection", "")))):
+                        tile.named, tile.words = names, find.fold("\n".join(names))
             if kind != "scene":
                 add = have.get("+add")
                 if add is None:
@@ -700,12 +706,13 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                     if self.edit is None:            # its pane says "none yet" for the first one
                         self.build_settings()
             self.mark(self.sel.get(t), t)            # a tile made again gets its mark back
+            self.near_soon(t)
         self.say_none()
 
     def tile_size(self, kind: str) -> tuple[int, int]:
         """Return the size of a tile's picture. A list's tiles are as wide as the list."""
         if kind == "scene":
-            return self.scene_w, round(self.scene_w * 10 / 16)
+            return self.scene_w, round(self.scene_w * 9 / 16)      # three rows fit the window
         w = TILE_W - (LIST_W[0] - LIST_W[int(bool(self.narrow))])
         return w, round(w * TILE_H / TILE_W)
 
@@ -739,9 +746,8 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
                 self.item_picture(row.pic, row.item)
                 i += 1
             return
-        for k, tile in self.tiles[t].items():
-            if isinstance(tile, Tile):
-                self.load_picture(tile, TAB_KIND[t], k, self.entry(TAB_KIND[t], k))
+        for tile in self.near[t]:
+            self.load_picture(tile)
         if t == "scenes" and self.hero_view is not None and self.sel.get(t):
             self.pics.get(str(scene_still(self.sel[t])), 1, self.hero_view.set_strip, tint=True, lift=True)
 
@@ -757,18 +763,71 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
             return "built in"
         return f"{m['tris']:,} triangle{'s' * (m['tris'] != 1)}" if m.get("tris") else e.get("collection", "")
 
-    def load_picture(self, tile: Tile, kind: str, key: str, e: dict) -> None:
-        tile.made = self.made(kind, key)
-        if kind == "scene":
-            p = scene_still(key)
-            if p.exists():
-                self.pics.get(str(p), 1, tile.pic.set_strip, tint=True, lift=True)
+    def near_soon(self, t: str) -> None:
+        if t not in self.near_due:
+            self.near_due.add(t)
+            self.laid_out(self.grids[t], lambda: self.show_near(t))      # on a hidden tab, once it shows
+
+    @staticmethod
+    def laid_out(w: Gtk.Widget, then) -> None:
+        """Call then() once what changed in a widget has its place: in the second frame from now."""
+        seen: list[int] = []
+
+        def frame(_w, _clock) -> bool:
+            seen.append(1)
+            if len(seen) > 1:
+                then()
+            return len(seen) < 2
+        w.add_tick_callback(frame)
+
+    def show_near(self, t: str) -> None:
+        """Give a picture to the tiles in view and those up to a page away. Take the others'.
+
+        A strip is 2.7 MB of pixels, so a library of 2,800 videos would need 7 GB for all.
+        """
+        self.near_due.discard(t)
+        if self.win is None:
             return
-        # A model's turntable was drawn in some earlier mode, so tint it in this one's accent.
-        if e.get("strip") and Path(e["strip"]).exists():
-            self.pics.get(e["strip"], L.STRIP_N, tile.pic.set_strip, tint=kind == "mesh")
-        elif e.get("poster") and Path(e["poster"]).exists():
-            self.pics.get(e["poster"], 1, tile.pic.set_strip, tint=kind == "mesh")
+        fb, adj = self.grids[t], self.lists[t].get_vadjustment()
+        page = adj.get_page_size()
+        top, end = adj.get_value() - page, adj.get_value() + 2 * page
+        kids = self.shown_tiles(t)
+
+        def y(i: int) -> float:
+            ok, b = kids[i].compute_bounds(fb)
+            return b.get_y() if ok else 0.0
+        # The first one that isn't above it all. Their places only grow.
+        lo, hi = 0, len(kids)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            lo, hi = (mid + 1, hi) if y(mid) < top else (lo, mid)
+        near: dict[Tile, bool] = {}                 # whether it is out of view
+        for i in range(max(0, lo - 1), len(kids)):
+            if (at := y(i)) > end:
+                break
+            if isinstance(tile := kids[i].get_child(), Tile):
+                near[tile] = not top + page - kids[i].get_height() < at < end - page
+        for tile in self.near[t] - near.keys():
+            tile.asked = None
+            tile.pic.set_strip(None, 1)
+        self.near[t] = set(near)
+        for tile in sorted(near, key=near.get):     # those in view first, from the top
+            if tile.asked != self.picture_of(tile):
+                self.load_picture(tile)
+
+    def picture_of(self, tile: Tile) -> tuple | None:
+        """Return (file, frames, the import it is of) for a tile's picture, None if there is none yet."""
+        e = self.entry(tile.kind, tile.key)
+        files = [(scene_still(tile.key), 1)] if tile.kind == "scene" else [(e.get("strip"), L.STRIP_N), (e.get("poster"), 1)]
+        return next(((str(f), n, self.made(tile.kind, tile.key)) for f, n in files if f and Path(f).exists()), None)
+
+    def load_picture(self, tile: Tile) -> None:
+        """Load a tile's picture. A scene's and a model's are tinted in this mode's accent."""
+        tile.asked = what = self.picture_of(tile)
+        if what is not None:
+            tile.pic.fail()                         # an empty box for the moment that it takes
+            self.pics.get(what[0], what[1], lambda tex, n: tile.pic.set_strip(tex, n) if tile.asked == what else None,
+                          wanted=lambda: tile.asked == what, tint=tile.kind != "feed", lift=tile.kind == "scene")
 
     def animate(self) -> bool:
         if self.win is None:
@@ -778,37 +837,32 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         if self.tab not in self.grids:
             return True
         sel = self.tiles[self.tab].get(self.sel.get(self.tab))
-        for tile in self.tiles[self.tab].values():
-            if isinstance(tile, Tile) and tile.pic.n > 1:
-                tile.pic.step(tile.hover or tile is sel)
+        still = not Gtk.Settings.get_default().props.gtk_enable_animations      # then only under the pointer
+        for tile in self.near[self.tab]:
+            if tile.pic.n > 1:
+                tile.pic.step(tile.hover or tile is sel and not still)
         return True
 
     def filter_tile(self, child: Gtk.FlowBoxChild) -> bool:
-        flt = getattr(self, "filter", None)
-        q = flt.get_text().strip().lower() if flt is not None else ""
-        if not q:
-            return True
-        t = child.get_child()
-        if isinstance(t, AddTile):
-            return True
-        if t.kind == "scene":
-            words = [t.key, labels.scene_name(t.key)] + [a for a, i in labels.WALL_ALIASES.items() if i == t.key]
-        else:
-            e = self.entry(t.kind, t.key)
-            words = [t.key, str(e.get("name", "")), str(e.get("collection", ""))]
-        return any(q in w.lower() for w in words)
+        return self.fits(child.get_child())
+
+    def fits(self, tile: Gtk.Widget) -> bool:
+        """Return whether the search leaves a tile: all its words are in the tile's. The ADD tile stays."""
+        return not self.query or isinstance(tile, AddTile) or all(w in tile.words for w in self.query)
 
     def refilter(self) -> None:
         """Filter every grid. The pick stays, shown or not."""
-        for fb in self.grids.values():
+        self.query = find.fold(self.filter.get_text()).split()
+        for t, fb in self.grids.items():
             fb.invalidate_filter()
+            self.near_soon(t)
         self.say_none()
 
     def say_none(self) -> None:
         """Show how many tiles the filter leaves, and a note in the list's place if none."""
         q = self.filter.get_text().strip()
         for t, none in self.nones.items():
-            n = sum(1 for c in self.shown_tiles(t) if not isinstance(c.get_child(), AddTile))
+            n = sum(1 for tile in self.tiles[t].values() if isinstance(tile, Tile) and self.fits(tile))
             empty = bool(self.media_empty.get(t))
             none.set_visible(bool(q) and not empty and not n)
             self.list_panes[t].set_visible(not empty and not none.get_visible())
@@ -818,13 +872,8 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         self.found.set_visible(bool(q) and self.tab in self.nones)
 
     def shown_tiles(self, t: str | None = None) -> list[Gtk.FlowBoxChild]:
-        fb = self.grids.get(t or self.tab)
-        kids, i = [], 0
-        while fb is not None and (c := fb.get_child_at_index(i)) is not None:
-            if c.get_visible() and self.filter_tile(c):
-                kids.append(c)
-            i += 1
-        return kids
+        t = t or self.tab
+        return [tile.get_parent() for k in self.order[t] if self.fits(tile := self.tiles[t][k])]
 
     def filter_entered(self) -> None:
         """On Enter in the filter, pick the first tile shown unless the pick is shown. Focus it."""
@@ -842,6 +891,7 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         media = t in MEDIA and not self.media_empty.get(t)
         self.stack.set_hexpand(not media)
         self.fxcol.set_visible(media)
+        self.add_btn.set_visible(t in MEDIA)
 
     def show_tab(self, t: str) -> None:
         if self.commit_due:                          # save a pick on its way before the panes change
@@ -853,14 +903,12 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         for k, (b, _c) in self.tab_btns.items():
             (b.add_css_class if k == t else b.remove_css_class)("on")
         self.lay_out()
-        self.add_btn.set_visible(t in MEDIA)
         self.filter.set_visible(t != "reels")           # PLAYLISTS has no filter: typing names a new one
         self.search_glyph.set_visible(t != "reels")
         self.say_none()
         self.counts()
         self.recolour()                             # the mode may have changed while this tab was hidden
         self.filter.set_placeholder_text("Search" if self.win_w < NARROW else f"Search {TAB_WORD[t].lower()}")
-        self.foot_tab.set_text(f"◢ {TAB_WORD[t]}")
         self.show_keys()
         if t == "reels":
             cur = labels.state_item(self.st)
@@ -871,7 +919,7 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
             self.select_reel_row()
             self.fill_items()
             self.inspect_reel()
-            GLib.idle_add(lambda: (self.reel_list.grab_focus(), False)[1])
+            GLib.idle_add(self.focus_grid)
             return
         if (self.edit or {}).get("kind") in ("feed", "mesh"):    # in use for the next pick (item_for)
             self.media_pick, self.media_pick_t = self.edit, time.time()
@@ -1260,6 +1308,8 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
         """
         if self.closing_down:
             return True
+        if self.rename_back is not None:
+            self.rename_save(wait=True)
         self.empty_trash(wait=True)
         if self.commit_due:
             self.commit_now()
@@ -1280,14 +1330,18 @@ class Manager(Settings, Effects, Playlists, Files, Keys, Gtk.Application):
             win.destroy()
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> None:
     import faulthandler
     faulthandler.enable()                           # a crash in GTK leaves its trace in wall-manager.log
     argv = list(sys.argv[1:] if argv is None else argv)
     GLib.set_prgname(APP_ID)
     GLib.set_application_name("Wallpaper manager")
-    return Manager().run([sys.argv[0] or "manager", *argv])
+    app = Manager()
+    code = app.run([sys.argv[0] or "manager", *argv])
+    sys.stderr.flush()
+    # While `app` is there, or each picture says that Python left it half taken apart.
+    os._exit(code)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

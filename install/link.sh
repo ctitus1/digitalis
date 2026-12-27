@@ -4,6 +4,10 @@
 #   install/link.sh --dry-run   list what it would do, install/desktop.sh's part included; change nothing
 #   install/link.sh --check     stop with an error if the settings or this folder can't work here
 set -euo pipefail
+case "${1:-}" in
+  ""|--dry-run|--check) ;;
+  *) echo "usage: install/link.sh [--dry-run|--check]" >&2; [[ "$1" == -h || "$1" == --help ]] && exit 0; exit 2 ;;
+esac
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_REAL="$(cd "$REPO" && pwd -P)"        # (behind a link of yours the two differ; `readlink -f` gives this one)
 C="$HOME/.config"
@@ -21,6 +25,14 @@ if [[ "$REPO$REPO_REAL" =~ $odd ]]; then
   Move it to a plainer one, such as ~/digitalis, and run the installer there." >&2
   exit 1
 fi
+# A link to dotfiles that aren't checked out yet would stop the installation half-way.
+for d in "$C" "$C"/{hypr,systemd,systemd/user,xdg-desktop-portal} "$HOME"/.local{,/bin,/share,/share/applications,/state}; do
+  [[ -d "$d" || ! ( -e "$d" || -L "$d" ) ]] && continue
+  if [[ -L "$d" ]]; then kind=link what="is a link to $(readlink "$d"), which isn't a folder"; else kind=file what="is a file"; fi
+  echo "link.sh: Digitalis needs the folder ${d/#$HOME/\~}, and that $what.
+  Put the folder there, or take the $kind away, then run this again. Nothing changed." >&2
+  exit 1
+done
 [[ "${1:-}" == --check ]] && exit 0        # (install/install.sh asks before it starts)
 DRY=0
 [[ "${1:-}" == --dry-run ]] && DRY=1
@@ -57,6 +69,7 @@ link() {  # link <repo-relative src> <absolute dest>
     else
       mv "$dst" "$aside"
       echo "  Moved your $(short "$dst") aside, to $(basename "$aside")"
+      [[ "$1" != config/hypr/hyprland.conf ]] || echo "    What you want to keep of it, such as screens and shortcuts, goes in ~/.config/hypr/local.conf"
     fi
   fi
   if ((DRY)); then echo "  Would link $(short "$dst") to $1"; return; fi
@@ -66,9 +79,10 @@ link() {  # link <repo-relative src> <absolute dest>
 
 h "Settings files, linked to the ones in this folder"
 # hypridle.conf isn't linked: `digitalis idle apply` writes it from the template at login.
-for f in hyprland.conf rules.conf binds.conf hyprlock.conf hyprlock-safe.conf digitalis.xkb scripts; do
+for f in hyprland.conf rules.conf binds.conf hyprlock-safe.conf digitalis.xkb scripts; do
   link "config/hypr/$f" "$C/hypr/$f"
 done
+link config/hypr/hyprlock-safe.conf "$C/hypr/hyprlock.conf"
 # ~/.zshrc is linked only if there is none, or if it is Digitalis's already. Otherwise it stays, and
 # can source this one. Personal lines go in ~/.zshrc.local.
 if [[ ! -e "$HOME/.zshrc" ]] || ours "$HOME/.zshrc"; then
@@ -92,6 +106,7 @@ runner="$HOME/.local/bin/prime-run"
 if [[ ! -L "$runner" ]] && cmp -s "$REPO/bin/prime-run" "$runner"; then
   if ((DRY)); then echo "  Would link $(short "$runner") to bin/prime-run"; else rm -- "$runner"; link bin/prime-run "$runner"; fi
 else link bin/prime-run "$runner"; fi
+link config/bash/digitalis "$HOME/.local/share/bash-completion/completions/digitalis"
 # bin/dg runs bin/digitalis from its bytecode cache, which halves the start-up time. This link comes
 # last: until it changes, a run that was interrupted still finds the old folder (`was` above).
 link bin/dg "$HOME/.local/bin/digitalis"
@@ -122,7 +137,7 @@ plan() {
   echo "  Would make a pointer in ~/.icons, and GTK themes and folder icons in ~/.local/share, where they're missing"
   echo "  Would link the graphics cards by name in ~/.config/hypr/cards"
   echo "  Would write what only the desktop reads in ~/.config/digitalis/current and ~/.cache/digitalis"
-  python3 -B - "$REPO/templates/manifest.toml" <<'PY'
+  /usr/bin/python3 -B - "$REPO/templates/manifest.toml" <<'PY'
 import sys, tomllib
 from pathlib import Path
 others = []
@@ -162,7 +177,7 @@ cursor=Bibata-Modern-Classic
 
 h "Settings shared with GNOME"
 # The fonts from the palette (palette/spec.toml [fonts]), as "ui|mono|size".
-IFS='|' read -r ui mono size < <(python3 - "$REPO/palette/digitalis.toml" <<'PY' 2>/dev/null || echo 'Inter|JetBrainsMono Nerd Font|11'
+IFS='|' read -r ui mono size < <(/usr/bin/python3 - "$REPO/palette/digitalis.toml" <<'PY' 2>/dev/null || echo 'Inter|JetBrainsMono Nerd Font|11'
 import sys, tomllib
 f = tomllib.load(open(sys.argv[1], "rb"))["fonts"]
 print(f"{f['ui']}|{f['mono']}|{f['size']}")

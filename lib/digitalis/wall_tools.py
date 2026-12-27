@@ -16,7 +16,7 @@ from .state import load_state
 from .gpu import dgpu_state
 from .wall_core import wall_decoder, wall_lib, wall_reel_item, wall_sock
 
-from common import labels      # base has put widgets/ on sys.path
+from common import labels, procs      # base has put widgets/ on sys.path
 
 # GStreamer's VA plugin alone, as Ubuntu splits it. Never plugins-bad: its nvcodec wakes
 # the discrete GPU.
@@ -169,24 +169,12 @@ def wall_setup(args: list[str]) -> None:
           "No video has played yet. Once one has, digitalis wall status names its decoder.")
 
 
-def wall_proc_tree(pid: int) -> list[int]:
-    """Return pid and all processes under it. The decoder is below bwrap, setpriv and nice."""
-    kids: dict[int, list[int]] = {}
-    for st in Path("/proc").glob("[0-9]*/stat"):
-        try:
-            ppid = int(st.read_bytes().rsplit(b")", 1)[1].split()[1])
-            kids.setdefault(ppid, []).append(int(st.parent.name))
-        except (OSError, ValueError, IndexError):
-            continue
-    out, todo = [], [pid]
-    while todo:
-        p = todo.pop()
-        out.append(p)
-        todo += kids.get(p, [])
-    return out
+def wall_proc_tree(pid: int) -> set[int]:
+    """Return the wallpaper's processes. The decoder is below bwrap, setpriv and nice."""
+    return procs.family(pid)
 
 
-def wall_usage(pids: list[int]) -> dict:
+def wall_usage(pids: set[int]) -> dict:
     """Return what these processes have used, from /proc: CPU, memory and the GPU's engines.
 
     "cpu" is in seconds, "rss" in MiB, and "eng" in ns of busy time for each engine. Processes can
@@ -196,8 +184,8 @@ def wall_usage(pids: list[int]) -> dict:
     tick = os.sysconf("SC_CLK_TCK")
     for pid in pids:
         try:
-            f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-            cpu += (int(f[11]) + int(f[12])) / tick
+            f = procs.stat(pid)
+            cpu += (int(f[procs.USER]) + int(f[procs.SYSTEM])) / tick
             for line in Path(f"/proc/{pid}/status").read_text().splitlines():
                 if line.startswith("VmRSS:"):
                     rss += int(line.split()[1]) / 1024
@@ -287,7 +275,7 @@ def wall_bench(args: list[str]) -> None:
             t0 = time.monotonic()
             ans = ask({"bench": {"secs": secs}})
             dt = time.monotonic() - t0
-            after = wall_usage(list(set(pids) | set(wall_proc_tree(pid))))
+            after = wall_usage({*pids, *wall_proc_tree(pid)})
             # {"bench": {connector: {"label", "frames", "passes_ms", "gpu_ms", "draw_cpu_ms"}},
             #  "status": {...}}
             screens = ans.get("bench") if isinstance(ans.get("bench"), dict) else {}

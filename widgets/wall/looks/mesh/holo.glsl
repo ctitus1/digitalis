@@ -15,18 +15,19 @@
 //! param react float 0.0 1.0 0.6  "Music"
 
 // The passes: the skin as additive fresnel layers, the background with those over it, the skin's
-// depth alone, then the edges, faint behind the surface and in the accent in front. `edges` chooses how many (mesh.py): 0
-// is only the creases over 60 degrees, 1 every edge of LOD1 or as many as the screen holds. Every
-// pass works out the scan band and the slices alike, or the layers would come apart. Music: a kick
-// moves slices sideways and brightens the lines.
+// depth alone, then the edges, faint behind the surface and in the accent in front. `edges` chooses
+// how many (mesh.py): 0 is only the creases over 60 degrees, 1 every edge of LOD1. Every pass works
+// out the scan band and the slices alike, or the layers would come apart. Music: a kick moves
+// slices sideways and brightens the lines.
 uniform float uHidden;
+uniform float uWire;            // 1 for a crease, less for the wireframe of smooth ground (mesh.py)
 
 #ifdef FRAGMENT
 float vignette() { vec2 n = gl_FragCoord.xy / uScreen * 2.0 - 1.0; return 1.0 - 0.28 * dot(n * 0.75, n * 0.75); }
 // The scan band: a slab of height that rises through the model, 6 s from the floor to the top.
 float bandAt(float y) {
     float h = max(uTop - uFloor, 1e-3);
-    float pos = uFloor - 0.1 * h + fract(uTime * uP_band / 6.0) * 1.2 * h;
+    float pos = uFloor - 0.1 * h + fract(uR_band / 6.0) * 1.2 * h;
     float d = (y - pos) / (0.035 * h);
     return exp(-d * d) + 0.35 * exp(-max(pos - y, 0.0) / (0.12 * h)) * step(y, pos);
 }
@@ -75,7 +76,8 @@ void main() {
     float c = (vY - uFloor) / h * 24.0;
     float slice = 1.0 - clamp((0.5 - abs(fract(c) - 0.5)) / max(fwidth(c), 1e-4), 0.0, 1.0);
     float b = bandAt(vY);
-    float a = (0.025 + 0.55 * f * f * f) * uP_skin + slice * 0.10 * (0.4 + uP_skin);
+    // (not to 0: a smooth model has no edges, and nothing would be left of it)
+    float a = (0.025 + 0.55 * f * f * f) * mix(0.15, 1.0, uP_skin) + slice * 0.10 * (0.4 + uP_skin);
     a *= 0.7 + 1.3 * b;
     outColor = vec4(a, 0.0, 0.0, 0.0);
 }
@@ -87,7 +89,8 @@ void main() {
     if (floorAt(vUV, p)) {
         // The projector: a ring round the model's foot, and a pool of its light inside.
         float r = length(p), foot = max(max(uFoot.x, uFoot.y) * 1.2, 0.3);
-        float rw = max(fwidth(r), 1e-4);
+        // At the horizon a pixel spans more floor than the ring is wide, and its whole row would light up.
+        float rw = clamp(fwidth(r), 1e-4, 0.5 * foot);
         col = mix(col, uAcc, (1.0 - clamp(abs(r - foot) / rw - 0.3 * uPx, 0.0, 1.0)) * 0.6);
         col = mix(col, uA5, 0.35 * smoothstep(foot, foot * 0.2, r));
     }
@@ -132,6 +135,6 @@ void main() {
     col = mix(col, uA12, clamp(b - 0.6, 0.0, 1.0) * 0.6);
     float a = uHidden > 0.5 ? 0.14 + 0.3 * b : 0.9 + 0.1 * b;
     a *= 1.0 + musicKick(uP_react) * 0.4;
-    a = min(a, 1.0) * interlace();
+    a = min(a, 1.0) * interlace() * uWire;
     outColor = vec4(col * a * vignette() * uDim, a);
 }

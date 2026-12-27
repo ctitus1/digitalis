@@ -66,7 +66,7 @@ STRIP_FPS = 8
 FOOT_GAP = 16                                    # px between the foot's message and its keys
 UNDO_MAX = 24
 TRASH_MS = 8000                                  # how long a removed entry or playlist can be brought back
-DURS = ((30, "30 s"), (60, "1 min"), (120, "2 min"), (300, "5 min"))
+DURS = ((5, "5 s"), (30, "30 s"), (60, "1 min"), (120, "2 min"), (300, "5 min"))
 MOVING_RIGS = ("orbit", "cinema")                # with a round of their own; others play for a minute
 GLYPH = {"scene": "\U000f0b6e", "feed": "\U000f0567", "mesh": "\U000f01a7", "reel": "\U000f0cb8", "add": "\U000f0415",
          "search": "\uf002", "check": "\uf00c", "music": "\U000f075a", "fx": "",

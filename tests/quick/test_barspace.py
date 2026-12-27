@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """The room the bar gives its title, asked of a made-up bar over a real bus."""
+import gc
+import os
 import subprocess
 import sys
+import time
 
 from _rig import WIDGETS, run, world
 
@@ -47,6 +50,10 @@ def read():
     for line in sys.stdin:
         GLib.idle_add(do, line)
 threading.Thread(target=read, daemon=True).start()
+A11Y = '<node><interface name="org.a11y.Bus"><method name="GetAddress"><arg type="s" direction="out"/></method></interface></node>'
+bus.register_object_with_closures2("/org/a11y/bus", Gio.DBusNodeInfo.new_for_xml(A11Y).interfaces[0],
+                                   lambda *a: a[-1].return_value(GLib.Variant("(s)", (sys.argv[1],))), None, None)
+Gio.bus_own_name_on_connection(bus, "org.a11y.Bus", 0, None, None)
 print(bus.get_unique_name(), flush=True)
 GLib.MainLoop().run()
 '''
@@ -58,6 +65,9 @@ class Outstanding:
     def __init__(self, bus, out: list) -> None:
         self.bus, self.out, self.now = bus, out, 0
 
+    def __getattr__(self, name: str):
+        return getattr(self.bus, name)
+
     def call(self, *a) -> None:
         self.now += 1
         self.out.append(self.now)
@@ -66,6 +76,25 @@ class Outstanding:
             self.now -= 1
             a[-1](bus, res)
         self.bus.call(*a[:-1], done)
+
+
+def test_a_connection_that_is_let_go() -> None:
+    """A connection given up goes at once, also in `digitalis bar`, which has no main loop. It had stayed there, 9 KB each."""
+    p = subprocess.Popen([sys.executable, "-c", BAR, os.environ["DBUS_SESSION_BUS_ADDRESS"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        s = tabs.BarSpace()
+        name = p.stdout.readline().strip()
+        s.find = lambda: setattr(s, "bar", (p.pid, name))
+        assert s.connect() and s.kids(s.ROOT)
+        gone = []
+        s.bus.weak_ref(lambda: gone.append(True))
+        s.forget()
+        gc.collect()
+        assert gone, "kept"
+        assert s.connect() and s.kids(s.ROOT)        # and there is a new one for the next question
+    finally:
+        p.kill()
+        p.wait()
 
 
 def test_room() -> None:
@@ -89,11 +118,22 @@ def test_room() -> None:
         assert len(at) == 5 and names == {lab: "PLAYING Song"}
         assert out == list(range(1, 9)), out        # all asked before the first answer
         assert s.bars() == [(1000, 400, [(0, 100, "DIGITALIS"), (100, 300, "PLAYING Song")], [])]
+        s.bus, out[:] = Outstanding(s.bus, out), []
+        assert s.bars(room=True)[0][1] == 400 and len(out) == 4, out    # no width has changed, so no label is asked
+        s.leaves = None                              # and an old answer is made anew without a walk
+        s.held_at, s.tree_at = s.held_at - 100, s.tree_at - 100
+        assert s.bars(room=True)[0][1] == 400 and len(out) == 4 + 4 + 8, out
+        del s.leaves
+        s.bus = s.bus.bus
+        do("says PLAYING Sung")                      # as wide as before, and read at once by who wants the words
+        assert s.bars()[0][2][1][2] == "PLAYING Sung"
+        do("says PLAYING Song")
         do("twice right")                            # the right box twice in the tree takes its room once
         s.title_at, s.tree = [], []
         assert s.title_room() == 500 and s.bars()[0][1] == 400
         assert s.title_room(1366) == 500             # the bar nearest that width: there is only this one
         do("title 100 200")
+        assert s.bars()[0][2][1][:2] == (100, 200)
         assert s.title_room() == 500 and s.title_room() == 500
         do("says PAUSED Song")
         assert s.title_room() == 500
@@ -105,7 +145,12 @@ def test_room() -> None:
         assert s.title_room() == 50
         p.kill()
         p.wait()
+        bus = s.bus
         assert s.title_room() is None                # gone: no answer, and asked afresh next time
+        end = time.monotonic() + 5
+        while not bus.is_closed() and time.monotonic() < end:
+            time.sleep(0.01)
+        assert bus.is_closed(), "each failure leaves a connection open"
         assert s.bar is None and s.title_at == [] and s.bars() is None
     finally:
         p.kill()

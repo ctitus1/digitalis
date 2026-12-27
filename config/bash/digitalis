@@ -1,0 +1,215 @@
+# DIGITALIS · what Tab offers after `digitalis` in bash. Filled from lib/digitalis/commands.py: change it there, then run
+# python3 tools/docs write
+
+_digitalis_list() {
+  case $1 in
+    command) _digitalis_words theme fx night text pointer motion wall kbd overview snap equalize zones gaps close win keys docs quick hud peek launcher menu power clip notifications dnd llm emoji shot btop agent media doctor update status version perf brightness display gpus games claude-usage cursor lock sleep idle autostart bootseq session render apply drift lockart modal bar osd thaw menus auth waybar help ;;
+    mode) _digitalis_words sodium radium argon neon lithium iridium ;;
+    category) _digitalis_words scenes videos models effects layers cameras playlists ;;
+    scene) _digitalis_words rain soundbar lidar highway sound-city sound-highway descent signal field ;;
+    layer) _digitalis_words rings rain eq boxes hud scanlines grain ;;
+    effect) _digitalis_words blocks cells fluid glass grade halftone kaleido paint plate react ridge slit swarm thermal topo trace tube tunnel detect dither glyph mosh scan sort cycle shuffle ;;
+    wall-effect) _digitalis_words blocks cells fluid glass grade halftone kaleido paint plate react ridge slit swarm thermal topo trace tube tunnel aura circuit clay cloud contour crawl dither draft facet ferro flow glyph holo ink normals scan shafts shatter spectra tear voxel wax xray cycle shuffle ;;
+    effect-effect) _digitalis_words blocks cells fluid glass grade halftone kaleido paint plate react ridge slit swarm thermal topo trace tube tunnel detect dither glyph mosh scan sort aura circuit clay cloud contour crawl draft facet ferro flow holo ink normals shafts shatter spectra tear voxel wax xray cycle shuffle ;;
+    item) _digitalis_words rain soundbar lidar highway sound-city sound-highway descent signal field current ;;
+    key) _digitalis_words name order transition kick ;;
+    kbd-layer) _digitalis_words flow solid breathe rainbow heat wave music keys ;;
+    panel) _digitalis_words media ai system bluetooth network audio display screens lighting power calendar ;;
+    module) _digitalis_words mode gpu ollama perf claude kbd screens media net system transport tray ;;
+  esac
+}
+
+# Offer the words that go on from what is typed. $before is the part of a list that stands already.
+_digitalis_words() {
+  local word
+  for word; do
+    [[ $before$word == "$cur"* ]] && COMPREPLY+=("$before$word")
+  done
+}
+
+# Offer what a command of the desktop lists: the first word of each line. $1 is a pattern of words to leave out.
+_digitalis_listed() {
+  local skip=$1 line id
+  while IFS= read -r line; do
+    line=${line##*([ *])} id=${line%% *}
+    [[ $line == *'  '* && $id != $skip ]] && _digitalis_words "$id"
+  done < <(digitalis "${@:2}" 2>/dev/null)
+}
+
+# Offer something where the words before the cursor fit a pattern. A list can have another for what follows a +.
+_digitalis_at() {
+  [[ $said == $1 ]] || return
+  here=1
+  local before=
+  if [[ $cur == *+* && $2 != @(file|open) ]]; then
+    [[ -n $4 && $2 == list ]] && before="${cur%+*}+" && _digitalis_list "$4"
+    return
+  fi
+  case $2 in
+    words)  _digitalis_words "${@:3}" ;;
+    list)   _digitalis_list "$3" ;;
+    listed) _digitalis_listed "${@:3}" ;;
+    file)   compopt -o filenames 2>/dev/null; mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -- "$cur") ;;
+  esac
+}
+
+_digitalis_offer() {
+  _digitalis_at 'theme hue?( *) --ground' open
+  _digitalis_at 'theme hue?( *) --strength' open
+  _digitalis_at 'theme save?( *) --ground' open
+  _digitalis_at 'theme save?( *) --strength' open
+  _digitalis_at 'wall add?( *) --name' open
+  _digitalis_at 'wall add?( *) --up' words y z -z x
+  _digitalis_at 'wall @(rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)?( *) layers' list layer layer
+  _digitalis_at 'wall @(rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)?( *) layers' words none
+  _digitalis_at 'wall video?( *) effect' list effect layer
+  _digitalis_at 'wall video?( *) fit' words fill panel
+  _digitalis_at 'wall video?( *) overlay' words on off
+  _digitalis_at 'wall video?( *) layers' list layer layer
+  _digitalis_at 'wall video?( *) layers' words none
+  _digitalis_at 'wall model?( *) effect' list wall-effect layer
+  _digitalis_at 'wall model?( *) camera' words still orbit drift cinema
+  _digitalis_at 'wall model?( *) floor' words grid none
+  _digitalis_at 'wall model?( *) layers' list layer layer
+  _digitalis_at 'wall model?( *) layers' words none
+  _digitalis_at 'wall playlist set +([^ ])?( *) name' open
+  _digitalis_at 'wall playlist set +([^ ])?( *) order' words loop shuffle
+  _digitalis_at 'wall playlist set +([^ ])?( *) transition' words cut fade slant glitch
+  _digitalis_at 'wall playlist set +([^ ])?( *) kick' words on off
+  _digitalis_at 'wall bench?( *) --secs' open
+  _digitalis_at 'session end?( *) --' list command
+  _digitalis_at 'session end?( *) --' open
+  [[ -n $here ]] && return
+  _digitalis_at '' list command
+  _digitalis_at theme list mode
+  _digitalis_at theme words toggle next prev reload list hue save remove preview live
+  _digitalis_at 'theme hue?( *)' words --ground --strength
+  _digitalis_at 'theme save?( *)' words --ground --strength
+  _digitalis_at 'theme remove' listed '@(orange|green|purple|blue|pink|rainbow)' theme list
+  _digitalis_at fx words off crt phosphor chroma glitch cycle
+  _digitalis_at night words on off toggle auto warmth screen
+  _digitalis_at 'night screen +([^ ])' words on off
+  _digitalis_at text words larger smaller default follow
+  _digitalis_at pointer words larger smaller default
+  _digitalis_at motion words on off toggle follow
+  _digitalis_at wall words on off toggle cycle restart list manage add scan retry thumbs rename remove scene video model effect layers playlist status check setup bench
+  _digitalis_at wall list scene
+  _digitalis_at 'wall list?( *)' words --json
+  _digitalis_at 'wall list' list category
+  _digitalis_at 'wall manage?( *)' words --add
+  _digitalis_at 'wall manage' words scenes videos models playlists
+  _digitalis_at 'wall add?( *)' words --name --up --json
+  _digitalis_at 'wall add' file
+  _digitalis_at 'wall add+( +([^ ]))' file
+  _digitalis_at 'wall retry' listed '' wall list videos
+  _digitalis_at 'wall retry' listed '' wall list models
+  _digitalis_at 'wall retry +([^ ])' file
+  _digitalis_at 'wall rename' listed '' wall list videos
+  _digitalis_at 'wall rename' listed '' wall list models
+  _digitalis_at 'wall remove' listed '' wall list videos
+  _digitalis_at 'wall remove' listed '' wall list models
+  _digitalis_at 'wall scene' list scene
+  _digitalis_at 'wall @(rain|soundbar|lidar|highway|sound-city|sound-highway|descent|signal|field)?( *)' words layers
+  _digitalis_at 'wall video?( *)' words effect fit overlay layers
+  _digitalis_at 'wall video' listed '' wall list videos
+  _digitalis_at 'wall video' file
+  _digitalis_at 'wall model?( *)' words effect camera floor layers
+  _digitalis_at 'wall model' listed '' wall list models
+  _digitalis_at 'wall model' file
+  _digitalis_at 'wall effect' list effect-effect layer
+  _digitalis_at 'wall layers' list layer layer
+  _digitalis_at 'wall layers' words none
+  _digitalis_at 'wall playlist' listed '' wall list playlists
+  _digitalis_at 'wall playlist' words next prev list new add set rm
+  _digitalis_at 'wall playlist list?( *)' words --json
+  _digitalis_at 'wall playlist new +([^ ])' list item
+  _digitalis_at 'wall playlist new +([^ ])+( +([^ ]))' list item
+  _digitalis_at 'wall playlist add' listed '' wall list playlists
+  _digitalis_at 'wall playlist add +([^ ])' list item
+  _digitalis_at 'wall playlist add +([^ ])+( +([^ ]))' list item
+  _digitalis_at 'wall playlist set' listed '' wall list playlists
+  _digitalis_at 'wall playlist set +([^ ])?( *)' list key
+  _digitalis_at 'wall playlist rm' listed '' wall list playlists
+  _digitalis_at 'wall status?( *)' words --json
+  _digitalis_at 'wall check?( *)' words --json
+  _digitalis_at 'wall setup?( *)' words --dry-run --yes --check
+  _digitalis_at 'wall bench?( *)' words --secs --json
+  _digitalis_at 'wall bench' list item
+  _digitalis_at 'wall bench+( +([^ ]))' list item
+  _digitalis_at kbd words status toggle off stop brightness speed test bench probe
+  _digitalis_at kbd list kbd-layer kbd-layer
+  _digitalis_at 'kbd toggle' list kbd-layer
+  _digitalis_at 'kbd test?( *)' words --dry-run
+  _digitalis_at 'kbd bench?( *)' words --dry-run
+  _digitalis_at overview words toggle open close start restart stop
+  _digitalis_at snap words l r u d
+  _digitalis_at zones words on off toggle start restart stop
+  _digitalis_at gaps words on off toggle
+  _digitalis_at close words --after --tray
+  _digitalis_at quick list panel
+  _digitalis_at quick words local close start restart stop hush
+  _digitalis_at launcher words apps run windows
+  _digitalis_at notifications words clear
+  _digitalis_at dnd words on off toggle get
+  _digitalis_at shot words ui region record screen window stop start restart quit
+  _digitalis_at agent words opencode claude
+  _digitalis_at 'media?( *)' words focus
+  _digitalis_at 'media?( *) focus' words --dry-run
+  _digitalis_at 'doctor?( *)' words --json
+  _digitalis_at 'update?( *)' words --check
+  _digitalis_at update words --set-aside
+  _digitalis_at perf words on off toggle game-start game-end
+  _digitalis_at brightness words get up down set dim restore
+  _digitalis_at display words status panel mirror extend external next modes res scale screen open json apply
+  _digitalis_at 'display res' words preferred highres highrr default
+  _digitalis_at 'display scale' words auto default
+  _digitalis_at gpus words igpu both
+  _digitalis_at games words list gpu
+  _digitalis_at 'games gpu?( *)' words --dry-run
+  _digitalis_at 'games gpu' words on off
+  _digitalis_at claude-usage words on off refresh
+  _digitalis_at cursor words status --build
+  _digitalis_at idle words lock sleep ac awake apply watch
+  _digitalis_at 'idle lock' words 2m 5m 10m 30m never
+  _digitalis_at 'idle sleep' words 15m 30m 1h 2h never
+  _digitalis_at 'idle ac' words awake same
+  _digitalis_at 'idle awake' words on off
+  _digitalis_at autostart words on off toggle
+  _digitalis_at session words end
+  _digitalis_at 'session end' words reboot logout firmware poweroff
+  _digitalis_at 'session end reboot' words --into
+  _digitalis_at 'session end?( *)' words --
+  _digitalis_at render list mode
+  _digitalis_at lockart words build
+  _digitalis_at hud words start restart stop
+  _digitalis_at modal words start restart stop status sync release
+  _digitalis_at bar words on off restart
+  _digitalis_at osd words start restart stop
+  _digitalis_at clip words start restart stop
+  _digitalis_at thaw words start restart stop
+  _digitalis_at menus words start restart stop
+  _digitalis_at auth words start restart stock watch
+  _digitalis_at waybar list module
+  _digitalis_at 'help?( *)' words --json
+  _digitalis_at help words all
+  _digitalis_at help list command
+}
+
+_digitalis() {
+  local cur words cword said here= extglob
+  # bash cuts a word at a : and a =, and this puts model:knot together again.
+  if declare -F _get_comp_words_by_ref >/dev/null; then
+    _get_comp_words_by_ref -n := cur words cword
+  else
+    cur=${COMP_WORDS[COMP_CWORD]} words=("${COMP_WORDS[@]}") cword=$COMP_CWORD
+  fi
+  local IFS=' '
+  said="${words[*]:1:cword-1}" COMPREPLY=()
+  extglob=$(shopt -p extglob)
+  shopt -s extglob
+  _digitalis_offer
+  $extglob
+  declare -F __ltrim_colon_completions >/dev/null && __ltrim_colon_completions "$cur"
+  return 0
+}
+complete -F _digitalis digitalis

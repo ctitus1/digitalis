@@ -137,7 +137,7 @@ def from_status_line(session: dict) -> list[dict]:
         return []
     got = [{"name": name, "pct": float(b["used_percentage"]), "reset": iso(b.get("resets_at"))}
            for key, name in KEYS.items() if isinstance(b := limits.get(key), dict)
-           and isinstance(b.get("used_percentage"), (int, float))]
+           and isinstance(b.get("used_percentage"), (int, float)) and abs(b["used_percentage"]) < 1e6]
     sid = session.get("session_id")
     if not got or not isinstance(sid, str):
         return got

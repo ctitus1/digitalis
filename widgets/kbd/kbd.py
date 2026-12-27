@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """digitalis-kbd: the lights of the MSI MysticLight MS-1605 keyboard (USB 0db0:1605).
 
 It speaks the controller's HID protocol itself. docs/keyboard/README.md has the protocol, the light
@@ -27,7 +27,6 @@ import math
 import os
 import select
 import signal
-import subprocess
 import sys
 import threading
 import time
@@ -42,7 +41,7 @@ PALETTE = CONF / "digitalis" / "current" / "palette.json"
 STATE = CONF / "digitalis" / "state.json"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/, for common
 from common import env as _env  # noqa: E402
-from common import hypr, runfiles, sound  # noqa: E402
+from common import cava, hypr, runfiles, sound  # noqa: E402
 from common.settings import clean, read as read_settings  # noqa: E402
 
 RUN = _env.runtime_dir()
@@ -374,15 +373,6 @@ def _spectrum_weights() -> list[list[tuple[int, float]]]:
 SPECTRUM_W = _spectrum_weights()
 
 
-def locked() -> bool:
-    """Return whether `digitalis lock` runs, from its pid file."""
-    try:
-        pid = int((RUN / "lock.pid").read_text())
-        return b"lock" in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except (OSError, ValueError):
-        return False
-
-
 def asking_password() -> bool:
     """Return whether the password prompt holds the keyboard, from RUN/modal.d.
 
@@ -421,8 +411,7 @@ class Session:
         except (OSError, ValueError):                           # no answer in time, or half of one
             mons = None
         self.refused = 0
-        off = isinstance(mons, list) and bool(mons) and all(not m.get("dpmsStatus", True) for m in mons)
-        self.dark = off or locked()
+        self.dark = hypr.dark(mons) or runfiles.locked()
 
 
 class KeyBinds:
@@ -1006,21 +995,12 @@ class Effects:
             if now < self.audio_retry:
                 self.audio = [0.0] * BARS
                 return
-            RUN.mkdir(parents=True, exist_ok=True)
-            cfg = RUN / "kbd-cava.conf"
-            cfg.write_text(f"[general]\nframerate=60\nbars={BARS}\nsleep_timer=3\n[input]\nmethod=pulse\n"
-                           "[output]\nmethod=raw\nraw_target=/dev/stdout\ndata_format=ascii\nascii_max_range=100\n"
-                           "channels=mono\n")
             try:
-                # Ends with this process: a cava stuck on its audio thread ignores SIGTERM.
-                self.audio_proc = subprocess.Popen(["setpriv", "--pdeathsig", "KILL", "cava", "-p", str(cfg)],
-                                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                                   env={**os.environ, "PULSE_PROP": "node.passive=true"})
+                self.audio_proc = cava.start("kbd", BARS, "channels=mono\n", sleep=3)
             except OSError:
                 self._audio_later(now)
                 return
             self.audio_buf, self.audio_line, self.audio_dead = b"", b"", False
-            os.set_blocking(self.audio_proc.stdout.fileno(), False)
         self._fill()
         dead = self.audio_dead
         *lines, self.audio_buf = self.audio_buf.split(b"\n")
@@ -1067,12 +1047,7 @@ class Effects:
 
     def stop_audio(self) -> None:
         if self.audio_proc:
-            self.audio_proc.kill()                          # SIGKILL: a stuck cava ignores SIGTERM
-            try:
-                self.audio_proc.wait(timeout=0.5)
-            except subprocess.TimeoutExpired:
-                pass
-            self.audio_proc.stdout.close()
+            cava.stop(self.audio_proc)
             self.audio_proc = None
 
     def close(self) -> None:

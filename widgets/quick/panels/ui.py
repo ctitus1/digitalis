@@ -6,18 +6,19 @@ import weakref
 
 from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk, Pango
 
-from common import labels
 # Name an icon-only button with name_it, not with a tooltip. On this layer, GTK's tooltip appears
 # beside the card, sometimes as an empty box. See no_tooltips.
-from common.resident import name_it
+from common.current import mode_markup  # noqa: F401
+from common.paint import rgb as hex_rgb
+from common.resident import name_it, no_tooltips  # noqa: F401
 
-from .core import PALETTE, palette_mode
+from .core import palette_mode
 
 # Glyphs of the Nerd Font (Material Design).
 G = {
     "vol": "\U000f057e", "vol_mid": "\U000f0580", "vol_low": "\U000f057f", "vol_off": "\U000f0581",
     "mic": "\U000f036c", "mic_off": "\U000f036d", "head": "\U000f02cb", "speaker": "\U000f04c3",
-    "hdmi": "\U000f0379", "sun": "\U000f00e0", "check": "\U000f012c", "lock": "\U000f033e",
+    "hdmi": "\U000f0379", "usb": "\U000f129e", "sun": "\U000f00e0", "moon": "\U000f0594", "check": "\U000f012c", "lock": "\U000f033e", "web": "\U000f059f",
     "wifi": ("\U000f092f", "\U000f091f", "\U000f0922", "\U000f0925", "\U000f0928"), "wifi_off": "\U000f092e",
     "bt": "\U000f00af", "bt_on": "\U000f00b1", "refresh": "\U000f0450", "eth": "\U000f0200",
     "sleep": "\U000f0904", "logout": "\U000f0343", "reboot": "\U000f0709", "power": "\U000f0425",
@@ -33,33 +34,6 @@ def legacy_event(c: Gtk.EventControllerLegacy, event: Gdk.Event | None) -> Gdk.E
     # WORKAROUND(PyGObject 3.56, docs/decisions/0030-bar-panels.md): the signal's own argument is
     # always None. The controller still has the event.
     return event if event is not None else c.get_current_event()
-
-
-def no_tooltips(widget: Gtk.Widget) -> None:
-    """Turn off GTK's own tooltips inside a widget, such as "Show Text" on a password field.
-
-    GTK turns one on again each time it sets the text, so this happens at each change.
-    """
-    def off(w: Gtk.Widget, *_a) -> None:
-        if w.get_has_tooltip():
-            w.set_has_tooltip(False)
-    stack = [widget]
-    while stack:
-        w = stack.pop()
-        off(w)
-        w.connect("notify::has-tooltip", off)
-        c = w.get_first_child()
-        while c is not None:
-            stack.append(c)
-            c = c.get_next_sibling()
-
-
-def mode_markup(mode: str, now: str | None = None) -> str:
-    """Return a mode's glyph and name as the bar's tab has them (◢ SODIUM), in its own accent.
-
-    IRIDIUM gets its accent only if it is the mode that is on, `now`.
-    """
-    return labels.mode_markup((PALETTE.get().get("modes") or {}).get(mode), mode, on=mode == now)
 
 
 def lbl(text: str = "", cls: str | None = None, xalign: float = 0.0, ellipsize: bool = False) -> Gtk.Label:
@@ -90,6 +64,25 @@ class Tight(Gtk.BoxLayout):
     def do_measure(self, widget: Gtk.Widget, orientation: Gtk.Orientation, for_size: int):
         minimum, natural, min_base, nat_base = Gtk.BoxLayout.do_measure(self, widget, orientation, for_size)
         return minimum, minimum if orientation == Gtk.Orientation.HORIZONTAL else natural, min_base, nat_base
+
+
+class Page(Tight):
+    """The layout of a panel's box: `width` wide, whatever room it gets.
+
+    GTK also asks for the height without a width, where each line of text would wrap at a width of its own. While the
+    card glides to another panel, it asks at the width of the moment. If the answers differ, it logs a warning.
+    """
+    width = 0                    # px, or 0 for Tight's
+
+    def do_measure(self, widget: Gtk.Widget, orientation: Gtk.Orientation, for_size: int):
+        if not self.width:
+            return Tight.do_measure(self, widget, orientation, for_size)
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return 0, self.width, -1, -1
+        return Tight.do_measure(self, widget, orientation, self.width)
+
+    def do_allocate(self, widget: Gtk.Widget, width: int, height: int, baseline: int) -> None:
+        Tight.do_allocate(self, widget, self.width or width, height, baseline)       # the card's edge cuts what is beyond it
 
 
 class Reach(Gtk.LayoutManager):
@@ -283,35 +276,21 @@ class Seg(Gtk.Box, Held):
     leave a held control alone.
     """
 
-    def __init__(self, options: list[tuple[str, str]], on_pick, markup: bool = False, per_row: int = 0,
-                 name: str = ""):
+    def __init__(self, options: list[tuple[str, str]], on_pick, markup: bool = False, name: str = ""):
         """Build the buttons from (key, text) pairs. `on_pick` gets the key.
 
-        Args:
-            per_row: Break the options into rows of this many. The last row can have fewer, and they are wider.
-            name: The group's name for screen readers. On screen, the heading above says it.
+        `name` is the group's name for screen readers. On screen, the heading above says it.
         """
-        super().__init__(homogeneous=not per_row, orientation=Gtk.Orientation.VERTICAL if per_row else Gtk.Orientation.HORIZONTAL,
-                         accessible_role=Gtk.AccessibleRole.GROUP)
+        super().__init__(homogeneous=True, accessible_role=Gtk.AccessibleRole.GROUP)
         if name:
             name_it(self, name)
         self.btns: dict[str, Gtk.Button] = {}
-        if per_row:
-            rows = [options[i:i + per_row] for i in range(0, len(options), per_row)]
-        else:
-            rows = [options]
-            self.add_css_class("seg")
-        for row in rows:
-            strip = self
-            if per_row:
-                strip = Gtk.Box(homogeneous=True)
-                strip.add_css_class("seg")
-                self.append(strip)
-            for key, text in row:
-                b = button(text, "seg-btn", lambda k=key: self._pick(k))
-                b.get_child().set_use_markup(markup)     # for the modes' accents
-                self.btns[key] = b
-                strip.append(b)
+        self.add_css_class("seg")
+        for key, text in options:
+            b = button(text, "seg-btn", lambda k=key: self._pick(k))
+            b.get_child().set_use_markup(markup)         # for the modes' accents
+            self.btns[key] = b
+            self.append(b)
         self.on_pick = on_pick
 
     def _pick(self, key: str) -> None:
@@ -367,6 +346,28 @@ class Toggle(Gtk.Switch, Held):
         self.handler_unblock(self.hid)
 
 
+def wheel_steps(scale: Gtk.Scale, step: float) -> None:
+    """Move a slider by `step` a notch of the wheel, unless the panel around it scrolls.
+
+    GTK's own handler always takes the wheel, so a panel scrolled past a slider would change it.
+    """
+    for c in list(scale.observe_controllers()):
+        if isinstance(c, Gtk.EventControllerScroll):
+            scale.remove_controller(c)
+
+    def turned(c: Gtk.EventControllerScroll, dx: float, dy: float) -> bool:
+        around = scale.get_ancestor(Gtk.ScrolledWindow)
+        adj = around.get_vadjustment() if around is not None else None
+        if adj is not None and adj.get_upper() > adj.get_page_size() + 1:
+            return False
+        notch = 1 if c.get_unit() == Gdk.ScrollUnit.WHEEL else 0.05          # px of a touchpad
+        scale.set_value(scale.get_value() + (dx - dy) * notch * step)
+        return True
+    turn = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
+    turn.connect("scroll", turned)
+    scale.add_controller(turn)
+
+
 class Slider(Gtk.Box):
     """An icon, which can be a mute button, a scale and its value."""
 
@@ -385,6 +386,8 @@ class Slider(Gtk.Box):
             self.icon.set_focusable(False)
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, lo, hi, 1)
         self.named(name)
+        self.scale.set_increments(1, 5)            # an arrow key, and Page Up. The bar's VOL also has 5
+        wheel_steps(self.scale, 5)
         self.scale.set_draw_value(False)
         self.scale.set_hexpand(True)
         self.scale.set_cursor_from_name("pointer")
@@ -442,9 +445,9 @@ class Slider(Gtk.Box):
         (self.val.add_css_class if over else self.val.remove_css_class)("warn")
 
 
-def tag_text(tag) -> str:
-    """Return a row's tag in capitals. The user's own part can give a number or None."""
-    return "" if tag is None else str(tag).upper()
+def tag_text(tag, reading: bool = False) -> str:
+    """Return a row's tag in capitals, or a figure as it is. The user's own part can give a number or None."""
+    return "" if tag is None else str(tag) if reading else str(tag).upper()
 
 
 def item(glyph: str, name: str, tag: str = "", current: bool = False, action=None,
@@ -458,7 +461,7 @@ def item(glyph: str, name: str, tag: str = "", current: bool = False, action=Non
     inner.append(lbl(name, "name", 0.0, ellipsize=True))
     if extra is not None:
         inner.append(extra)
-    t = lbl(tag_text(tag), f"quick-tag {tag_cls or ''}", 1.0)
+    t = lbl(tag_text(tag, "reading" in tag_cls.split()), f"quick-tag {tag_cls or ''}", 1.0)
     inner.append(t)
     row = press(inner, action, "quick-row") if action else inner
     if not action:
@@ -477,7 +480,7 @@ def set_item(row: Gtk.Widget, glyph: str | None = None, name: str | None = None,
     inner = row.get_child() if isinstance(row, Gtk.Button) else row
     g, t = inner.get_first_child(), inner.get_last_child()
     n = g.get_next_sibling()
-    for w, text in ((g, glyph), (n, name), (t, tag_text(tag) if tag is not None else None)):
+    for w, text in ((g, glyph), (n, name), (t, None if tag is None else tag_text(tag, t.has_css_class("reading")))):
         if text is not None and w.get_text() != str(text):
             w.set_text(str(text))
     if tag_cls is not None:
@@ -580,14 +583,6 @@ def note(text: str = "", bad: bool = False) -> Gtk.Label:
     l.set_max_width_chars(44)
     l.set_visible(bool(text))
     return l
-
-
-def hex_rgb(h: str, fallback=(0.6, 0.6, 0.6)) -> tuple[float, float, float]:
-    try:
-        h = h.lstrip("#")
-        return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
-    except (ValueError, AttributeError):
-        return fallback
 
 
 class Still(Gtk.Widget):

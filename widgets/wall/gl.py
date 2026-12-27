@@ -1,6 +1,8 @@
 """What every scene and effect needs of OpenGL: programs from source, arrays for uniforms, integers."""
 from __future__ import annotations
 
+import ctypes
+
 from OpenGL import GL
 
 
@@ -12,13 +14,14 @@ def gl_int(v) -> int:
         return int(v[0])
 
 
-def compile_program(header: str, vs: str, fs: str, gs: str = "") -> int:
+def compile_program(header: str, vs: str, fs: str, gs: str = "", varyings: tuple = ()) -> int:
     """Return a linked program. Raise RuntimeError with the driver's log if it won't build.
 
     Args:
         header: The #version line and the default precisions. With a geometry shader, GLES 3.0 is
             raised to 3.2, the first that has them.
         gs: The geometry shader, or "" for none.
+        varyings: What the vertex shader hands back by transform feedback, in one buffer.
     """
     if gs:
         header = header.replace("#version 300 es", "#version 320 es")
@@ -44,6 +47,10 @@ def compile_program(header: str, vs: str, fs: str, gs: str = "") -> int:
     p = GL.glCreateProgram()
     for sh in built:
         GL.glAttachShader(p, sh)
+    if varyings:
+        arr = (ctypes.c_char_p * len(varyings))(*[s.encode() for s in varyings])
+        GL.glTransformFeedbackVaryings(p, len(varyings), ctypes.cast(arr, ctypes.POINTER(ctypes.POINTER(GL.GLchar))),
+                                       GL.GL_INTERLEAVED_ATTRIBS)
     GL.glLinkProgram(p)
     for sh in built:
         GL.glDeleteShader(sh)

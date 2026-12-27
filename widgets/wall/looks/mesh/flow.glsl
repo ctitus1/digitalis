@@ -28,6 +28,7 @@ void main() { outColor = vec4(finish(stage(vUV, uP_react)), 1.0); }
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec2 aNrm;
 out vec4 vCol;
+flat out vec2 vDot;
 // The field, in streams: height, leaning by the theme's 20 degrees and folded by two slow waves.
 // The waves are less steep than the lean, or a level surface would have a peak where points pile up.
 float field(vec3 p) {
@@ -55,9 +56,9 @@ void main() {
     float along = atan(p.z, p.x) / TAU + 0.035 * sin(p.y * 5.0 + sid * 1.9);
     float lv = musicLevel(h, uP_react, 0.35);
     float dir = mod(sid, 2.0) < 0.5 ? 1.0 : -1.0;
-    float rate = mix(0.035, 0.11, h11(sid * 0.37 + 2.0)) * uP_speed;
+    float rate = mix(0.035, 0.11, h11(sid * 0.37 + 2.0));
     float heads = 1.0 + floor(h11(sid * 1.13) * 3.0);
-    float clock = musicClock(clamp(h11(sid * 2.7), 0.0, 1.0), uP_react * 0.45);
+    float clock = mix(uR_speed, uRB_speed[clockBand(h11(sid * 2.7))], 0.45);
     float ph = fract((along * dir - clock * rate) * heads + h11(sid * 7.7));
     // (close to the axis a small step is a large angle: no comets there)
     float comet = pow(ph, 4.0) * smoothstep(0.2, 0.65, length(p.xz)) * line, head = smoothstep(0.965, 1.0, ph);
@@ -69,14 +70,13 @@ void main() {
     float a = skin ? 0.38 * front : mix(0.35 + 0.37 * line, 1.0, glow) * mix(0.14, 1.0, front);
     a *= uDim;
     gl_Position = cp;
-    gl_PointSize = clamp(uPx * 4.0 / cp.w, 1.1 * uPx, 2.2 * uPx) * (skin ? 0.85 : 1.0 + 0.35 * glow + 0.9 * head * comet);
+    vDot = roundPoint(clamp(uPx * 4.0 / cp.w, 1.1 * uPx, 2.2 * uPx) * (skin ? 0.85 : 1.0 + 0.35 * glow + 0.9 * head * comet));
+    gl_PointSize = pointSize(vDot);
     vCol = vec4(col * a, a);
 }
 //! fragment
 in vec4 vCol;
+flat in vec2 vDot;
 void main() {
-    vec2 c = gl_PointCoord * 2.0 - 1.0;
-    float r2 = dot(c, c);
-    if (r2 > 1.0) discard;
-    outColor = vCol * smoothstep(1.0, 0.45, r2);
+    outColor = vCol * pointCover(vDot);
 }

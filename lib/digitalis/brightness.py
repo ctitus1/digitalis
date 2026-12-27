@@ -1,12 +1,8 @@
 """The panel's brightness (`digitalis brightness`): steps, the idle dim and the way back.
 
 The level is set through logind, which lets a session do that without root. brightnessctl
-writes to sysfs instead and needs the video group.
-
-Three files in RUN keep dims, keys and restores apart; widgets/osd uses them in the same way:
-    brightness.lock    held around each change
-    brightness.saved   the level from before the dim (claim_saved)
-    brightness.woke    the time of the last input (woken_now)
+writes to sysfs instead and needs the video group. widgets/common/dimmed.py keeps dims, keys and
+restores apart.
 """
 from __future__ import annotations
 
@@ -18,10 +14,10 @@ import time
 from pathlib import Path
 
 from .base import RUN, Fail, hw, number, usage
-from .proc import sh
-from .residents import osd_say
+from .proc import osd_say, sh
 
-from common import recursor         # base has put widgets/ on sys.path
+from common import procs, wayland          # base has put widgets/ on sys.path
+from common.dimmed import LOCK, SAVED, WOKE, claim_saved, step, woken_now
 
 
 def backlight() -> Path | None:
@@ -86,27 +82,6 @@ def ease_brightness(to: float, seconds: float, settle: bool = False, stop=None) 
             time.sleep(wait)
 
 
-def claim_saved() -> float | None:
-    """Take the level that the idle dim has saved, or return None if there is none.
-
-    Several processes react to the same input: a brightness key and hypridle's restore. The rename
-    lets only one of them have the level. A key then steps from it, and the restore has nothing to
-    put back. The caller holds brightness.lock.
-    """
-    saved = RUN / "brightness.saved"
-    mine = saved.with_name(f"{saved.name}.{os.getpid()}")
-    try:
-        os.rename(saved, mine)
-    except OSError:
-        return None
-    try:
-        return float(mine.read_text())
-    except (OSError, ValueError):
-        return None
-    finally:
-        mine.unlink(missing_ok=True)
-
-
 class Back:
     """Notices the first input after it was made, through Hyprland's ext-idle-notify.
 
@@ -116,7 +91,7 @@ class Back:
 
     def __init__(self) -> None:
         self.seen = False
-        self.client = c = recursor.Client()
+        self.client = c = wayland.Client()
         seat, idle = c.bind("wl_seat", 1), c.bind("ext_idle_notifier_v1", 2)
         # get_input_idle_notification with a timeout of 1 ms, which ignores idle inhibitors
         c.send(idle, 2, struct.pack("<III", c.new(self.event), 1, seat))
@@ -130,14 +105,9 @@ class Back:
         return self.seen
 
 
-def woken_now() -> None:
-    """Note that there was input, so that a dim that has started before stops."""
-    (RUN / "brightness.woke").write_text(f"{time.clock_gettime(time.CLOCK_BOOTTIME):.3f}")
-
-
 def restore() -> None:
     woken_now()
-    with open(RUN / "brightness.lock", "w") as lock:
+    with open(LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)             # a dim that is still easing sees the mark and stops
         # Claim it only under the lock. Otherwise a key pressed in between would step from the
         # dimmed level, and this would undo that.
@@ -152,9 +122,10 @@ def cmd_brightness(args: list[str]) -> None:
     A step is 1% up to 10%, and 5% above that. The volume card shows it.
     """
     want = args[0] if args else "get"
+    args = [args[0], args[1].removesuffix("%"), *args[2:]] if len(args) > 1 else args
     pct = number(args, 1)
     if (want not in ("get", "up", "down", "set", "dim", "restore") or len(args) > (2 if want in ("set", "dim") else 1)
-            or (want == "set" and pct is None) or (want == "dim" and len(args) == 2 and pct is None)):
+            or (want == "set" and (pct is None or not 0 <= pct <= 100)) or (want == "dim" and len(args) == 2 and pct is None)):
         usage(f"brightness {want}" if want in ("set", "dim") else "brightness")
     if backlight() is None:                       # a desktop's screen, which has buttons of its own
         if want == "get":
@@ -162,7 +133,6 @@ def cmd_brightness(args: list[str]) -> None:
             return
         raise Fail("This screen has no backlight Linux can set. Use its own buttons.")
     cur = get_brightness()
-    saved, woke = RUN / "brightness.saved", RUN / "brightness.woke"
     if want == "get":
         print(round(cur))
         return
@@ -172,22 +142,24 @@ def cmd_brightness(args: list[str]) -> None:
         # a restore came after hypridle started this dim but before Python was ready. Both times are
         # on CLOCK_BOOTTIME, by which /proc counts a process's start.
         to = 15.0 if pct is None else pct
-        started = int(Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19]) / os.sysconf("SC_CLK_TCK")
+        started = int(procs.born("self")) / os.sysconf("SC_CLK_TCK")
 
         def woken() -> bool:
             try:
-                return float(woke.read_text()) >= started
+                return float(WOKE.read_text()) >= started
             except (OSError, ValueError):
                 return False
         back = None
-        with open(RUN / "brightness.lock", "w") as lock:
+        with open(LOCK, "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if get_brightness() <= to or woken():
+            level = get_brightness()
+            to = min(to, max(1.0, level / 3))        # in a dark room too, it says that the lock comes
+            if level <= to or woken():
                 return
             with contextlib.suppress(OSError, KeyError):         # without it, hypridle's restore remains
                 back = Back()
-            saved.write_text(str(round(get_brightness())))
-            ease_brightness(to, BRT_DIM_S, settle=True, stop=lambda: not saved.exists() or woken() or back and back.look())
+            SAVED.write_text(str(round(level)))
+            ease_brightness(to, BRT_DIM_S, settle=True, stop=lambda: not SAVED.exists() or woken() or back and back.look())
         if back:
             with contextlib.suppress(OSError):       # the session has ended
                 while not back.look(3600):
@@ -199,13 +171,11 @@ def cmd_brightness(args: list[str]) -> None:
     # The bar's wheel and scripts come through here; the brightness keys go to widgets/osd
     # (hwkeys.sh). Calls can overlap, so read, step and set one at a time.
     woken_now()
-    with open(RUN / "brightness.lock", "w") as lock:
+    with open(LOCK, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         base = claim_saved()
         cur = get_brightness() if base is None else base
-        step = 1.0 if cur < 10 or (want == "down" and cur <= 10.5) else 5.0
-        new = {"up": cur + step, "down": cur - step}.get(want, pct)
-        new = set_brightness(round(new))
+        new = set_brightness(round(pct) if want == "set" else step(cur, want))
         if want in ("up", "down"):
             osd_say("brt show")
     print(round(new))

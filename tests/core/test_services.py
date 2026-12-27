@@ -7,8 +7,9 @@ import inspect
 import os
 import re
 import sys
+import time
 
-from _sandbox import REPO, digitalis, run, sandbox
+from _sandbox import REPO, digitalis, patched, run, sandbox
 
 sandbox()
 dg = digitalis()
@@ -56,10 +57,7 @@ def test_each_can_be_started_restarted_and_stopped() -> None:
     here, did = {}, []
     names = {"running_pid": here.get, "starting_pid": lambda _name: None, "widget_env": dict,
              "stop_proc": lambda pid, *_a: did.append("stop") or here.clear(), "start_daemon": lambda name, *_a, **_k: did.append(name)}
-    real = {k: getattr(dg, k) for k in names}
-    try:
-        for k, v in names.items():
-            setattr(dg, k, v)
+    with patched(**names):
         for s in (s for s in SERVICES if s.script.startswith("widgets/") and s.watched and not s.start):
             for verb, want in (("start", [s.name]), ("restart", ["stop", s.name]), ("stop", ["stop"])):
                 here.clear()
@@ -69,25 +67,16 @@ def test_each_can_be_started_restarted_and_stopped() -> None:
                 dg.main([s.command.split()[0], other.get(s.name, {}).get(verb, verb)])
                 assert did == want and (dg.RUN / f"{s.name}.off").exists() == (verb == "stop"), (s.name, verb, did)
                 (dg.RUN / f"{s.name}.off").unlink(missing_ok=True)
-    finally:
-        for k, v in real.items():
-            setattr(dg, k, v)
-        dg.STATE_FILE.unlink(missing_ok=True)
+    dg.STATE_FILE.unlink(missing_ok=True)
 
 
 def test_the_bar_afresh() -> None:
     """Its supervisor ends first, because that one would start the old bar again."""
     did = []
-    names = {"have": lambda _c: True, "running_pid": {"bar": 10}.get, "pids_of": lambda _n: [11], "stop_proc": lambda pid, *_a: did.append(pid),
+    names = {"have": lambda _c: True, "running_pid": {"bar": 10}.get, "pids_of": lambda _n: [11, 12], "is_bar": lambda pid: pid == 11, "stop_proc": lambda pid, *_a: did.append(pid),
              "spawn": lambda *cmd, **_k: did.append(cmd[-1]), "single_instance": lambda *_a: did.append("runs it here")}
-    real = {k: getattr(dg, k) for k in names}
-    try:
-        for k, v in names.items():
-            setattr(dg, k, v)
-        assert dg.main(["bar", "restart"]) == 0 and did == [10, 11, "bar"], did
-    finally:
-        for k, v in real.items():
-            setattr(dg, k, v)
+    with patched(**names):
+        assert dg.main(["bar", "restart"]) == 0 and did == [10, 11, "bar"], did       # 12 is a Waybar of the user's own
 
 
 def test_who_is_told_and_who_is_kept() -> None:
@@ -100,7 +89,7 @@ def test_every_pid_file_has_its_record() -> None:
     there = set()
     for f in [*(REPO / "lib/digitalis").glob("*.py"), *(REPO / "widgets").rglob("*.py")]:
         there |= set(re.findall(r'^[^#\n]*?\b(?:write_pid|single_instance)\("([\w-]+)"', ast.unparse(ast.parse(f.read_text())).replace("'", '"'), re.M))
-    others = {"wall-manager", "session-end", "sleep", "update"}       # a window and three commands: they end by themselves
+    others = {"wall-manager", "screens", "session-end", "sleep", "update"}       # two windows and three commands: they end by themselves
     script_of_its_own = {"keys"}
     ours = {s.name for s in SERVICES if s.script}
     assert there - others == ours - script_of_its_own, there ^ ours
@@ -110,7 +99,7 @@ def test_hyprland_starts_the_login_ones() -> None:
     lines = re.findall(r"^exec-once = (\S+)[ \t]*(.*?)[ \t]*(?:#.*)?$", (REPO / "config/hypr/hyprland.conf").read_text(), re.M)
     own, others = {rest for word, rest in lines if word == "$dg"}, {word for word, _rest in lines if word != "$dg"}
     login = [s for s in SERVICES if s.at == "login"]
-    named = {s.command.removesuffix(" start") if s.command == "osd start" else s.command for s in login if s.command}
+    named = {s.command for s in login if s.command}
     assert own == {"session", *named}, (own, named)
     assert {s.name for s in login if not s.command} <= others
 
@@ -139,12 +128,48 @@ def test_the_session_starts_and_stops_them() -> None:
             dg.cmd_session([])
             assert began == [s.name for s in session if on or not s.setting], began
         dg.stop_residents()
-        assert tuple(ended[:6]) == services.SUPERVISORS and sorted(ended) == sorted(numbers.keys() - {"kbd"}), ended
+        # Each supervisor hears of it before one of them is waited for: two of them start each other again.
+        assert tuple(ended[:12]) == services.SUPERVISORS * 2 and sorted(ended[6:]) == sorted(numbers.keys() - {"kbd"}), ended
     finally:
         os.kill = real_kill
         for k, v in real.items():
             setattr(dg, k, v)
         dg.STATE_FILE.unlink()
+
+
+def test_few_processors_take_turns() -> None:
+    """No more start at a time than there are processors, and one that never answers doesn't keep the rest away."""
+    order, answers, most = [], [], []
+
+    def starts(name: str) -> None:
+        order.append(name)
+        answers.append(name)
+        most.append(len(answers))
+
+    def is_starting(name: str) -> bool:          # each look, the one that has waited longest answers
+        if name == order[-1] and len(answers) > 1 and answers[0] != "stuck":
+            answers.pop(0)
+        return name in answers
+    stand_in = {"service": starts, "starting": is_starting, "running_pid": lambda _name: None}
+    real, real_count = {k: getattr(dg, k) for k in stand_in}, os.process_cpu_count
+    try:
+        for k, v in stand_in.items():
+            setattr(dg, k, v)
+        for processors, together in ((1, 2), (2, 2), (4, 4), (64, 9)):
+            os.process_cpu_count = lambda n=processors: n
+            for kept in (order, answers, most):
+                kept.clear()
+            for i in range(9):
+                dg.wait_turn(order, time.monotonic() + 30)
+                starts(f"p{i}")
+            assert max(most) == together and len(order) == 9, (processors, most)
+        order[:], answers[:] = ["stuck", "stuck too"], ["stuck", "stuck too"]
+        os.process_cpu_count = lambda: 2
+        dg.wait_turn(order, time.monotonic() + 0.1)
+    finally:
+        os.process_cpu_count = real_count
+        for k, v in real.items():
+            setattr(dg, k, v)
 
 
 def imported(f, folders: list) -> set:

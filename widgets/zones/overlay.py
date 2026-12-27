@@ -13,6 +13,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
+from common import motion  # noqa: E402
+from common.paint import rect, rgba  # noqa: E402
 from common.keep import keep  # noqa: E402 - keeps a frame tick after an error in it
 from gi.repository import Gdk, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
@@ -33,17 +35,6 @@ LAYOUTS = [
 ]
 TW, TH, TG, TPAD = 78, 50, 10, 10                       # layout strip: tile size, gap, padding
 HINT_STEPS = 12                                         # steps of the hold's progress line, each one a redraw
-
-
-def rgba(hexs: str, a: float = 1.0) -> Gdk.RGBA:
-    c = Gdk.RGBA()
-    c.parse(hexs or "#888888")
-    c.alpha = max(0.0, min(1.0, a))
-    return c
-
-
-def rect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
-    return Graphene.Rect().init(x, y, max(0.0, w), max(0.0, h))
 
 
 def frac_label(f: tuple) -> str:
@@ -135,7 +126,8 @@ class View(Gtk.Widget):
         t = clock.get_frame_time() / 1e6
         dt = min(0.05, t - self.last) if self.last else 1 / 60
         self.last = t
-        ease = lambda tau: 1 - math.exp(-dt / tau)  # noqa: E731
+        still = motion.still()
+        ease = lambda tau: 1.0 if still else 1 - math.exp(-dt / tau)  # noqa: E731
 
         def toward(v: float, tgt: float, tau: float, eps: float = 2e-3) -> float:
             # Ends exactly on the target once within eps. An ease alone stops a little short, and
@@ -264,6 +256,8 @@ class View(Gtk.Widget):
             if z:
                 lab, sub = z["label"], z.get("sub", "")
                 mx, my = x + w / 2, y + h / 2
+                if z["how"] == "workspace":                   # the tab stays readable, with its name below
+                    my = y + h + 24
                 tw = self.layout(lab, f"{face}, SemiBold 15")[1] + len(lab) * 2.5
                 th = 30
                 sl = th * math.tan(math.radians(20))          # the 20° cut of each tab

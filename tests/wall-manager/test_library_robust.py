@@ -135,14 +135,14 @@ def test_full_disk_is_said() -> None:
         raise OSError(errno.ENOSPC, "No space left on device")
     L._write_json = full
     try:
-        fails(lambda: L.add(f), "no room left on the disk")
+        fails(lambda: L.add(f), "no space left on the disk")
     finally:
         L._write_json = real
     a = L.add(f)
     L._import_clip = lambda *_a: full()                   # full part way through
-    fails(lambda: L.retry(a), "no room left on the disk")
+    fails(lambda: L.retry(a), "no space left on the disk")
     e = L.load()["clips"][a]
-    assert e["state"] == "error" and "no room left on the disk" in e["error"], e
+    assert e["state"] == "error" and "no space left on the disk" in e["error"], e
 
 
 def fake_model(sid, path, up, report, *_):
@@ -171,7 +171,7 @@ def test_a_video_and_a_model_of_one_name() -> None:
         lib["clips"]["fox"] = {"name": "Fox", "src": str(video), "copy": L._mark(video), "size": 5, "added": time.time(), "state": "ready", "strip": str(strip)}
         lib["models"]["fox"] = {"name": "Fox", "src": str(model), "copy": L._mark(model), "size": 5, "added": time.time(), "state": "ready", "strip": str(strip)}
     for fn in (lambda: L.remove("fox"), lambda: L.rename("fox", "New"), lambda: L.retry("fox")):
-        fails(fn, "clip:fox", "model:fox")
+        fails(fn, "video:fox", "model:fox")
     L.rename("clip:fox", "The video")
     L.remove("model:fox")
     e = L.load()["clips"]["fox"]
@@ -185,7 +185,7 @@ def test_a_video_and_a_model_of_one_name() -> None:
     with L.editing() as lib:
         lib["clips"]["knot"] = {"name": "My knot", "src": str(video), "copy": L._mark(video), "size": 5, "added": time.time(), "state": "ready"}
     for fn in (lambda: L.remove("knot"), lambda: L.rename("knot", "New"), lambda: L.retry("knot")):
-        fails(fn, "clip:knot", "model:knot")
+        fails(fn, "video:knot", "model:knot")
     for fn in (lambda: L.remove("model:knot"), lambda: L.rename("teapot", "New"), lambda: L.retry("teapot")):
         fails(fn, "built in")
     assert video.exists() and L.rename("clip:knot", "New") == ("clips", "knot", "New")
@@ -576,7 +576,7 @@ def test_clearing_up_takes_only_its_own_copy() -> None:
                 let_go.extend(files_under(L.MEDIA))
     L._write_json, L._locked = full, watched
     try:
-        fails(lambda: L.add(clip("two.mp4")), "no room left on the disk")
+        fails(lambda: L.add(clip("two.mp4")), "no space left on the disk")
     finally:
         L._write_json, L._locked = write, locked
     assert let_go and all(n.endswith(".part") for n in let_go), let_go

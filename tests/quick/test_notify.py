@@ -29,7 +29,8 @@ def call(_c, _s, _p, _i, method, args, inv):
         inv.return_value(GLib.Variant("(u)", (last[0],)))
     else:
         inv.return_value(None)
-    print(method, args.unpack()[0] if method != "Notify" else last[0], flush=True)
+    pic = args.unpack()[6].get("image-data") if method == "Notify" else None
+    print(method, args.unpack()[0] if method != "Notify" else last[0], *(["picture", *pic[:6], len(pic[6])] if pic else []), flush=True)
 bus.register_object_with_closures2("/org/freedesktop/Notifications", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], call, None, None)
 def say(line):
     word, n = line.split()
@@ -93,6 +94,16 @@ def test_its_own_answers() -> None:
     t.join(3)
     s.hears("CloseNotification 3")
     assert got == [None]
+    s.end()
+
+
+def test_a_picture_goes_along_as_its_pixels() -> None:
+    from gi.repository import GdkPixbuf
+    s = Server()
+    t, _got = asking(icon=GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 64, 40), wait=5)
+    s.hears(f"Notify 1 picture 64 40 192 False 8 3 {192 * 40}")
+    s.do("close 1")
+    t.join(3)
     s.end()
 
 

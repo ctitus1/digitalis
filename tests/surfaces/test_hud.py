@@ -87,6 +87,9 @@ if shutil.which("playerctl") and shutil.which("dbus-daemon"):
 check("a volume", hud.volume("Volume: 0.35") == (35, False) and hud.volume("Volume: 0.00") == (0, False))
 check("a muted one, and one past 100 %", hud.volume("Volume: 1.20 [MUTED]") == (120, True))
 check("no answer isn't 0 %", hud.volume("") is None and hud.volume("Could not connect to PipeWire") is None)
+real, hud.out = hud.out, lambda *a, **_k: 'media.class = "Audio/Sink"' if a[1] == "inspect" else "Volume: 0.40"
+check("the output that stands in for a missing microphone isn't one", hud.audio_state()[:2] == ("Volume: 0.40", ""))
+hud.out = real
 
 
 class Control:

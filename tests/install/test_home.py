@@ -45,8 +45,11 @@ put(repo / "boot/lock.py", "raise SystemExit(1)\n")
 shims = tmp / "bin"
 SHIMS = {
     # apt can't refresh one source; the rest of what root would do is only written down
-    "sudo": 'echo "$*" >>"$LOG"; case "$*" in *"apt-get "*" update "*) echo "Hit:1 http://archive.ubuntu.com"; exit 100 ;; tee*) cat >/dev/null ;; esac; exit 0',
-    "pkexec": "exit 1", "systemctl": "exit 1", "curl": "exit 6", "hyprctl": '[ "$1" != plugin ] || echo hyprbars', "update-desktop-database": "exit 0",
+    "python3": "exit 9",                              # a venv's or conda's, without gi
+    # an account that may not use sudo has the file `nosudo`; `test` looks into the other homes
+    "sudo": '[ ! -e "$GS/../nosudo" ] || exit 1; case "$*" in "-n test"*) shift; exec "$@" ;; esac; echo "$*" >>"$LOG"; case "$*" in *"apt-get "*" update "*) echo "Hit:1 http://archive.ubuntu.com"; exit 100 ;; tee*) cat >/dev/null ;; esac; exit 0',
+    "getent": 'cat "$GS/../passwd" 2>/dev/null; exec /usr/bin/getent "$@" | head -n "$( [ "$#" = 1 ] && echo 0 || echo 9 )"',
+    "id": '[ "$1" = -nG ] && [ -e "$GS/../nosudo" ] && echo ann || exec /usr/bin/id "$@"', "pkexec": "exit 1", "systemctl": "exit 1", "curl": "exit 6", "hyprctl": '[ "$1" != plugin ] || echo hyprbars', "update-desktop-database": "exit 0",
     "fc-cache": "exit 0", "dpkg-query": "echo installed", "xdg-user-dir": 'echo "$HOME"',
     "dpkg": "echo /usr/lib/hyprland/libhyprbars.so",
 }
@@ -202,6 +205,12 @@ check("an update from 0.3.0 gives GNOME's windows their buttons back", setting("
 (tmp / "gs/button-layout").write_text("'appmenu:close'")               # your own choice, after it
 run("install.sh", "--update")
 check("and only once", setting("button-layout") == "appmenu:close", setting("button-layout"))
+kept = state.with_name("window-buttons")                               # 0.3.1's note in a session of Hyprland
+put(kept, "'close:'\n")
+run("install.sh", "--update", HYPRLAND_INSTANCE_SIGNATURE="none")
+check("an update in Hyprland keeps the note of your buttons", setting("button-layout") == "appmenu:close" and kept.read_text() == "'close:'\n", setting("button-layout"))
+run("install.sh", "--update")
+check("and one in GNOME gives them back", setting("button-layout") == "close:" and not kept.exists(), setting("button-layout"))
 check("an update needs no password when nothing is missing", r.returncode == 0 and not (tmp / "root.log").exists() and "Log out" not in r.stdout, r.stdout, r.stderr[-300:])
 r = run("install.sh", "--update", "--dry-run")
 check("and its dry run says so", r.returncode == 0 and "Everything it needs is here" in r.stdout and "apt" not in r.stdout, r.stdout)
@@ -218,9 +227,18 @@ put(repo / "install/install.sh", script, 0o755)
 r = run("plugins.sh", HYPRLAND_INSTANCE_SIGNATURE="none")
 aside = list((home / ".config/hypr").glob("plugins.conf.pre-digitalis.*"))
 check("title bars keep plugins of your own aside", r.returncode == 0 and [f.read_text() for f in aside] == ["plugin = /mine.so\n"], r.stderr[-300:])
+conf = home / ".config/hypr/plugins.conf"
+(tmp / "gs/button-layout").write_text(f"'{STOCK['button-layout']}'")
+with conf.open("a") as f:
+    f.write("plugin = /added.so\nplugin = /usr/lib/hyprland/libhyprexpo.so\n")          # (0.1 wrote the second)
+r = run("plugins.sh", "--undo")
+check("and come off, without a line of yours", r.returncode == 0 and conf.read_text().endswith("off.\nplugin = /added.so\n") and "next login" in r.stdout, r.stdout, r.stderr[-300:])
+r = run("plugins.sh")
+check("and on again from GNOME, before Hyprland has run", r.returncode == 0 and "plugin = /usr/lib/hyprland/libhyprbars.so" in conf.read_text() and conf.read_text().count("plugin =") == 2
+      and "next login" in r.stdout, r.stdout, r.stderr[-300:])
+check("and GNOME's windows keep their buttons", setting("button-layout") == STOCK["button-layout"], setting("button-layout"))
 
 # ── and out ──
-put(state.with_name("window-buttons"), "'close:'\n")                    # as a session that crashed leaves it
 # the keyboard's rule is there, and its password prompt cancelled: the rest is done, and the record
 # stays for the next run
 put(tmp / "root/etc/udev/rules.d/70-digitalis-mysticlight.rules", "")
@@ -234,9 +252,30 @@ check("what your own template wrote goes, and the template stays", not (home / "
 check("a cancelled step is said, and doesn't stop the rest", r.returncode == 1 and "The keyboard's rule may still be there" in r.stderr
       and "What stays" in r.stdout and (home / ".local/state/digitalis/install.state").exists(), r.stdout[-400:], r.stderr[-600:])
 put(repo / "install/keyboard.sh", "#!/bin/sh\n", 0o755)
+# somebody else on this computer has it too: what both share stays, except with --everyone
+rule = tmp / "root/etc/pam.d/digitalis-lock"
+put(rule, "# DIGITALIS\n")
+(tmp / "bob/.local/bin").mkdir(parents=True)
+(tmp / "bob/.local/bin/digitalis").symlink_to("/nowhere/bin/dg")
+put(tmp / "passwd", f"bob:x:59999:59999::{tmp}/bob:/bin/sh\n")
+r = run("uninstall.sh", "--dry-run")
+check("another account's desktop keeps what it shares", "in use by bob" in r.stdout and str(rule) not in r.stdout and "apt remove" not in r.stdout, r.stdout[-900:], r.stderr[-300:])
+r = run("uninstall.sh", "--dry-run", "--everyone")
+check("unless --everyone", f"Would remove {rule}" in r.stdout, r.stdout[-900:])
+(tmp / "bob").chmod(0)
+put(tmp / "nosudo", "")
+put(tmp / "member/id", "#!/bin/sh\necho ann sudo\n", 0o755)          # sudo would ask for a password
+r = run("uninstall.sh", "--dry-run", PATH=f"{tmp}/member:{env['PATH']}")
+check("a dry run says whose home it can't see into", "in use by bob too" in r.stdout and f"Would remove {rule}" in r.stdout, r.stdout[-900:])
+(tmp / "bob").chmod(0o755)
+(tmp / "passwd").unlink()
+(tmp / "gs/button-layout").write_text("'appmenu:'")                    # as a session that crashed leaves it
+put(kept, "'close:'\n")
 r = run("uninstall.sh", "--yes")
 after = files()
 check("it uninstalls", r.returncode == 0, r.stdout[-400:], r.stderr[-600:])
+check("without sudo too, and says what stays", "may not use sudo" in r.stdout and rule.exists(), r.stdout[-600:])
+(tmp / "nosudo").unlink()
 check("only this home's boot screens are looked for", "boot screens" not in r.stdout + r.stderr and "Nothing of Digitalis here" not in r.stdout, r.stdout[-600:])
 check("your files are back", {k: after.get(k) for k in before} == before, [k for k in before if after.get(k) != before[k]])
 KEPT = (".config/btop/btop.conf", ".config/hypr/local.conf", ".config/digitalis/state.json", ".config/digitalis/templates/", ".config/user-dirs.")  # (the last is Ubuntu's own record of Pictures and the like)
@@ -248,17 +287,37 @@ check("and the accent", setting("accent-color") == "blue", setting("accent-color
 check("a cursor of yours stays", setting("cursor-theme") == "Mine")
 
 # ── a home whose Hyprland folder is a link, with an empty list of plugins that is one too ──
+put(home / ".config/hypr/plugins.conf", "plugin = /mine/libhyprbars.so\n")
+run("plugins.sh", "--undo")
+check("title bars that you set up yourself aren't taken off", (home / ".config/hypr/plugins.conf").read_text() == "plugin = /mine/libhyprbars.so\n")
 shutil.rmtree(home)
 put(home / "dotfiles/hypr/hyprland.conf", "# mine\n")
 put(home / "dotfiles/plugins.conf", "")
 (home / "dotfiles/hypr/plugins.conf").symlink_to("../plugins.conf")
 (home / ".config").mkdir()
+(home / ".config/hypr").symlink_to("../not-yet/hypr")
+before = files()
+r = run("install.sh", "--yes")
+check("a folder that is a link to nowhere is named before anything is changed", r.returncode == 1 and "~/.config/hypr" in r.stderr and files() == before, r.stderr[-600:])
+(home / ".config/hypr").unlink()
 (home / ".config/hypr").symlink_to("../dotfiles/hypr")
+marks = home / ".config/gtk-3.0/bookmarks"
+marks.parent.mkdir()
+marks.symlink_to(home / "not-yet/bookmarks")
+r = run("desktop.sh")
+check("nor do bookmarks that can't be written stop it", r.returncode == 0 and "can't be written" in r.stdout, r.stderr[-300:])
+marks.unlink()
+put(marks, "file:///srv Srv")                    # without an end of the line
+run("desktop.sh")
+check("a last bookmark without a line's end stays whole", marks.read_text().startswith("file:///srv Srv\nfile://"), marks.read_text())
+put(marks, "file:///srv Srv\n")
+shutil.rmtree(home / ".local")
 before = files()
 r = run("install.sh", "--yes")
 check("it installs there", r.returncode == 0 and (home / ".config/hypr/hyprland.conf").resolve().is_relative_to(repo), r.stderr[-600:])
 r = run("plugins.sh", HYPRLAND_INSTANCE_SIGNATURE="none")
 check("title bars aren't written into your own file", r.returncode == 0 and (home / "dotfiles/plugins.conf").read_text() == "", r.stderr[-300:])
+kept.unlink()                                        # that session is over
 (tmp / "gs/button-layout").write_text("'appmenu:close'")
 r = run("uninstall.sh", "--yes")
 after = files()

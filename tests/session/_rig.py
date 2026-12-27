@@ -33,6 +33,9 @@ PANEL, TV = "eDP-1", "HDMI-A-9"                      # its screens (the TV's por
 SAY = Path("/run/box")                               # what the stand-ins write down
 OUT = Path("/run/out")                               # enter(out=…)
 DG = str(Path.home() / ".local/bin/digitalis")
+# s for what Hyprland has to do. It waits for the GPU, which it shares with the other tests: one request took up to 3 s
+# there, and a menu 7 s to go. Give a shorter time only if the time is what the test is about.
+SLOW = 10.0
 fails: list[str] = []
 
 
@@ -104,7 +107,11 @@ def keyboard(win, *a, **k):
 '''
 APP_FILES = 200                                      # more, and it's no configuration
 OWN_PAGE = REPO / "docs/reference/files.md"          # its table "Your own files" says what a person has
-BOX_SCREENS = f"monitor = {PANEL}, 2560x1600@60, 0x0, 1.25\nmonitor = , 1920x1080@60, auto-right, 1\nxwayland {{\n  enabled = false\n}}\n"
+X11_OFF = "xwayland {\n  enabled = false\n}\n"          # it adds a second to each start
+# A program repeats a key that is held for 0.6 s. press() holds one for as long as Hyprland takes to answer it, so on a slow
+# computer "move" came out as "movee", which finds nothing.
+NO_REPEAT = "input:repeat_delay = 60000\n"
+BOX_SCREENS = f"monitor = {PANEL}, 2560x1600@60, 0x0, 1.25\nmonitor = , 1920x1080@60, auto-right, 1\n{NO_REPEAT}{X11_OFF}"
 MARK = "the person's own shortcuts are after this one"
 PAM = "auth required pam_exec.so quiet expose_authtok {}/pam-check\naccount required pam_permit.so\n"
 
@@ -120,10 +127,16 @@ def make_home(home: Path, say: Path) -> None:
     for d in ("digitalis", ".config/hypr", ".config/digitalis", ".local/bin", ".local/share/fonts", ".local/state",
               ".cache", ".pycache"):
         (home / d).mkdir(parents=True)
-    for f in ("hyprland.conf", "rules.conf", "binds.conf", "hyprlock.conf", "hyprlock-safe.conf", "digitalis.xkb", "scripts"):
+    for f in ("hyprland.conf", "rules.conf", "binds.conf", "hyprlock-safe.conf", "digitalis.xkb", "scripts"):
         (home / ".config/hypr" / f).symlink_to(repo / "config/hypr" / f)
+    (home / ".config/hypr/hyprlock.conf").symlink_to(repo / "config/hypr/hyprlock-safe.conf")
     (home / ".local/bin/digitalis").symlink_to(repo / "bin/dg")
     (home / ".config/hypr/local.conf").write_text(BOX_SCREENS)
+    # the launcher's entries, the folders and which app opens a file
+    subprocess.run(["bash", str(REPO / "install/desktop.sh")], env={"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"},
+                   check=True, capture_output=True)
+    for f in (*(home / ".local/share/applications").glob("*.desktop"), home / ".config/gtk-3.0/bookmarks"):
+        f.write_text(f.read_text().replace(str(home), str(real)))
     plugins = real / ".config/hypr/plugins.conf"     # the title bars, where they are installed
     (home / ".config/hypr/plugins.conf").write_text(plugins.read_text() if plugins.exists() else "")
     for name, text in STUBS.items():
@@ -221,6 +234,21 @@ def app_configs(home: Path) -> list[str]:
     return out
 
 
+def locale_folder(lang: str, base: Path) -> Path:
+    """Return a folder with a locale that this computer may not have, such as de_DE.UTF-8. It is made once."""
+    folder = base / "locales"
+    if not (folder / lang).is_dir():
+        folder.mkdir(exist_ok=True)
+        name, _, charset = lang.partition(".")
+        with tempfile.TemporaryDirectory(dir=folder) as d:       # two tests can want it at once
+            subprocess.run(["localedef", "-i", name, "-f", charset or "UTF-8", f"{d}/new"], capture_output=True)      # it warns, and ends with 1
+            if not Path(d, "new").is_dir():
+                skip(f"no locale {lang} can be made (sudo apt install locales)")
+            with contextlib.suppress(OSError):
+                Path(d, "new").rename(folder / lang)
+    return folder
+
+
 def clear_out(base: Path) -> None:
     """Remove the homes that killed runs left a day ago or earlier. One can hold a person's own files."""
     for left in base.glob("box.*"):
@@ -230,25 +258,28 @@ def clear_out(base: Path) -> None:
 
 
 def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | None = None, own: bool = False, shown: dict | None = None,
-          out: Path | None = None) -> None:
+          out: Path | None = None, lang: str = "") -> None:
     """Returns inside the box.
 
     Outside, it makes the box, runs `file` in it and exits as that did; skipped (exit 0, says so)
-    where something it is made of is missing. `writable`: files of the checkout the test may write
-    over, in a copy (the rest of it is read-only there). `binds`: a folder of the machine's (/sys/…)
-    and the one in SAY that stands there instead. `own`: the person's own files and the programs in
-    ~/.local/bin are in the box too. `shown`: files and folders of the computer to be read there, and
-    the path that each has inside. `out`: a folder that the box writes to, as OUT. BOX_BRANCH=NAME runs it against that branch, as
-    committed, in place of this checkout.
+    where something it is made of is missing. `seconds`: the longest time from one check to the next.
+    `writable`: files of the checkout it may write over, in a copy. `binds`: a folder of the machine's
+    and the one in SAY that stands there. `own`: the person's files and ~/.local/bin too. `shown`: files
+    and folders of the computer to be read there, and the path that each has inside. `out`: a folder
+    that the box writes to, as OUT. `lang`: the language of the session, such as de_DE.UTF-8.
+    BOX_BRANCH=NAME runs it against that branch, as committed, in place of this checkout.
     """
-    if os.environ.get("BOX_SESSION") and (writable or binds or own and not os.environ.get("BOX_OWN")):
+    if os.environ.get("BOX_SESSION") and (writable or binds or lang or own and not os.environ.get("BOX_OWN")):
         sys.exit("This session is up already, so enter() can't change it. " + (
-            "Start it with your own files: tools/dev box --own FILE.py" if own and not (writable or binds) else
-            "Its `writable` and `binds` need a session that the script starts itself:\n"
+            "Start it with your own files: tools/dev box --own FILE.py" if own and not (writable or binds or lang) else
+            "Its `writable`, `binds` and `lang` need a session that the script starts itself:\n"
             f"  PYTHONPATH={REPO}/tests/session python3 FILE.py, without tools/dev box"))
     if os.environ.get(INSIDE):
+        global _patience
+        _patience = int(seconds)
+
         def late(*_: object) -> None:
-            check(f"done within {seconds:.0f} s", False)
+            check(f"the next check within {seconds:.0f} s", False)
             done()
         def crashed(kind, e, tb) -> None:            # the logs say why there was nothing to look at
             traceback.print_exception(kind, e, tb, file=sys.stdout)
@@ -256,8 +287,10 @@ def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | No
             done()
         sys.excepthook = crashed
         signal.signal(signal.SIGALRM, late)
-        signal.alarm(int(seconds))
+        signal.alarm(_patience)
         return
+    # A program that ignores the hang-up, as nohup and some agents' shells do, hands that on to all it starts.
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
     for exe in ("bwrap", "Hyprland", "hyprctl", "dbus-daemon", "waybar", "mako", "hypridle"):
         if shutil.which(exe) is None:
             skip(f"no {exe}")
@@ -337,6 +370,11 @@ def enter(file: str, seconds: float = 90, writable: tuple = (), binds: dict | No
                "XDG_RUNTIME_DIR": run, "XDG_SESSION_ID": "1", "XDG_SESSION_TYPE": "wayland", "XDG_SESSION_CLASS": "user",
                "XDG_CURRENT_DESKTOP": "Hyprland", "XDG_SESSION_DESKTOP": "Hyprland", "PYTHONPYCACHEPREFIX": str(user / ".pycache"), "PYTHONPATH": str(user / "digitalis/tests/session"),
                "DBUS_SESSION_BUS_ADDRESS": f"unix:path={run}/bus"}
+        if os.environ.get("BOX_SOFT"):               # the widgets draw as without a graphics driver
+            env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        if lang:
+            env |= {"LANG": lang, "LOCPATH": str(locale_folder(lang, base))}
+            cmd += ["--ro-bind", env["LOCPATH"], env["LOCPATH"]]
         for k, v in env.items():
             cmd += ["--setenv", k, v]
         rc = subprocess.run([*cmd, "python3", str(inside), *sys.argv[1:]], stdin=subprocess.DEVNULL).returncode
@@ -371,7 +409,12 @@ def until(what, seconds: float = 5.0, every: float = 0.03):
     return got
 
 
+_patience = 0             # seconds allowed from one check to the next
+
+
 def check(what: str, ok) -> bool:
+    if _patience:
+        signal.alarm(_patience)         # slow is not the same as stuck
     if not ok:
         fails.append(what)
     print(("ok   " if ok else "FAIL ") + what, flush=True)
@@ -418,7 +461,7 @@ def running(*words: str) -> list[int]:
 # what `digitalis session` and the exec-once lines leave running, and how each is known
 RESIDENTS = {"bar": ("digitalis", "bar"), "waybar": ("waybar",), "mako": ("mako",), "osd": ("osd.py",), "hypridle": ("hypridle",),
              "watch": ("digitalis", "idle", "watch"), "auth-watch": ("digitalis", "auth", "watch"), "auth": ("auth.py",),
-             "thaw": ("thaw.py",), "modal": ("modal.py",), "wall": ("wall.py",), "quick": ("quick.py",), "hud": ("hud.py",),
+             "thaw": ("thaw.py",), "modal": ("modal.py",), "clip": ("clip.py",), "wall": ("wall.py",), "quick": ("quick.py",), "hud": ("hud.py",),
              "snap": ("snap.py",), "overview": ("overview.py",), "menu": ("menu.py",), "zones": ("zones.py",)}
 
 # Lines that other programs' code logs in passing, by the log they are in. waybar's GTK 3 as a bar
@@ -427,7 +470,12 @@ RESIDENTS = {"bar": ("digitalis", "bar"), "waybar": ("waybar",), "mako": ("mako"
 # then.
 MAP = "gtk_widget_map: assertion '_gtk_widget_get_visible"
 QUIRKS = (("waybar.log", "gtk_container_forall: assertion 'GTK_IS_CONTAINER"), ("lock.log", "gtk_native_get_surface: assertion"),
-          ("wall.log", "gdk_gl_context_ensure_egl_surface"), ("quick.log", MAP), ("hud.log", MAP))
+          ("wall.log", "gdk_gl_context_ensure_egl_surface"), ("quick.log", MAP), ("hud.log", MAP),
+          # each time the wallpaper goes from GTK's drawing to its own (docs/decisions/0032-drawing-past-gtk.md)
+          ("wall.log", "is already rendered to by GdkWaylandGLContext"),
+          # any window that draws with Vulkan while its screen goes, or gets another size
+          ("", "A surface is no longer available. (VK_ERROR_SURFACE_LOST_KHR)"),
+          ("", "no longer compatible with the swapchain. (VK_ERROR_OUT_OF_DATE_KHR)"))
 
 
 class Compositor:
@@ -460,17 +508,21 @@ class Session:
 
     `state` is the start of state.json, and what it lacks is Digitalis's default. `without` names
     programs that aren't installed. `slow` ones take that many seconds to start. `bare` is Hyprland
-    alone, up in a second: enough for a program that needs a display.
+    alone, up in a second: enough for a program that needs a display. `screen` is the panel's size and
+    scale, such as "1366x768@1". `x11` starts XWayland, for windows of X11 programs.
 
     In a script that `tools/dev box` runs, it is the session that is up already.
     """
 
-    def __init__(self, state: dict | None = None, without: tuple = (), slow: dict | None = None, wait: bool = True, bare: bool = False) -> None:
+    def __init__(self, state: dict | None = None, without: tuple = (), slow: dict | None = None, wait: bool = True, bare: bool = False,
+                 screen: str = "", x11: bool = False) -> None:
+        if not (os.environ.get(INSIDE) and SAY.is_dir()):    # it would replace the session bus
+            sys.exit("Session() works only in the box: call enter(__file__) before it. Nothing was touched.")
         self.run = Path(os.environ["XDG_RUNTIME_DIR"])
         self.dg = self.run / "digitalis"
         if pid := os.environ.get("BOX_SESSION"):
-            if state or without or slow:
-                sys.exit("This session is up already: its settings are for tools/dev box --set.")
+            if state or without or slow or screen or x11:
+                sys.exit("This session is up already: its settings are for tools/dev box, as --set, --screen and --x11.")
             self.compositor, self.keys = Compositor(int(pid)), Keyboard()
             self.residents = {n for n in RESIDENTS if self.ready(n)}
             return
@@ -478,10 +530,12 @@ class Session:
             main = Path.home() / ".config/hypr/hyprland.conf"
             main.unlink()
             main.write_text(BOX_SCREENS)
+        self.configure(screen, x11)
         conf = Path.home() / ".config/digitalis/state.json"
         # no start-up sequence, a terminal over everything for 3 s
-        conf.write_text(json.dumps({"mode": "sodium", "bootseq": False, "wall_on": False, **(state or {})}))
-        self.residents = {n for n in RESIDENTS if n not in without and (n != "wall" or json.loads(conf.read_text())["wall_on"])}
+        st = {"mode": "sodium", "bootseq": False, "wall_on": False, "bar": True, **(state or {})}
+        conf.write_text(json.dumps(st))
+        self.residents = {n for n in RESIDENTS if n not in without and st[{"wall": "wall_on", "bar": "bar", "waybar": "bar"}.get(n, "mode")]}
         for name in without:
             script(SAY / "bin" / name, "#!/bin/sh\nexit 127\n")
         for name, s in (slow or {}).items():
@@ -493,6 +547,16 @@ class Session:
         self.keys = Keyboard()
         if wait and not bare:
             self.up()
+
+    @staticmethod
+    def configure(screen: str, x11: bool) -> None:
+        """Set the panel's size and XWayland in the configuration itself, as a reload forgets what `keyword` set."""
+        folder = Path.home() / ".config/hypr"
+        for f in (folder / name for name in ("hyprland.conf", "local.conf", "box.conf")):
+            if f.is_file() and BOX_SCREENS in (text := f.read_text()):
+                size, _, scale = screen.partition("@")
+                new = BOX_SCREENS.replace("2560x1600@60, 0x0, 1.25", f"{size}@60, 0x0, {scale or 1}") if screen else BOX_SCREENS
+                f.write_text(text.replace(BOX_SCREENS, new.replace(X11_OFF, "") if x11 else new))
 
     @staticmethod
     def render() -> None:
@@ -515,6 +579,8 @@ class Session:
             p = subprocess.Popen(["dbus-daemon", f"--config-file={conf}", "--nofork", "--nopidfile", "--print-address=1"],
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             p.stdout.readline()                      # its address: it is listening
+        # As install/link.sh sets it: without it, other programs' windows are white.
+        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "color-scheme", "prefer-dark"], stderr=subprocess.DEVNULL)
         p = subprocess.Popen([sys.executable, str(HERE / "_logind.py"), str(SAY / "logind")], stdout=subprocess.PIPE)
         p.stdout.readline()
 
@@ -532,6 +598,10 @@ class Session:
             sys.exit("Hyprland didn't start:\n" + said("hyprland.log")[-2000:])
         os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = next(self.run.glob("hypr/*/.socket.sock")).parent.name
         os.environ["WAYLAND_DISPLAY"] = next(self.run.glob("wayland-?")).name
+        if not self.json("getoption xwayland:enabled")["int"]:
+            os.environ.pop("DISPLAY", None)
+        elif until(lambda: list(Path("/tmp/.X11-unix").glob("X[0-9]*")), 5):
+            os.environ["DISPLAY"] = ":" + min(f.name[1:] for f in Path("/tmp/.X11-unix").glob("X[0-9]*") if f.name[1:].isdigit())
         self.plug(PANEL)
         self.do("workspace 1")                       # Hyprland's stand-in for no screen at all had it
         return p
@@ -539,7 +609,8 @@ class Session:
     def up(self, seconds: float = 20.0) -> list[str]:
         """Wait until everything the login starts is there and ready; returns what isn't."""
         missing = lambda: [n for n in sorted(self.residents) if not self.ready(n)]
-        until(lambda: not missing(), seconds)
+        if not until(lambda: not missing(), seconds):
+            print(f"     not up after {seconds:.0f} s: {', '.join(missing())}", flush=True)
         return missing()
 
     def ready(self, name: str) -> bool:
@@ -564,10 +635,21 @@ class Session:
     # ── Hyprland
     @staticmethod
     def _connect(s: socket.socket, path: str) -> None:
-        end = time.monotonic() + 3
+        """Connect to Hyprland, and wait while it is busy.
+
+        It refuses for a moment between making its socket and listening there. One that has ended refuses
+        for good, as its socket stays: then this says so, with the last it said.
+        """
+        end = time.monotonic() + SLOW
         while True:
             try:
                 return s.connect(path)
+            except ConnectionRefusedError:
+                if not running("Hyprland"):
+                    raise RuntimeError("Hyprland has ended. Its last words:\n" + said("hyprland.log")[-1500:]) from None
+                if time.monotonic() > end:
+                    raise
+                time.sleep(0.01)
             except BlockingIOError:                  # busy with a queue of callers, which says nothing about it
                 if time.monotonic() > end:
                     raise
@@ -575,7 +657,7 @@ class Session:
 
     def ask(self, what: str) -> str:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(3)
+            s.settimeout(SLOW)
             self._connect(s, str(self.run / "hypr" / os.environ["HYPRLAND_INSTANCE_SIGNATURE"] / ".socket.sock"))
             s.sendall(what.encode())
             out = b""
@@ -592,11 +674,11 @@ class Session:
     def submap(self) -> str:
         return self.ask("submap").strip()
 
-    def modal(self, on: bool, seconds: float = 3.0) -> bool:
+    def modal(self, on: bool, seconds: float = SLOW) -> bool:
         """Wait until a layer of Digitalis holds the keyboard, or none does."""
         return until(lambda: (self.submap() == "modal") == on, seconds)
 
-    def open(self, key: str, seconds: float = 3.0) -> bool:
+    def open(self, key: str, seconds: float = SLOW) -> bool:
         """Wait until what this key opens is there, with the keyboard. A widget that isn't running takes longer."""
         for f in SAY.glob("has-keys-*"):             # what closed last may not have said so yet
             f.unlink(missing_ok=True)
@@ -604,7 +686,7 @@ class Session:
         return self.modal(True, seconds) and bool(until(self.cards)) and self.has_keys()
 
     @staticmethod
-    def has_keys(seconds: float = 8.0) -> bool:
+    def has_keys(seconds: float = SLOW) -> bool:
         """Wait until a layer of Digitalis gets the keys (KEYS). modal() is true before that."""
         def one() -> bool:
             return any(f.read_text() == "1" and Path(f"/proc/{f.name.split('-')[2]}").exists() for f in SAY.glob("has-keys-*"))
@@ -612,7 +694,7 @@ class Session:
 
     def cards(self) -> list[str]:
         """Return the layers of Digitalis that open and close."""
-        return [x for x in self.layers() if x.startswith("digitalis-") and x not in ("digitalis-edges", "digitalis-wall", "digitalis-warming")]
+        return [x for x in self.layers() if x.startswith("digitalis-") and x not in ("digitalis-edges", "digitalis-wall", "digitalis-warming", "digitalis-scrim")]
 
     def enter_keys(self, words: list[str]) -> None:
         """Press keys and type text, one after the other, each once what the last one did is there.
@@ -677,9 +759,10 @@ class Session:
     def unlock(self, seconds: float = 6.0, new_screen: bool = False) -> bool:
         """Type the password once to open it.
 
-        On a `new_screen` nothing says when its field can be typed in. What was typed too early got
-        there in part or not at all, so it is cleared and typed once more.
+        On a `new_screen`, or in hyprlock, nothing says when the field can be typed in. What was typed
+        too early got there in part or not at all, so it is cleared and typed once more.
         """
+        new_screen = new_screen or bool(running("hyprlock"))
         self.type(PASSWORD)
         if new_screen and not until(lambda: not self.locked(), 3):
             self.keys.press("Escape")
@@ -690,13 +773,20 @@ class Session:
         """The namespaces of the layers on the screens (mapped ones: that is all Hyprland lists)."""
         return [x["namespace"] for m in self.json("layers").values() for lv in m["levels"].values() for x in lv]
 
+    def screens(self) -> dict[str, dict]:
+        """Return every screen by its name, also one that is off or mirrors."""
+        return {m["name"]: m for m in self.json("monitors all")}
+
     def plug(self, name: str) -> None:
-        self.ask(f"output create headless {name}")
-        until(lambda: any(m["name"] == name for m in self.json("monitors all")), 3)
+        said = self.ask(f"output create headless {name}")
+        if not until(lambda: name in self.screens(), 5):
+            raise RuntimeError(f"{name} couldn't be plugged in: {said}")
 
     def unplug(self, name: str) -> None:
-        self.ask(f"output remove {name}")
-        until(lambda: not any(m["name"] == name for m in self.json("monitors all")), 3)
+        """Take a screen away. Hyprland can't remove a headless one that mirrors or is off."""
+        said = self.ask(f"output remove {name}")
+        if not until(lambda: name not in self.screens(), 5):
+            raise RuntimeError(f"{name} couldn't be unplugged: {said}")
 
     def window(self, cls: str = "box.window", *how: str) -> int:
         """A plain window (how: _window.py's words). Its PID, once it is on the screen."""
@@ -733,19 +823,128 @@ class Session:
         self.keys.press("Return")
 
     def troubles(self) -> list[str]:
-        """The end of each traceback, and GTK's criticals, in what the residents logged (QUIRKS aside)."""
+        """The end of each traceback, and GTK's criticals and warnings, in what the residents logged (QUIRKS aside)."""
         out = []
         for f in sorted(self.dg.glob("*.log")):
             text = f.read_text(errors="replace")
-            for m in re.findall(r"Traceback \(most recent call last\):\n(?:[ \t].*\n)*.*|.*-CRITICAL \*\*.*", text):
-                out.append(f"{f.name}: " + "\n".join(m.splitlines()[-4:]))       # where it was raised, and what
+            for m in re.findall(r"Traceback \(most recent call last\):\n(?:[ \t].*\n)*.*|.*-(?:CRITICAL|WARNING) \*\*.*", text):
+                # where it was raised, and what. The same warning about another widget, a moment later, is one.
+                out.append(f"{f.name}: " + re.sub(r"0x[0-9a-f]+ |\d\d:\d\d:\d\d\.\d+: ", "", "\n".join(m.splitlines()[-4:])))
         return [x for x in dict.fromkeys(out) if not any(x.startswith(log) and what in x for log, what in QUIRKS)]
 
 
-class Keyboard:
+class Wire:
+    """A connection to Hyprland as a Wayland client, for what no program here can do."""
+
+    def __init__(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(SLOW)
+        self.sock.connect(str(Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]))
+        self.buf, self.last, self.names = b"", 1, {}
+        self.reg = self.new()
+        self.send(1, 1, struct.pack("<I", self.reg))
+        for obj, op, a in self.sync():
+            if (obj, op) == (self.reg, 0):
+                name, n = struct.unpack_from("<II", a)
+                self.names[a[8:8 + n - 1].decode()] = name
+
+    def bind(self, iface: str) -> int:
+        s = iface.encode() + b"\0"
+        obj = self.new()
+        self.send(self.reg, 0, struct.pack("<II", self.names[iface], len(s)) + s + b"\0" * (-len(s) % 4) + struct.pack("<II", 1, obj))
+        return obj
+
+    def new(self) -> int:
+        self.last += 1
+        return self.last
+
+    def send(self, obj: int, op: int, body: bytes = b"", *fds: int) -> None:
+        msg = struct.pack("<IHH", obj, op, 8 + len(body)) + body
+        socket.send_fds(self.sock, [msg], fds) if fds else self.sock.sendall(msg)
+
+    def sync(self) -> list[tuple[int, int, bytes]]:
+        """Everything sent has been taken; returns the events that came meanwhile."""
+        done, out = self.new(), []
+        self.send(1, 0, struct.pack("<I", done))
+        while True:
+            while len(self.buf) >= 8 and len(self.buf) >= (n := struct.unpack_from("<H", self.buf, 6)[0]):
+                obj, op = struct.unpack_from("<IH", self.buf)
+                out.append((obj, op, self.buf[8:n]))
+                self.buf = self.buf[n:]
+                if obj == 1 and op == 0:
+                    raise RuntimeError(f"the compositor refused: {out[-1][2]!r}")
+                if obj == done:
+                    return out
+            if not (more := self.sock.recv(65536)):
+                raise ConnectionError("the compositor has gone")
+            self.buf += more
+
+
+class LockWatch(Wire):
+    """Every change of the lock, as Hyprland tells it (hyprland_lock_notifier_v1), however short it was."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        manager, self.note = self.bind("hyprland_lock_notifier_v1"), self.new()
+        self.send(manager, 1, struct.pack("<I", self.note))
+        self.sync()
+
+    def changes(self) -> list[str]:
+        """Return "locked" and "unlocked" for each change since the last call."""
+        return [("locked", "unlocked")[op] for obj, op, _ in self.sync() if obj == self.note]
+
+
+class Pointer(Wire):
+    """A mouse on Hyprland's seat (zwlr_virtual_pointer_v1). Places are Hyprland's, in logical px.
+
+    Making one plugs it in. A window asks for the pointer only once it hears of that, and gets no press from before. So make
+    it ahead of the window, and keep it: it is unplugged with the object.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        manager, self.p = self.bind("zwlr_virtual_pointer_manager_v1"), self.new()
+        self.send(manager, 0, struct.pack("<II", 0, self.p))
+        self.sync()
+
+    def say(self, op: int, *args: int) -> None:
+        self.send(self.p, op, struct.pack(f"<{len(args) + 1}I", int(time.monotonic() * 1000) & 0xffffffff, *args))
+        self.send(self.p, 4)                             # a frame
+        self.sync()
+
+    def move(self, x: float, y: float) -> None:
+        """Move there. The protocol takes a share of all screens together."""
+        got = subprocess.run(["hyprctl", "-j", "monitors"], capture_output=True, text=True).stdout
+        ms = [(m["x"], m["y"], *((m["height"], m["width"]) if m["transform"] % 2 else (m["width"], m["height"])), m["scale"]) for m in json.loads(got)]
+        x0, y0 = min(m[0] for m in ms), min(m[1] for m in ms)
+        w, h = max(m[0] + m[2] / m[4] for m in ms) - x0, max(m[1] + m[3] / m[4] for m in ms) - y0
+        self.say(1, round(x - x0), round(y - y0), round(w), round(h))
+
+    def click(self, x: float, y: float) -> None:
+        self.drag((x, y))
+
+    def wheel(self, notches: int) -> None:
+        """Turn the wheel: 1 is a notch down, towards you, and -1 one up."""
+        self.send(self.p, 5, struct.pack("<I", 0))       # from a wheel, not from fingers
+        self.say(7, 0, notches * 15 * 256 & 0xffffffff, notches & 0xffffffff)
+
+    def drag(self, *points: tuple[float, float]) -> None:
+        """Press at the first place, move through the others in small steps, and let go at the last."""
+        self.move(*points[0])
+        time.sleep(0.05)
+        self.say(2, 0x110, 1)
+        for (x0, y0), (x1, y1) in zip(points, points[1:]):
+            for i in range(1, 13):
+                self.move(x0 + (x1 - x0) * i / 12, y0 + (y1 - y0) * i / 12)
+                time.sleep(0.01)
+        time.sleep(0.03)
+        self.say(2, 0x110, 0)
+
+
+class Keyboard(Wire):
     """A keyboard on Hyprland's seat (zwp_virtual_keyboard_v1).
 
-    It has the US layout and the kernel's key codes, so binds resolve as for a real one. wtype can't
+    It has the US layout, unless another is given, and the kernel's key codes, so binds resolve as for a real one. wtype can't
     do that: it sends a layout of its own, whose first key Hyprland reads as Escape.
     """
     ROWS = {1: ("Escape",), 2: "1234567890-=", 14: ("BackSpace",), 15: ("Tab",), 16: "qwertyuiop[]", 28: ("Return",), 29: ("ctrl",), 30: "asdfghjkl;'`",
@@ -762,27 +961,13 @@ class Keyboard:
              "bracketright": "]", "control": "ctrl", "mod": "super", "win": "super"}
     MODS = {"shift": 1, "ctrl": 4, "alt": 8, "super": 64}
 
-    def __init__(self) -> None:
-        self.codes = self.all_codes()
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(5)
-        self.sock.connect(str(Path(os.environ["XDG_RUNTIME_DIR"]) / os.environ["WAYLAND_DISPLAY"]))
-        self.buf, self.last, self.mask = b"", 1, 0
-        reg, names = self.new(), {}
-        self.send(1, 1, struct.pack("<I", reg))
-        for obj, op, a in self.sync():
-            if (obj, op) == (reg, 0):
-                name, n = struct.unpack_from("<II", a)
-                names[a[8:8 + n - 1].decode()] = name
-
-        def bind(iface: str) -> int:
-            s = iface.encode() + b"\0"
-            obj = self.new()
-            self.send(reg, 0, struct.pack("<II", names[iface], len(s)) + s + b"\0" * (-len(s) % 4) + struct.pack("<II", 1, obj))
-            return obj
-        seat, manager, self.kb = bind("wl_seat"), bind("zwp_virtual_keyboard_manager_v1"), self.new()
+    def __init__(self, layout: str = "us") -> None:
+        super().__init__()
+        self.codes, self.mask = self.all_codes(), 0
+        self.group = 0                               # the layout that a modifier's key reports, and so sets
+        seat, manager, self.kb = self.bind("wl_seat"), self.bind("zwp_virtual_keyboard_manager_v1"), self.new()
         self.send(manager, 0, struct.pack("<II", seat, self.kb))
-        keymap = self.keymap()
+        keymap = self.keymap(layout)
         fd = os.memfd_create("keymap")
         os.write(fd, keymap + b"\0")
         self.send(self.kb, 0, struct.pack("<II", 1, len(keymap) + 1), fd)
@@ -822,44 +1007,19 @@ class Keyboard:
         return x.xkb_keymap_new_from_names(x.xkb_context_new(0), names, 0)
 
     @classmethod
-    def keymap(cls) -> bytes:
-        """Return the US layout as text, from libxkbcommon."""
+    def keymap(cls, layout: str = "us") -> bytes:
+        """Return a layout as text, from libxkbcommon. "de,il" is two."""
         import ctypes
         x = ctypes.CDLL("libxkbcommon.so.0")
         x.xkb_keymap_get_as_string.restype = ctypes.c_char_p
         x.xkb_keymap_get_as_string.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        return x.xkb_keymap_get_as_string(cls.compiled(x), 1)
-
-    def new(self) -> int:
-        self.last += 1
-        return self.last
-
-    def send(self, obj: int, op: int, body: bytes = b"", *fds: int) -> None:
-        msg = struct.pack("<IHH", obj, op, 8 + len(body)) + body
-        socket.send_fds(self.sock, [msg], fds) if fds else self.sock.sendall(msg)
-
-    def sync(self) -> list[tuple[int, int, bytes]]:
-        """Everything sent has been taken; returns the events that came meanwhile."""
-        done, out = self.new(), []
-        self.send(1, 0, struct.pack("<I", done))
-        while True:
-            while len(self.buf) >= 8 and len(self.buf) >= (n := struct.unpack_from("<H", self.buf, 6)[0]):
-                obj, op = struct.unpack_from("<IH", self.buf)
-                out.append((obj, op, self.buf[8:n]))
-                self.buf = self.buf[n:]
-                if obj == 1 and op == 0:
-                    raise RuntimeError(f"the compositor refused: {out[-1][2]!r}")
-                if obj == done:
-                    return out
-            if not (more := self.sock.recv(65536)):
-                raise ConnectionError("the compositor has gone")
-            self.buf += more
+        return x.xkb_keymap_get_as_string(cls.compiled(x, layout), 1)
 
     def key(self, name: str, down: bool) -> None:
         self.send(self.kb, 1, struct.pack("<III", int(time.monotonic() * 1000) & 0xffffffff, self.codes[name], down))
         if name in self.MODS:
             self.mask = self.mask | self.MODS[name] if down else self.mask & ~self.MODS[name]
-            self.send(self.kb, 2, struct.pack("<IIII", self.mask, 0, 0, 0))
+            self.send(self.kb, 2, struct.pack("<IIII", self.mask, 0, 0, self.group))
         self.sync()
 
     def press(self, combo: str) -> None:

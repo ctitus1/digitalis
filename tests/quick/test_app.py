@@ -42,6 +42,32 @@ def test_a_panel_the_pointer_opened_goes_with_it() -> None:
     assert spin(gone)
 
 
+def test_only_the_pointer_moves_itself_off_the_card() -> None:
+    """A list that gets shorter under a pointer at rest, or an arrow key, leaves the panel open."""
+    app.hover = None
+    app.open("power", pinned=False)
+    assert spin(up)
+    x, y, w, h = app.card_rect()
+    place, real = (x + w / 2, y + h - 10.0), app.card_rect
+    app.pointer_at(*place)
+    app.card_rect = lambda: (x, y, w, h // 2)
+    try:
+        app.pointer_at(*place)                       # GTK says it again after each new layout
+        assert app.on_card and not app.grace
+        app.pointer_at(place[0] + 1, place[1])
+        assert spin(gone)
+    finally:
+        app.card_rect = real
+    app.open("power")
+    assert spin(up)
+    app.pointer_at(*place)
+    app.on_key(None, q.Gdk.KEY_Right, 0, q.Gdk.ModifierType(0))
+    app.pointer_at(-5.0, 900.0)
+    assert app.shown and not app.met and not app.grace
+    app.close()
+    assert spin(gone)
+
+
 def test_no_attribute_hides_a_method() -> None:
     import ast
     for f in (WIDGETS / "quick/panels").glob("*.py"):

@@ -18,6 +18,12 @@
 // Music: the bass raises the feed, and a kick drops seeds.
 
 #ifdef FRAGMENT
+// How fertile the picture's lightness makes a place. It is measured against the picture's own mean,
+// the last mip: on a fixed scale a dim photo grew a few lonely spots, and a snowfield one solid mat.
+float fertile(float a) {
+    float mean = clamp(srcLod(vec2(0.5), 16.0).a, 0.2, 0.7);
+    return smoothstep(mean * 0.45, mean * 1.5, a);
+}
 vec4 rdStep(sampler2D st) {
     vec2 px = 1.0 / uRes;
     vec2 uv = gl_FragCoord.xy * px;
@@ -29,13 +35,14 @@ vec4 rdStep(sampler2D st) {
     lap += 0.05 * (texture(st, uv + px).rg + texture(st, uv - px).rg
                    + texture(st, uv + vec2(px.x, -px.y)).rg + texture(st, uv + vec2(-px.x, px.y)).rg);
     float U = 1.0 - c.r, V = c.g;
-    float l = smoothstep(0.1, 0.6, src(uv).a);
+    float l = fertile(src(uv).a);
     float grow = clamp(0.25 + 0.75 * uP_growth + 0.5 * musicLevel(0.0, uP_react, 0.0) + 0.06 * sin(uTime * 0.37), 0.0, 1.2);
     // (feed, kill): from spots that divide slowly (0.037, 0.0625) to mazes that fill a space in a
     // second (0.027, 0.055). Nothing lives at the dark end.
     float F = mix(0.008, mix(0.037, 0.027, grow), l);
     float K = mix(0.074, mix(0.0625, 0.055, grow), l);
-    float D = mix(1.0, 0.55, uP_detail);
+    // Below about 0.7 a branch is only four texels wide, and the culture grows square.
+    float D = mix(1.0, 0.72, uP_detail);
     float uvv = U * V * V;
     // Two time units a step, so that the culture keeps up with a clip. At three its fronts grow
     // square.
@@ -46,15 +53,18 @@ vec4 rdStep(sampler2D st) {
     // a shape has just arrived, a few elsewhere, and many on a kick.
     vec2 cell = floor(gl_FragCoord.xy / 5.0);
     float fresh = 1.0 - c.b;                                 // (.b marks a state written before)
-    float edge = smoothstep(0.04, 0.2, abs(l - smoothstep(0.1, 0.6, srcLod(uv, 3.0).a)));
-    float rate = 0.0015 + 0.012 * edge + 0.03 * musicKick(uP_react);
+    float edge = smoothstep(0.04, 0.2, abs(l - fertile(srcLod(uv, 3.0).a)));
+    // In silence only where the ground around can feed them: on dim or finely textured ground one
+    // would pop up, live for half a second and leave a hole for the next.
+    float feeds = smoothstep(0.55, 0.75, fertile(srcLod(uv, 3.0).a));
+    float rate = (0.0015 + 0.012 * edge) * feeds + 0.03 * musicKick(uP_react);
     float round_ = 1.0 - smoothstep(1.2, 2.4, length(gl_FragCoord.xy - (cell + 0.5) * 5.0));
     float seed = step(1.0 - rate, h21(cell + floor(uTime * 20.0) * 7.13)) * step(0.25, l) * step(V, 0.1) * round_;
     V = max(V, 0.5 * seed);
     U = min(U, 1.0 - 0.5 * seed);
     // A new texture starts with blobs of the culture's size all over the fertile parts, so that its
     // first frame is already the picture.
-    float start = fresh * smoothstep(0.6, 0.7, vnoise(gl_FragCoord.xy * 0.24)) * step(0.25, l);
+    float start = fresh * smoothstep(0.52, 0.62, vnoise(gl_FragCoord.xy * 0.24)) * step(0.25, l) * feeds;
     V = max(V, 0.35 * start);
     U = min(U, 1.0 - 0.6 * start);
     return vec4(1.0 - clamp(U, 0.0, 1.0), clamp(V, 0.0, 1.0), 1.0, 1.0);
@@ -88,7 +98,8 @@ void main() {
     float body = smoothstep(0.1, 0.22, v);
     // Lit from the upper left, like the theme's panels.
     float lit = clamp(0.5 + dot(g, vec2(-1.0, 1.0)) * 7.0, 0.0, 1.0);
-    vec3 ground = mix(uBg, uBg2, vUV.y * 0.6) + (uN4 - uBg) * l * 0.55;
+    // The picture itself, dim in graphite: without it nobody can tell what the culture grows on.
+    vec3 ground = mix(uBg, uBg2, vUV.y * 0.6) + (uN7 - uBg) * l * 0.8;
     vec3 col = mix(ground, accentRamp(0.22 + 0.5 * lit + 0.25 * v), body);
     col = mix(col, uHead, body * smoothstep(0.72, 1.0, lit) * 0.7);
     col *= 1.0 - 0.3 * smoothstep(0.04, 0.1, v) * (1.0 - body);        // a shadow round each body

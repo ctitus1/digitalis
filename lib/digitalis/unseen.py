@@ -21,6 +21,7 @@ from common import hypr, x11            # base puts widgets/ on sys.path
 # that its window is out of view, so Steam goes on drawing it.
 CLASSES = {"steam"}
 SETTLE = 1.5
+AGAIN, AGAIN_MOST = 0.3, 5.0     # after a look that got no answer: twice as long each time
 EVENTS = {b"workspacev2", b"focusedmonv2", b"activespecialv2", b"activewindowv2", b"movewindowv2", b"fullscreen",
           b"openwindow", b"closewindow", b"monitoraddedv2", b"monitorremoved", b"togglegroup", b"changefloatingmode"}
 
@@ -40,6 +41,7 @@ class Unseen:
     def __init__(self) -> None:
         self.told: dict[str, set[int]] = {}      # Hyprland's address of a hidden window: its X11 windows
         self.timer: threading.Timer | None = None
+        self.again = AGAIN                       # the wait after the next look without an answer
         self.lock = threading.Lock()
         self.there = True                        # a window of CLASSES may be open: look at every event
         self.fresh = True                        # an earlier watch may have left windows hidden
@@ -47,14 +49,27 @@ class Unseen:
     def run(self) -> None:
         """Follow Hyprland's events. This is the thread's whole work, until Hyprland ends."""
         self.hide()
-        hypr.follow(self.heard, self.look, "unseen")
+        hypr.follow(self.heard, self.see, "unseen")
 
     def heard(self, line: bytes) -> None:
         event, _, data = line.partition(b">>")
         if event == b"openwindow" and data.split(b",", 3)[2:3] in [[c.encode()] for c in CLASSES]:
             self.there = True
         if self.there and event in EVENTS:
-            self.look()
+            self.see()
+
+    def see(self, hide: bool = False) -> None:
+        """Look, and again if there was no answer: a window that has come back would stay frozen."""
+        try:
+            self.look(hide)
+            self.again = AGAIN
+        except (OSError, ValueError, KeyError) as e:
+            if isinstance(e, OSError) and hypr.gone():
+                return
+            if self.again == AGAIN:
+                say(f"unseen windows: {type(e).__name__}: {e}")
+            wait, self.again = self.again, min(2 * self.again, AGAIN_MOST)
+            self.later(wait, self.see)
 
     def look(self, hide: bool = False) -> None:
         with self.lock:
@@ -86,18 +101,15 @@ class Unseen:
                 return
         self.later()
 
-    def later(self) -> None:
+    def later(self, seconds: float | None = None, then=None) -> None:
         if self.timer:
             self.timer.cancel()
-        self.timer = threading.Timer(SETTLE, self.hide)
+        self.timer = threading.Timer(SETTLE if seconds is None else seconds, then or self.hide)
         self.timer.daemon = True
         self.timer.start()
 
     def hide(self) -> None:
-        try:
-            self.look(hide=True)
-        except (OSError, ValueError, KeyError) as e:
-            say(f"unseen windows: {type(e).__name__}: {e}")
+        self.see(hide=True)
 
     def stop(self) -> None:
         """Show all of them as visible again, because nothing will do it later."""

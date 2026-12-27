@@ -62,4 +62,4 @@ if [ "$as_root" = --undo-as-root ]; then
     exit 0
 fi
 sleep 1
-python3 "$(dirname "$self")/../widgets/kbd/kbd.py" probe
+/usr/bin/python3 "$(dirname "$self")/../widgets/kbd/kbd.py" probe

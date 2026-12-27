@@ -88,6 +88,9 @@ def test_clean_and_uniforms() -> None:
     assert c == {"density": 1.0, "steps": 6, "ink": "fg", "edges": False}
     c = lookmeta.clean(m, {"density": float("nan"), "ink": "purple"})
     assert c["density"] == 0.6 and c["ink"] == "accent"
+    for odd in (float("nan"), float("inf"), float("-inf"), 10 ** 400):      # what Python's JSON reads
+        c = lookmeta.clean(m, {"density": odd, "steps": odd, "ink": odd})
+        assert 0 <= c["density"] <= 1 and c["ink"] == "accent", (odd, c)
     u = lookmeta.uniforms(m, {"ink": "fg", "edges": True})
     assert u == {"uP_density": 0.6, "uP_steps": 8.0, "uP_ink": 1.0, "uP_edges": 1.0}
     assert lookmeta.react(m, {}) == 0.0

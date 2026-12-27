@@ -119,6 +119,16 @@ float rampGlyph(float b, float pick) {
 }
 vec2 cellSize() { float c = 22.0 * uPx; return vec2(c * 0.62, c); }      // the rain's grid, px
 
+// ── round points that move
+// GL draws a point on the pixels whose centres it covers. One of a pixel or two then hops from
+// pixel to pixel instead of gliding, and a cloud of them boils. These give it an edge that is at
+// least a pixel wide, over as much light. x: the radius, y: the edge's width, in px.
+vec2 roundPoint(float size) { return vec2(0.5 * sqrt(max(0.725 * size * size - 0.333, 0.16)), max(0.75, 0.165 * size)); }
+float pointSize(vec2 d) { return 2.0 * d.x + d.y; }                     // for gl_PointSize
+#ifdef FRAGMENT
+float pointCover(vec2 d) { return clamp((d.x - length(gl_PointCoord - 0.5) * pointSize(d)) / d.y + 0.5, 0.0, 1.0); }
+#endif
+
 // ── meshes: a normal packed octahedrally into two signed shorts (the .dgmesh's nrm chunks)
 vec3 octDecode(vec2 e) {
     vec3 v = vec3(e, 1.0 - abs(e.x) - abs(e.y));
@@ -205,10 +215,9 @@ float musicKickId() { return fract(dot(uKickAmp, vec4(12.9898, 78.233, 37.719, 4
 // times as fast while the band at x (0 bass .. 1 treble) is loud. uTime times a rate would jump
 // whenever the music changes. This never does, because the wall integrates it (uRF). Give a whole
 // stream or column one x, or neighbours drift apart.
-float musicClock(float x, float react) {
-    int i = int(clamp(floor(x * 20.0), 0.0, 19.0));
-    return mix(uTime, uRF[i] * (1.0 / 7.65), clamp(react, 0.0, 1.0));
-}
+// For a clock times a setting, read uRB_NAME[clockBand(x)] instead (uniforms.glsl).
+int clockBand(float x) { return int(clamp(floor(x * 20.0), 0.0, 19.0)); }
+float musicClock(float x, float react) { return mix(uTime, uRF[clockBand(x)] * (1.0 / 7.65), clamp(react, 0.0, 1.0)); }
 
 // ── the end of every look
 // The panel's frame, the layers over it, the scenes' vignette, the screen's dim, and a step of

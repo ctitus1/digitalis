@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """digitalis: the command of the Digitalis desktop.
 
 The code is the package lib/digitalis, and `digitalis help` (lib/digitalis/commands.py) lists the

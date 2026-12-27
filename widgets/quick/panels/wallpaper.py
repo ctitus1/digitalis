@@ -41,7 +41,9 @@ WALL_LOOKS = {"feed": ("grade", "glyph", "scan", "dither", "detect"), "mesh": ("
 WALL_EMPTY = {"feed": ("clips", "No videos yet", "No video is ready yet"),
               "mesh": ("models", "No models yet", "No model is ready yet"),
               "reel": ("reels", "No playlists yet", "")}
-STILL = (128, 80)                             # with its 1 px edge, a quarter of the panel's width, 16:10
+ACROSS = 5                                    # scenes in a row
+STILL = (102, 64)                             # with its 1 px edge, a fifth of the panel's width, 16:10
+CHIPS = 8                                     # videos, models or playlists, with + ADD: two rows
 STILLS = REPO / "widgets" / "wall" / "stills"
 
 
@@ -93,11 +95,7 @@ class Lit(Held):
 
 
 class SceneTiles(Gtk.Grid, Lit):
-    """The scenes, four in a row, each a picture in the accent with its variant's name below.
-    Two scenes with the same variant have their family's name too.
-
-    A screen reader says "LiDAR · City", not only "CITY". Without its picture, a tile has the name.
-    """
+    """The scenes, each a picture in the accent with its name below, as in the menu and the manager."""
 
     def __init__(self, pick):
         super().__init__(column_spacing=6, row_spacing=8, column_homogeneous=True)
@@ -114,15 +112,17 @@ class SceneTiles(Gtk.Grid, Lit):
         for b in self.chips.values():
             self.remove(b)
         pick, scenes = self.pick, [*labels.SCENES, *((sid, "", name) for sid, name, _t in own)]
-        names = [v for _s, _f, v in scenes]
         for i, (sid, family, variant) in enumerate(scenes):
             tile = box(True, 3)
             tile.append(Still(*STILL))
-            tile.append(lbl((variant if names.count(variant) == 1 else f"{family} {variant}").upper(), "name", 0.5))
+            name = f"{family}{SEP}{variant}" if family else variant
+            word = lbl(name, "name", 0.5, ellipsize=True)
+            word.set_max_width_chars(1)                  # one's own can have a long name: the grid gives the width
+            tile.append(word)
             b = press(tile, lambda s=sid: pick(s), "quick-scene")
-            name_it(b, f"{family}{SEP}{variant}" if family else variant)
+            name_it(b, name)
             self.chips[sid] = b
-            self.attach(b, i % 4, i // 4, 1, 1)
+            self.attach(b, i % ACROSS, i // ACROSS, 1, 1)
 
     def load(self) -> None:
         """Read the pictures once, as DISPLAY first opens, on a thread. Takes about 60 ms."""
@@ -152,10 +152,10 @@ class SceneTiles(Gtk.Grid, Lit):
 
 
 class WallChips(Gtk.FlowBox, Lit):
-    """Videos, models and playlists as chips, three in a row."""
+    """Videos, models and playlists as chips, four in a row."""
 
     def __init__(self):
-        super().__init__(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3, min_children_per_line=3,
+        super().__init__(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4, min_children_per_line=4,
                          column_spacing=6, row_spacing=6, homogeneous=True)
         self.add_css_class("quick-saved")
         self.sig = None
@@ -171,8 +171,8 @@ class WallChips(Gtk.FlowBox, Lit):
         self.chips = {}
         for key, name, action in rows:
             chip = box(cls="quick-chip")
-            tag = lbl("", "name", 0.0, ellipsize=True)
-            tag.set_max_width_chars(1)                   # the FlowBox gives each a third of the row
+            tag = lbl("", "name" if key.startswith("+") else "name own", 0.0, ellipsize=True)
+            tag.set_max_width_chars(1)                   # the FlowBox gives each a quarter of the row
             tag.set_ellipsize(Pango.EllipsizeMode.MIDDLE)    # the end of a name tells versions apart
             tag.set_text(name)
             b = press(tag, action, "quick-chip-pick")
@@ -217,10 +217,16 @@ class WallPicker:
         for w in (prev, self.reel_name, self.reel_pos, nxt):
             self.reel_line.append(w)
         self.browse: str | None = None       # a chosen kind that has nothing to show yet
+        self.order: dict[str, list[str]] = {}        # kind -> its chips since the panel opened
         self.parts = [section("WALLPAPER", self.manage), self.kind, self.scenes, self.chips, self.empty, self.look_head,
                       self.look_box, self.rig_head, self.rig, self.reel_line]
         self.unread = False                  # the library couldn't be read
         self.lib_key, self.lib = None, {"clips": {}, "models": {}, "reels": {}}
+
+    def closed(self) -> None:
+        """Forget what was only for this open: the next one shows what plays, the latest first."""
+        self.browse = None
+        self.order.clear()
 
     def library(self) -> dict:
         """Return the library's index and playlists, read again only after a change."""
@@ -268,17 +274,20 @@ class WallPicker:
             self.show(state())
 
     def chip_rows(self, view: str, lib: dict, cur: dict) -> list:
-        L = wall_library()
+        table, key, tab = {"feed": ("clips", "clip", "feeds"), "mesh": ("models", "model", "meshes"), "reel": ("reels", "name", "reels")}[view]
+        have = lib.get(table, {})
+        can = list(have) if view == "reel" else wall_library().recent(lib, table, len(have))
+        # In the order of the open: a chip that has just been clicked mustn't run to the front.
+        ids = [i for i in self.order.get(view, ()) if i in can]
+        ids = [*ids, *(i for i in can if i not in ids)][:CHIPS - 1]
+        now = cur.get(key) if cur.get("kind") == view else None
+        if now in have and now not in ids:           # what plays is always shown
+            ids = [now, *ids[:CHIPS - 2]]
+        self.order[view] = ids
+        rows = [(i, have[i].get("name") or i, lambda i=i: self.pick(view, i, "wall", view, i)) for i in ids]
         if view == "reel":
-            rows = [(rid, r.get("name") or rid, lambda r=rid: self.pick("reel", r, "wall", "reel", r))
-                    for rid, r in list(lib.get("reels", {}).items())[:8]]
-            return rows + [("+new", "+ NEW", lambda: self.open_manager("reels"))]
-        table, key = ("clips", "clip") if view == "feed" else ("models", "model")
-        ids = L.recent(lib, table, 6 if view == "feed" else 5)
-        if cur.get("kind") == view and cur.get(key) in lib[table] and cur.get(key) not in ids:
-            ids = [cur[key], *ids[:-1]] if len(ids) >= (6 if view == "feed" else 5) else [cur[key], *ids]
-        rows = [(i, lib[table][i].get("name") or i, lambda i=i: self.pick(view, i, "wall", view, i)) for i in ids]
-        return rows + [("+add", "+ ADD", lambda: self.open_manager("feeds" if view == "feed" else "meshes", "--add"))]
+            return rows + [("+new", "+ NEW", lambda: self.open_manager(tab))]
+        return rows + [("+add", "+ ADD", lambda: self.open_manager(tab, "--add"))]
 
     def pick(self, kind: str, key: str, *cmd: str) -> None:
         self.browse = None
@@ -323,7 +332,7 @@ class WallPicker:
             empty = (empty + "\n" if empty else "") + (f"Importing {busy[0]}…" if len(busy) == 1 else f"Importing {len(busy)} files…")
         self.empty.set_text(empty)
         self.empty.set_visible(bool(empty))
-        media = on and view == playing and view in ("feed", "mesh")
+        media = on and view == playing and view in ("feed", "mesh") and key in lib.get(WALL_EMPTY[view][0], {})
         self.show_looks(view if media else None, cur)
         self.rig_head.set_visible(media and view == "mesh")
         self.rig.set_visible(media and view == "mesh")

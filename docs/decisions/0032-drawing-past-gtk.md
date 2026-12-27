@@ -47,4 +47,4 @@ Measured live, before and after:
 - The rows of the window's buffer run the other way from a texture's, so effects that take derivatives differ by a shade: 0.75 % of Clay's pixels.
 - With a variable refresh rate, without presentation times, or at a rate that isn't near a multiple of the frame rate (60 on 144 Hz), the beat is the plain clock's.
 - Hyprland 0.53 sometimes reports a presentation time that is whole seconds off. `Pace.saw()` takes them out.
-- `tests/wall/test_pace.py` holds the beat. No test covers the drawing into the window; it was checked live and in a nested Hyprland.
+- `tests/wall/test_pace.py` holds the beat. `tests/session/test_wallpaper.py` draws into a real window in a nested Hyprland and looks at a playlist's transition. The frame rate there was checked live.

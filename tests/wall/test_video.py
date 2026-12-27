@@ -523,6 +523,16 @@ def gst_part(video, clip: Path) -> None:
     src.request(1, (W, H), 30.0)
     st2, _slot, _k, t = src.current()
     assert st2 is not st and src.backend == "gst-va", src.backend
+    # killed before its first frame, as when memory runs out: the clip isn't left without zero copy
+    src.fails = []
+    for want in ("gst-va", "ffmpeg"):                                # at the second time in 30 s it is
+        src._drop()
+        src.stream = src._start(src.clock, (W, H), 30.0)
+        src.stream.dead = "decoder exited (137)"
+        with src.stream.cond:
+            src.stream.made = 0
+        src._check()
+        assert src.backend.startswith(want) and not src.error, (want, src.backend, src.error)
     src.close()
     print("ok gst-va helper death: restarted")
     # 3. a helper that can't start (the wrong decoder for the clip): ffmpeg plays it, said once

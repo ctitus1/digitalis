@@ -8,6 +8,17 @@ follow too.
 `Super+Enter` opens Ghostty, `Super+Shift+Enter` kitty, and Terminator is in the launcher. `` Super+` `` drops a terminal over any workspace, and what
 runs in it goes on when you put it away.
 
+### Have kitty in its place
+
+Put this line in `~/.config/environment.d/terminal.conf`, a new file, then log out and in:
+
+```ini
+DIGITALIS_TERMINAL=kitty
+```
+
+`Super+Enter`, the drop-down, btop and what the menus open are kitty then. Only Ghostty and kitty take the options that Digitalis passes. For another
+terminal, [change the shortcut](shortcuts-and-input.md#change-a-shortcut).
+
 ### Which Ghostty version
 
 The installer takes whichever version Ubuntu has (`ghostty --version`). At a scale such as 1.25, 1.4 or later is better: 1.3 draws at double size and
@@ -62,7 +73,7 @@ Ghostty and kitty, are under `[term]` in `palette/spec.toml`.
 ## Cursor smear
 
 In Ghostty, a cursor that jumps far leaves a trail in the accent, gone after 160 ms. It runs only while you're plugged in, and not in performance
-mode, because the effect has the window in front redraw even at rest. `templates/ghostty-pace.css` limits how often. kitty has a trail of its own, in
+mode or on graphics without a driver, because the effect has the window in front redraw even at rest. `templates/ghostty-pace.css` limits how often. kitty has a trail of its own, in
 the same colour.
 
 <details>

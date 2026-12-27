@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import json
+import math
 import os
 import re
 import signal
@@ -29,7 +30,8 @@ DRIFT_GTK = 15
 # IRIDIUM's cursor has the same greys at every hue, because a recoloured cursor theme takes 11 MB.
 DRIFT_CURSOR = ("#2c2b2b", "#d8d6d4", "#6a6867", "#f2f0ee")
 _cursor = None
-CURSOR_SIZE = 24                                # keep in step with XCURSOR_SIZE in templates/hypr-env.conf
+CURSOR_SIZE = 24                                # GNOME's default for cursor-size
+CURSOR_SIZES = (16, 96)                         # the range taken from there, and Bibata's pictures
 
 
 def cursor_tool():
@@ -42,6 +44,58 @@ def cursor_tool():
     return _cursor
 
 
+def cursor_size(now: dict | None = None) -> int:
+    """Return the pointer's size in pixels at scale 1: GNOME's setting cursor-size, as GTK apps have it. Takes 2 ms.
+
+    `now` is an answer of interface_now, for a caller that has asked already.
+    """
+    try:
+        return max(CURSOR_SIZES[0], min(CURSOR_SIZES[1], int((interface_now(("cursor-size",)) if now is None else now).get("cursor-size", ""))))
+    except ValueError:
+        return CURSOR_SIZE
+
+
+def cursor_scale(outs: list[dict] | None = None) -> int:
+    """Return how many pixels of a picture Hyprland takes for one of the pointer's size: the largest scale, rounded up.
+
+    So a size above 96 divided by this is drawn no larger. `outs` is an answer of `hyprctl monitors`.
+    """
+    outs = hypr_json("monitors") if outs is None else outs
+    return max((math.ceil(o.get("scale") or 1) for o in outs or () if not o.get("disabled")), default=1)
+
+
+def cursor_large(outs: list[dict] | None = None, size: int = 0) -> bool:
+    """Return whether a pointer of this size, or of the present one, needs a theme with the large pictures."""
+    cur, shown = cursor_tool(), cursor_shown()[0]
+    if outs is None and not (outs := hypr_json("monitors")) and shown and not size:        # no answer: as it is
+        return shown.endswith(cur.LARGE)
+    return (size or cursor_size()) * cursor_scale(outs or []) > max(cur.SIZES)
+
+
+def cursor_follow(outs: list[dict]) -> None:
+    """After a change of the screens, have the pointer made with the large pictures, or without, if that has changed."""
+    shown = cursor_shown()[0]
+    if outs and shown and cursor_large(outs) != shown.endswith(cursor_tool().LARGE):
+        spawn(sys.executable, SELF, "cursor", log=RUN / "cursor.log")
+
+
+def make_cursor(size: int) -> None:
+    """Build the theme that a pointer of this size needs, and link it. Takes up to 0.6 s.
+
+    Before GNOME's setting changes: GTK 3 programs load the theme then, and not again.
+    """
+    with contextlib.suppress(Exception):             # without it, the old one stays
+        cur, large = cursor_tool(), cursor_large(size=size)
+        if cur.available() and cur.built(name := cur.build(*cursor_colours(load_palette()["mode"][load_state()["mode"]]), large)):
+            link_cursor(name, large)
+
+
+def link_cursor(name: str, large: bool) -> None:
+    """Have programs that start from now on take this theme, and prune the others but those of the built-in modes."""
+    cur, modes = cursor_tool(), load_palette()["mode"]
+    cur.link_current(name, pinned={cur.theme_name(*cursor_colours(modes[b]), large) for b in BUILTIN_MODES if b in modes})
+
+
 def cursor_colours(m: dict) -> tuple[str, str, str, str]:
     """Return four colours: body, edge, and the darkest and lightest shade of the spinner."""
     if m.get("drift"):
@@ -49,29 +103,31 @@ def cursor_colours(m: dict) -> tuple[str, str, str, str]:
     return m["n4"], m["primary"], m["a7"], m["a11"]
 
 
-def apply_cursor(m: dict) -> None:
+def apply_cursor(m: dict, large: bool | None = None) -> None:
     """Show the mode's cursor. If it isn't built yet, build it in the background and show it then.
 
-    A build takes about 0.3 s. On any failure the cursor stays as it is.
+    A build takes about 0.3 s, and twice that with the `large` pictures. Without a word on these, the
+    cursor that is shown decides, so that a mode switch doesn't wait for Hyprland. On any failure the cursor stays as it is.
     """
     try:
         cur = cursor_tool()
         if not cur.available():
             return
-        cols = cursor_colours(m)
-        name = cur.theme_name(*cols)
+        cols, shown = cursor_colours(m), cursor_shown()[0]
+        if large is None:
+            large = shown.endswith(cur.LARGE) if shown else cursor_large()
+        name = cur.theme_name(*cols, large)
         if not cur.built(name):
             spawn(sys.executable, SELF, "cursor", "--build", *cols, log=RUN / "cursor.log")
             return
-        modes = load_palette()["mode"]          # their themes are never pruned
-        cur.link_current(name, pinned={cur.theme_name(*cursor_colours(modes[b])) for b in BUILTIN_MODES if b in modes})
+        link_cursor(name, large)
     except Exception:  # noqa: BLE001 (a cursor is never worth a failed mode switch)
         return
     # Hyprland takes about 7 ms to load the theme, so the switch doesn't wait for it. Never send one
     # that is already shown, as in IRIDIUM: it warps the pointer (recursor), and the app under it
     # gets a leave and an enter event.
-    if in_hyprland() and not cursor_shown(name):
-        threading.Thread(target=show_cursor, args=(name,)).start()
+    if in_hyprland() and cursor_shown() != (name, size := cursor_size()):
+        threading.Thread(target=show_cursor, args=(name, size)).start()
     if have("gsettings"):
         # GTK apps get one stable name, a link to the current theme, and it is set once. With a new
         # name, every GTK app loads its cursors again, and GTK 3 goes on using those of the theme it
@@ -83,17 +139,19 @@ def apply_cursor(m: dict) -> None:
 
 
 CURSOR_STOCK = ("Adwaita", "Yaru", "default", "Bibata-Modern-Classic")      # the last is what install/link.sh sets without a built one
-CURSOR_SHOWN = RUN / "cursor.shown"          # the theme this Hyprland was last given (show_cursor)
+CURSOR_SHOWN = RUN / "cursor.shown"          # what show_cursor last gave this Hyprland
 
 
-def cursor_shown(name: str) -> bool:
+def cursor_shown() -> tuple[str, int]:
+    """Return the theme and the size that this Hyprland was last given, or ("", 0)."""
     try:
-        return CURSOR_SHOWN.read_text() == f"{os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')} {name}"
-    except OSError:
-        return False
+        sig, name, size = CURSOR_SHOWN.read_text().split(" ")
+        return (name, int(size)) if sig == os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "") else ("", 0)
+    except (OSError, ValueError):
+        return "", 0
 
 
-def show_cursor(name: str) -> None:
+def show_cursor(name: str, size: int) -> None:
     """Give Hyprland the cursor theme, then have the pointer drawn again.
 
     Hyprland loads it in about 7 ms on the thread that draws. It gets only the part that it needs
@@ -105,9 +163,9 @@ def show_cursor(name: str) -> None:
     try:
         cur = cursor_tool()
         given = cur.for_hyprland(name) if cur.built(name) else name      # the slider's own is small already
-        if "ok" not in hypr_ipc(f"setcursor {given} {CURSOR_SIZE}"):
+        if "ok" not in hypr_ipc(f"setcursor {given} {size}", timeout=10):
             return
-        write_atomic(CURSOR_SHOWN, f"{os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')} {name}")
+        write_atomic(CURSOR_SHOWN, f"{os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', '')} {name} {size}")
         if not tell("quick", signal.SIGUSR1):
             from common import recursor
             recursor.kick()
@@ -124,10 +182,10 @@ def apply_cursor_live(m: dict) -> None:
         cur = cursor_tool()
         if not cur.available() or not in_hyprland():
             return
-        name = cur.build_live(*cursor_colours(m))
+        name = cur.build_live(*cursor_colours(m), cursor_shown()[0].endswith(cur.LARGE))
     except Exception:  # noqa: BLE001
         return
-    show_cursor(name)
+    show_cursor(name, cursor_shown()[1] or cursor_size())
 
 
 def apply_font_rendering() -> None:
@@ -244,7 +302,7 @@ def apply_x_resources() -> None:
     """
     if not in_hyprland() or not have("xrdb") or not os.environ.get("DISPLAY"):
         return
-    lines = [f"Xcursor.theme: {cursor_theme_name()}", f"Xcursor.size: {CURSOR_SIZE}"]
+    lines = [f"Xcursor.theme: {cursor_theme_name()}", f"Xcursor.size: {cursor_size()}"]
     zero = hypr_json("getoption xwayland:force_zero_scaling") or {}
     mons = hypr_json("monitors") or []
     if zero.get("int") and mons:
@@ -563,18 +621,32 @@ def apply_btop() -> None:
         pass
 
 
-def apply_editor_scheme() -> None:
-    """Select the rendered colour scheme in Text Editor and gedit, if they still have a stock one.
+EDITOR_SCHEME = "digitalis"
 
-    Its name is the same in every mode (templates/sourceview.xml).
+
+def editor_scheme(mode: str) -> str:
+    """Return the ID of a mode's colour scheme for editors (templates/sourceview.xml).
+
+    Only a built-in mode has its own. An editor reads the schemes once, so one saved while it runs
+    would be unknown to it, and it would fall back to GNOME's colours.
+    """
+    return f"digitalis-{mode}" if mode in BUILTIN_MODES and mode != DRIFT_MODE else EDITOR_SCHEME
+
+
+def apply_editor_scheme(mode: str) -> None:
+    """Select a mode's colour scheme in Text Editor and gedit, unless the user has picked another.
+
+    A running one follows to a built-in mode. For any other it shows the colours of its start.
     """
     if not have("gsettings"):
         return
+    want = editor_scheme(mode)
     for schema, key, stock in (("org.gnome.TextEditor", "style-scheme", ("Adwaita", "Yaru", "Yaru-dark")),
                                ("org.gnome.gedit.preferences.editor", "scheme", ("tango", "Yaru", "Yaru-dark"))):
         r = sh("gsettings", "get", schema, key, capture=True)       # fails if the editor isn't installed
-        if r and r.returncode == 0 and r.stdout.strip().strip("'") in stock:
-            spawn("gsettings", "set", schema, key, "digitalis")
+        now = r.stdout.strip().strip("'") if r and r.returncode == 0 else ""
+        if now != want and (now in stock or now == EDITOR_SCHEME or now.startswith(EDITOR_SCHEME + "-")):
+            sh("gsettings", "set", schema, key, want)
 
 
 def apply_looks(mode: str, m: dict) -> None:
@@ -598,7 +670,7 @@ def write_looks(mode: str, m: dict) -> None:
     with contextlib.suppress(Exception):             # without the pointer, the old one stays
         cur = cursor_tool()
         if cur.available():
-            name = cur.build(*cursor_colours(m))
+            name = cur.build(*cursor_colours(m), cursor_large())
             if cur.built(name):
                 cur.link_current(name)
 
@@ -615,7 +687,7 @@ def cmd_apply(args: list[str]) -> None:
     m = load_palette(sure=True)["mode"][mode]
     icon_theme(m, build=True)
     apply_looks(mode, m)
-    apply_editor_scheme()
+    apply_editor_scheme(mode)
     with contextlib.suppress(OSError):
         if claude_present():
             claude_hook(True)            # updates the script's path if the repository has moved
@@ -636,17 +708,22 @@ def cmd_cursor(args: list[str]) -> None:
     else:
         usage("cursor")
     if args[:1] == ["status"]:
-        name = cur.theme_name(*cols)
+        name = cur.theme_name(*cols, cursor_large())
         print(f"{name}  {'built' if cur.built(name) else 'not built'}  body {cols[0]} edge {cols[1]}"
               f"  source {'ok' if cur.available() else 'missing: ' + str(cur.SRC)}")
         return
     if not cur.available():
         raise Fail(f"The theme the pointer is made from isn't installed.\n  sudo apt install bibata-cursor-theme\n  Digitalis looks in {cur.SRC}")
-    name = cur.build(*cols)
+    name = cur.build(*cols, large := cursor_large())
     if not cur.built(name):
         raise Fail("The pointer for this mode wasn't built.\n  digitalis cursor status shows what it's made from.")
     now = load_palette(sure=True)["mode"][load_state(sure=True)["mode"]]
     # If the mode changed during the build, that switch applies its own cursor.
     if cursor_colours(now) == cols:
-        apply_cursor(now)
+        apply_cursor(now, large)
+        if in_hyprland():
+            # For programs started from now on. The next render writes the same into env.conf.
+            with contextlib.suppress(OSError):
+                hypr_ipc("[[BATCH]]" + " ; ".join(f"keyword env {k},{cursor_size()}" for k in ("XCURSOR_SIZE", "HYPRCURSOR_SIZE")), timeout=10)
+            apply_x_resources()
     print(name)

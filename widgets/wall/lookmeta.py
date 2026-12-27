@@ -678,7 +678,7 @@ def clean(look: LookMeta, given: dict | None) -> dict:
     for p in look.params:
         v = given.get(p.name, p.default)
         if p.kind == "enum":
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= int(v) < len(p.choices):
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < len(p.choices):      # (JSON may hold NaN and Infinity)
                 v = p.choices[int(v)]
             out[p.name] = v if v in p.choices else p.default
         elif p.kind == "bool":
@@ -688,7 +688,7 @@ def clean(look: LookMeta, given: dict | None) -> dict:
         else:
             try:
                 x = float(v)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 x = float(p.default)
             if x != x:
                 x = float(p.default)

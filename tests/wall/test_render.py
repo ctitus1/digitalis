@@ -109,9 +109,12 @@ def transitions() -> None:
     for kind in ("fade", "slant", "glitch"):
         GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, screen.fbo)
         GL.glViewport(0, 0, w, h)
-        GL.glClearColor(0.9, 0.2, 0.1, 1.0)             # the outgoing picture
-        GL.glClear(GL.GL_COLOR_BUFFER_BIT)
-        tg.keep(w, h)
+
+        def outgoing() -> None:
+            GL.glClearColor(0.9, 0.2, 0.1, 1.0)
+            GL.glClear(GL.GL_COLOR_BUFFER_BIT)
+        tg.keep(w, h, False, outgoing)
+        GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, screen.fbo)
         back = tg.begin(w, h)
         GL.glClearColor(0.1, 0.2, 0.9, 1.0)             # the incoming one
         GL.glClear(GL.GL_COLOR_BUFFER_BIT)

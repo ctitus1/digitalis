@@ -15,8 +15,12 @@ from .base import CURRENT, RUN
 from .palette import PALETTE, load_palette
 
 
-def wb_label(text: str) -> str:
-    """Return Pango markup for a dim label in small capitals.
+def wb_label(text: str, dim: bool = False) -> str:
+    """Return Pango markup for a label in small capitals, a step quieter than its value.
+
+    With `dim`, the whole reading is dim already, for off or idle, and the label takes that colour as
+    it is. A second step down can't be read. The size is in px, because the values' is: in points it
+    would grow with GNOME's text size, and alone.
 
     Alpha dims it, so the bar needs no reload on a mode switch, which would rebuild the bar and
     could change its height. The comma after the family is needed: without it, Pango reads "Barlow
@@ -34,10 +38,11 @@ def wb_label(text: str) -> str:
         _, disp, track = _WB_FONTS
     except Exception:
         disp, track = "sans", 800
-    return f"<span font_desc='{disp}, SemiBold 9.5' letter_spacing='{track}' alpha='78%'>{text}</span>"
+    return f"<span font_desc='{disp}, SemiBold 12.667px' letter_spacing='{track}'{'' if dim else ALPHA}>{text}</span>"
 
 
 _WB_FONTS = None
+ALPHA = " alpha='78%'"
 
 
 def bar_gone() -> bool:

@@ -17,10 +17,6 @@ src = "hyprland-colors.conf"
 out = "@current/hyprland.conf"
 about = "Colours and borders of Hyprland"
 [[t]]
-src = "hyprlock-colors.conf"
-out = "@current/hyprlock.conf"
-about = "Colours of hyprlock, the last fallback of the lock screen"
-[[t]]
 src = "waybar-colors.css"
 out = "@current/waybar.css"
 about = "Colours of the bar"
@@ -63,17 +59,17 @@ about = "kitty: colours, font, padding and keys"
 app = "kitty"
 reload = "SIGUSR1"
 [[t]]
-src = "hud.css"
+src = ["cards.css", "hud.css"]
 out = "@current/hud.css"
 about = "The system console and the bar's panels"
 [[t]]
-src = "menu.css"
+src = ["cards.css", "menu.css"]
 out = "@current/menu.css"
 about = "The menus and the cheat sheet"
 [[t]]
-src = "wall-manager.css"
+src = ["cards.css", "wall-manager.css"]
 out = "@current/wall-manager.css"
-about = "The wallpaper manager"
+about = "The wallpaper manager and the Screens window"
 [[t]]
 src = "fzf.sh"
 out = "@current/fzf.sh"
@@ -227,7 +223,7 @@ src = "hypr-plugins.conf"
 out = "@current/plugins.conf"
 about = "The title bars"
 [[t]]
-src = "snap.css"
+src = ["cards.css", "snap.css"]
 out = "@current/snap.css"
 about = "The capture toolbar"
 [[t]]
@@ -285,7 +281,7 @@ about = "Steam games kept off the discrete GPU, and those already dealt with on 
 place = "kept"
 path = "~/.config/digitalis/boots"
 by = "lib/digitalis/bootseq.py"
-about = "How many start-up checks have named the first three keys"
+about = "How many start-up checks have named the first keys, up to three. Without this file, the next one ends with the welcome card"
 [[file]]
 place = "kept"
 path = "~/.config/digitalis/claude-statusline.json"
@@ -325,7 +321,7 @@ about = "GNOME's layout of the window buttons, while a Hyprland session has set 
 place = "kept"
 path = "~/.local/state/digitalis/menu.json"
 by = "widgets/menu/menu.py"
-about = "How often you start which app, and your last emoji"
+about = "Which apps you use, what you picked for a search, and your last emoji"
 [[file]]
 place = "kept"
 path = "~/.local/state/digitalis/claude-usage.json"
@@ -338,9 +334,24 @@ by = "lib/digitalis/claude.py"
 about = "The version of Claude Code that can't report them by itself"
 [[file]]
 place = "kept"
+path = "~/.local/state/digitalis/no-graphics-driver"
+by = "widgets/common/hw.py"
+about = "What draws in place of a graphics driver, while there is none"
+[[file]]
+place = "kept"
 path = "~/.local/state/digitalis/events.jsonl"
 by = "lib/digitalis/watch.py"
 about = "When a part of the desktop stopped and was started again. `digitalis doctor` reads it"
+[[file]]
+place = "kept"
+path = "~/.local/state/digitalis/autostart.json"
+by = "lib/digitalis/autostart.py"
+about = "The programs at login that you've been told of"
+[[file]]
+place = "kept"
+path = "~/.local/state/digitalis/clipboard/*"
+by = "lib/digitalis/menus.py"
+about = "The entries of the clipboard history that you keep"
 [[file]]
 place = "kept"
 path = "~/.zsh_history"
@@ -386,7 +397,7 @@ about = "What the second screen shows, its resolution and scale"
 place = "current"
 path = "@current/input.conf"
 by = "lib/digitalis/render.py"
-about = "The keyboard layout, taken from the system"
+about = "The keyboard layouts, and what you changed in GNOME's mouse, touchpad and typing settings"
 [[file]]
 place = "current"
 path = "@current/gpu.conf"
@@ -402,11 +413,6 @@ place = "current"
 path = "@current/lock/*"
 by = "lib/digitalis/lock.py"
 about = "The lock screen's pictures"
-[[file]]
-place = "current"
-path = "@current/hyprlock-art.conf"
-by = "lib/digitalis/lock.py"
-about = "Where hyprlock finds them"
 
 [[file]]
 place = "config"
@@ -429,6 +435,11 @@ place = "elsewhere"
 path = "~/.local/share/themes/Digitalis-*"
 by = "palette/gtktheme.py"
 about = "GTK themes"
+[[file]]
+place = "elsewhere"
+path = "~/.local/share/*gtksourceview-*/styles/digitalis-*.xml"
+by = "lib/digitalis/looks.py"
+about = "Text colours in Text Editor and gedit, one for each built-in mode, so that a running one follows"
 [[file]]
 place = "elsewhere"
 path = "~/.local/share/icons/Digitalis-Papirus-*"
@@ -512,15 +523,15 @@ about = "Window rules"
 [[file]]
 place = "linked"
 path = "~/.config/hypr/hyprlock.conf"
-to = "config/hypr/hyprlock.conf"
+to = "config/hypr/hyprlock-safe.conf"
 by = "install/link.sh"
-about = "The lock screen's fallback"
+about = "The same file, for a `hyprlock` that you start yourself"
 [[file]]
 place = "linked"
 path = "~/.config/hypr/hyprlock-safe.conf"
 to = "config/hypr/hyprlock-safe.conf"
 by = "install/link.sh"
-about = "The fallback of the fallback, without pictures"
+about = "hyprlock, for when neither of the lock screens of Digitalis starts"
 [[file]]
 place = "linked"
 path = "~/.config/hypr/digitalis.xkb"
@@ -557,6 +568,12 @@ path = "~/.local/bin/digitalis"
 to = "bin/dg"
 by = "install/link.sh"
 about = "The command"
+[[file]]
+place = "linked"
+path = "~/.local/share/bash-completion/completions/digitalis"
+to = "config/bash/digitalis"
+by = "install/link.sh"
+about = "What Tab offers after `digitalis` in bash"
 [[file]]
 place = "linked"
 path = "~/.local/bin/prime-run"
@@ -764,18 +781,23 @@ by = "lib/digitalis/own_parts.py"
 about = "There while the bar runs without your changes to it, because it ended twice with them"
 [[file]]
 place = "runtime"
+path = "@run/own-panel.json"
+by = "widgets/quick/panels/base.py"
+about = "What is wrong with your `quick.local.py`, for `digitalis doctor`"
+[[file]]
+place = "runtime"
 path = "@run/theme.queue"
 by = "lib/digitalis/state.py"
 about = "The mode changes that wait for the one under way"
 [[file]]
 place = "runtime"
 path = "@run/brightness.saved"
-by = "lib/digitalis/brightness.py"
+by = "widgets/common/dimmed.py"
 about = "The brightness from before the screen dimmed"
 [[file]]
 place = "runtime"
 path = "@run/brightness.woke"
-by = "lib/digitalis/brightness.py"
+by = "widgets/common/dimmed.py"
 about = "When a key or the pointer last ended that"
 [[file]]
 place = "runtime"
@@ -815,7 +837,7 @@ about = "Where the playlist is"
 [[file]]
 place = "runtime"
 path = "@run/*-cava.conf"
-by = "widgets/wall/music.py"
+by = "widgets/common/cava.py"
 about = "Each visualiser's settings"
 [[file]]
 place = "runtime"

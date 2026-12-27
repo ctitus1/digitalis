@@ -69,6 +69,11 @@ def test_a_damaged_file_is_kept() -> None:
         broken.rmdir()
         broken.touch()
         put(f, "{}")
+    # JSON, but no settings
+    put(dg.STATE_FILE, "[]")
+    with contextlib.redirect_stderr(io.StringIO()) as err, dg.state_change():
+        pass
+    assert dg.STATE_FILE.with_name("state.json.broken").read_text() == "[]" and "holds no settings" in err.getvalue()
     # a good file, and a missing one, leave no copy
     for f in (dg.STATE_FILE, dg.THEMES_FILE):
         f.with_name(f.name + ".broken").unlink()
@@ -77,6 +82,18 @@ def test_a_damaged_file_is_kept() -> None:
     with dg.state_change():
         pass
     assert not list(dg.STATE_DIR.glob("*.broken"))
+
+
+def test_a_link_into_a_folder_of_dotfiles_stays() -> None:
+    there = root / "dotfiles" / "state.json"
+    there.parent.mkdir()
+    dg.STATE_FILE.unlink(missing_ok=True)
+    dg.STATE_FILE.symlink_to(there)                     # leads nowhere yet
+    for gaps in (False, True):
+        with dg.state_change() as st:
+            st["gaps"] = gaps
+        assert dg.STATE_FILE.is_symlink() and json.loads(there.read_text())["gaps"] is gaps
+    dg.STATE_FILE.unlink()
 
 
 def test_a_file_that_cannot_be_read() -> None:
@@ -182,6 +199,14 @@ def test_a_background_of_its_own() -> None:
     # a mode saved without one is what it always was: greys of its accent's hue, chroma 0.006
     assert {k: pal["plain"][k] for k in ("bg", "fg", "primary")} == {"bg": "#131616", "fg": "#e8eeed", "primary": "#00b9a6"}
     assert pal["usual"]["primary"] == pal["plain"]["primary"] and pal["usual"]["bg"] == "#13161a" and pal["bad"]["bg"] == pal["plain"]["bg"]
+
+
+def test_wrong_types_inside_a_setting_give_its_default() -> None:
+    from common import settings
+    for key, bad in (("wall_layers", {"layers": 5}), ("wall_feed", {"params": 5}), ("wall_feed", {"clip": {}}), ("wall_mesh", {"layers": 5})):
+        assert not settings.clean({key: bad}).get(key), (key, bad)
+    assert settings.own_colour({"hue": 10 ** 400}) == {}
+    assert settings.clean({"wall_feed": {"clip": "a", "layers": ["b"]}})["wall_feed"]["clip"] == "a"
 
 
 run(dict(globals()))

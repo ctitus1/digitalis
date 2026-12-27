@@ -5,14 +5,15 @@ It starts again, once, and the keyboard is never left with a dead one. The sessi
 that. The bar's supervisor starts the watch again, and either of them a lock screen. A resident
 that was stopped on purpose stays away.
 """
+import contextlib
 import os
 import re
 from pathlib import Path
 
-from _rig import RESIDENTS, Session, check, done, enter, running, time, until
+from _rig import SLOW, RESIDENTS, Session, check, done, enter, running, time, until
 
 WATCH = "lib/digitalis/watch.py"
-enter(__file__, writable=(WATCH,))
+enter(__file__, 240, writable=(WATCH,))
 lib = Path.home() / "digitalis" / WATCH              # the watch gives one that has just started 20 s first
 text, n = re.subn(r"(?m)^RESIDENT_SETTLED = [\d.]+", "RESIDENT_SETTLED = 0.3", lib.read_text())
 assert n == 1
@@ -31,7 +32,12 @@ def kill(*names: str) -> dict[str, list[int]]:
 def back(was: dict[str, list[int]], seconds: float) -> list[str]:
     """Those that aren't there again, as one new process, within `seconds`."""
     gone = lambda: [n for n, old in was.items() if not (s.ready(n) and len(now := running(*RESIDENTS[n])) == 1 and now != old)]
-    until(lambda: not gone(), seconds)
+    end = time.monotonic() + seconds
+    # On a busy computer, the two looks of settle() can be one, so it looks again.
+    while gone() and time.monotonic() < end:
+        with contextlib.suppress(OSError):           # the watch itself is gone
+            s.look()
+        until(lambda: not gone(), 1)
     return gone()
 
 
@@ -54,7 +60,7 @@ check("five PID files are lost: written again", until(lambda: all(s.ready(n) for
 check("and they are the same ones", {n: running(*RESIDENTS[n]) for n in LOST} == was)
 
 settle()
-was = kill("waybar", "thaw", "wall", "zones", "osd", "modal", "auth", "hypridle", "mako", "overview", "hud", "quick", "snap", "menu")
+was = kill("waybar", "thaw", "wall", "zones", "osd", "modal", "clip", "auth", "hypridle", "mako", "overview", "hud", "quick", "snap", "menu")
 del was["mako"]                                      # the session bus starts it with the next notification
 time.sleep(0.2)
 s.look()
@@ -84,7 +90,7 @@ for name, key in (("menu", "super+ "), ("overview", "super+Tab"), ("hud", "super
     check(f"{name} is up", s.open(key, 12) and until(s.cards, 5))
     kill(name)
     check(f"{name} killed while it has the keyboard: it is given back",
-          s.modal(False) and until(lambda: s.json("activewindow").get("class") == "box.window", 1))
+          s.modal(False) and until(lambda: s.json("activewindow").get("class") == "box.window", SLOW))
 check("the launcher opens again by its key", s.open("super+ ", 12))
 s.keys.press("Escape")
 s.modal(False)

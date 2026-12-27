@@ -22,9 +22,21 @@ def main() -> None:
         for d in (run, bin_, home):
             d.mkdir(parents=True)
         did, fifo = t / "did", run / "osd.fifo"
-        (bin_ / "wpctl").write_text(f'#!/bin/sh\n[ "$1" = get-volume ] && echo "Volume: 0.40" || echo "$*" >> {did}\n')
+        (bin_ / "wpctl").write_text(f'#!/bin/sh\ncase "$1" in get-volume) cat {t}/level;; inspect) cat {t}/inspect;; *) echo "$*" >> {did};; esac\n')
         (home / "digitalis").write_text(f'#!/bin/sh\n[ "$1" = osd ] || echo "$*" >> {did}\n')
-        for f in (bin_ / "wpctl", home / "digitalis"):
+        (t / "level").write_text("Volume: 0.40\n")
+        (t / "inspect").write_text('  * media.class = "Audio/Source"\n')
+        led = t / "leds" / "x::kbd_backlight"
+        led.mkdir(parents=True)
+        (led / "max_brightness").write_text("3\n")
+        (led / "brightness").write_text("2\n")
+        keys = t / "hwkeys.sh"
+        text = KEYS.read_text().replace("/sys/class/leds", str(t / "leds"))
+        assert "i < 50" in text                      # 5 s for the display's card to come back
+        keys.write_text(text.replace("i < 50", "i < 2"))
+        keys.chmod(0o755)
+        (bin_ / "busctl").write_text(f'#!/bin/sh\necho "$*" | grep -o "leds.*" >> {did}\n')
+        for f in (bin_ / "wpctl", bin_ / "busctl", home / "digitalis"):
             f.chmod(0o755)
         os.mkfifo(fifo)
         env = {**os.environ, "XDG_RUNTIME_DIR": str(t / "run"), "HOME": str(t), "PATH": f"{bin_}:{os.environ['PATH']}"}
@@ -32,7 +44,7 @@ def main() -> None:
         def press(state: str, key: str) -> str:
             did.write_text("")
             try:
-                subprocess.run([str(KEYS), *key.split()], env=env, timeout=2, check=False)
+                subprocess.run([str(keys), *key.split()], env=env, timeout=2, check=False)
             except subprocess.TimeoutExpired:
                 raise SystemExit(f"{key}: the key hangs on a FIFO {state}") from None
             return did.read_text().strip()
@@ -56,6 +68,20 @@ def main() -> None:
             for key, want, line in (("raise", volume["raise"], b"vol 45 0\n"), ("brightness up", "", b"brt up\n"), ("display", "", b"disp\n")):
                 assert press("being read", key) == want, f"{key}: {did.read_text()!r}"
                 assert os.read(fd, 4096) == line, key
+            for level, key, want, line in (
+                    ("Volume: 0.40 [MUTED]", "raise", volume["raise"] + "\nset-mute @DEFAULT_AUDIO_SINK@ 0", b"vol 45 0\n"),
+                    ("Volume: 1.00 [MUTED]", "raise", "set-mute @DEFAULT_AUDIO_SINK@ 0", b"vol 100 0\n"),
+                    ("Volume: 0.40 [MUTED]", "lower", "set-volume @DEFAULT_AUDIO_SINK@ 0.35", b"vol 35 1\n"),
+                    ("", "mute", "set-mute @DEFAULT_AUDIO_SINK@ toggle", b"vol none\n")):
+                (t / "level").write_text(f"{level}\n")
+                assert press("being read", key) == want, f"{level} {key}: {did.read_text()!r}"
+                assert os.read(fd, 4096) == line, (level, key)
+            for key, new, line in (("up", 3, b"light 100\n"), ("down", 1, b"light 33\n"), ("toggle", 0, b"light 0\n")):
+                assert press("being read", f"keyboard-light {key}") == f"leds x::kbd_backlight {new}", did.read_text()
+                assert os.read(fd, 4096) == line, f"keyboard-light {key}"
+            (t / "inspect").write_text('  * media.class = "Audio/Sink"\n')           # the loudspeakers, as there is no microphone
+            assert press("being read", "mic-mute") == "", did.read_text()
+            assert os.read(fd, 4096) == b"mic none\n"
         finally:
             osd.kill()
             osd.wait()

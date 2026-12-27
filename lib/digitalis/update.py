@@ -6,6 +6,7 @@ once, and a conflict or a lost network leaves everything as it was.
 """
 from __future__ import annotations
 
+import grp
 import os
 import re
 import shutil
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .base import Fail, usage
-from .checkout import Edit, checkout, edits, git, named, own_place
+from .checkout import Edit, checkout, edits, git, named, own_place, version
 from .doctor import lacking, short
 from .hypr import hyprctl, in_hyprland
 from .lock import session_locked
@@ -205,9 +206,8 @@ def stopped(p: Plan) -> str:
 
 
 # ── what is new
-def version(tree: Path, commit: str) -> str:
-    found = re.search(r"^## \[(\d[^\]]*)\]", git(tree, "show", f"{commit}:CHANGELOG.md").stdout, re.M)
-    return found[1] if found else ""
+def version_at(tree: Path, commit: str) -> str:
+    return version(git(tree, "show", f"{commit}:CHANGELOG.md").stdout)
 
 
 def bullets(text: str) -> list[tuple[str, str]]:
@@ -260,7 +260,7 @@ def commits(n: int) -> str:
 
 def step(p: Plan) -> str:
     """Return "Digitalis 0.2.1 to 0.3.0, 34 commits"."""
-    old, new = version(p.tree, p.head), version(p.tree, p.new)
+    old, new = version_at(p.tree, p.head), version_at(p.tree, p.new)
     return f"Digitalis {old} to {new}, {commits(p.behind)}" if old != new else f"Digitalis {new or p.new[:9]}, {commits(p.behind)} newer"
 
 
@@ -275,6 +275,16 @@ def can_ask() -> bool:
         return True
     except OSError:
         return False
+
+
+def may_install() -> bool:
+    """Return whether this account may use sudo at all, as install/install.sh sees it."""
+    try:
+        if {"sudo", "admin", "wheel"} & {grp.getgrgid(g).gr_name for g in os.getgroups()}:
+            return True
+        return subprocess.run(["sudo", "-n", "-l"], stdin=subprocess.DEVNULL, capture_output=True, timeout=10).returncode == 0
+    except (OSError, KeyError, subprocess.TimeoutExpired):
+        return True                              # the installer says it, if not
 
 
 def keep(p: Plan) -> str:
@@ -329,6 +339,12 @@ def put(p: Plan) -> None:
             f.unlink(missing_ok=True)
 
 
+def begun(tree: Path, mark: Path, head: str) -> str:
+    """Return the commit that an unfinished update started from, else head. A power cut can leave the mark empty or full of zeros."""
+    old = mark.read_bytes().decode("ascii", "replace").strip() if mark.exists() else ""
+    return old if re.fullmatch("[0-9a-f]{40,64}", old) and git(tree, "cat-file", "-e", f"{old}^{{commit}}").returncode == 0 else head
+
+
 def finish(tree: Path, changed: list[str], mark: Path) -> None:
     """Run the new version's installer, load what changed, and say what is left to do."""
     env = {k: v for k, v in os.environ.items() if k != "DIGITALIS_REPO"}
@@ -378,14 +394,14 @@ def cmd_update(args: list[str]) -> None:
     p = work_out(tree, branch, ref, aside)
     mark = git_dir(tree) / "digitalis-update"                # an update whose installer hasn't finished
     if not p.behind and not (aside and (p.edited or p.ahead)):
-        print(f"Digitalis is up to date: {' · '.join(filter(None, (version(tree, p.head), p.head[:9])))}."
+        print(f"Digitalis is up to date: {' · '.join(filter(None, (version_at(tree, p.head), p.head[:9])))}."
               + (f" It has {commits(p.ahead)} of your own." if p.ahead else ""))
         print(*about_edits(p), sep="\n", end="\n" if p.edited else "")
         if mark.exists():
             if check:
                 print("The last update isn't finished. To go on with it:\n  digitalis update")
             else:
-                old = mark.read_text().strip()
+                old = begun(tree, mark, p.head)
                 print("The last update isn't finished. Going on with it.")
                 finish(tree, names(git(tree, "diff", "--name-only", "--no-renames", "-z", old, "HEAD").stdout), mark)
         return
@@ -400,12 +416,15 @@ def cmd_update(args: list[str]) -> None:
         if missing:
             print(f"It would install {and_list(missing)}, and ask for your password.")
         return
+    if missing and not may_install():
+        raise Fail(f"The new version needs {and_list(missing)}, and your account may not install packages. Nothing changed.\n"
+                   f"  Ask someone who administers this computer to run: sudo apt install --no-install-recommends {' '.join(missing)}\n  Then run this again.")
     if missing and not can_ask():
         raise Fail(f"The new version needs {and_list(missing)}, and there's no terminal to type your password in. Nothing changed.\n"
                    "  Run this in a terminal: digitalis update")
     own = mine(p) if aside else []                           # while HEAD is still the user's
     kept = keep(p) if p.saved or aside and p.ahead else ""
-    old = mark.read_text().strip() if mark.exists() else p.head
+    old = begun(tree, mark, p.head)
     changed = names(ask(tree, "diff", "--name-only", "--no-renames", "-z", old, p.commit))
     mark.write_text(f"{old}\n")
     try:

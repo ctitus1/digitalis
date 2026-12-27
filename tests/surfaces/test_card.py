@@ -6,7 +6,10 @@ click counts where it is released, and the wheel moves the selection along. Noth
 """
 from __future__ import annotations
 
+import os
 import sys
+import time
+from pathlib import Path
 
 import _rig
 from _rig import check, spin
@@ -259,9 +262,9 @@ spin(1, lambda: asked)
 check("from a question too", asked == [["menu", "one", "x"]])
 asked.clear()
 word = c.hints.get_first_child()
-while word.get_label() != "BACK":
+while texts(word) != ["BKSP", "BACK"]:
     word = word.get_next_sibling()
-next(g for g in word.observe_controllers() if isinstance(g, Gtk.GestureClick)).emit("released", 1, 1.0, 1.0)
+word.emit("clicked")
 check("and by a click on BACK", asked == [["menu", "one", "x"]])
 c.entry.set_text("")
 
@@ -282,6 +285,74 @@ show(Menu(tag="T", items=[Item(label="A rainbow"), Item(label="Rain")]))
 c.entry.set_text("rain")
 check("a list without headings begins with its newest: the first", c.selected().label == "A rainbow")
 c.entry.set_text("")
+
+# ── what a search forgives, and a row taken away ──
+show(Menu(tag="T", items=[Item(label="Green", section="A"), Item(label="Screen effect", section="A"), Item(label="Screens", section="B")]))
+c.entry.set_text("sreen")
+check(f"a slip chooses the nearest name ({c.selected().label})", c.selected().label == "Screen effect")
+c.entry.set_text("how do i use the screens")
+check("a question finds what it is about", [it.label for it in c.shown] == ["Screens"])
+c.entry.set_text("")
+gone = []
+c.forget_cb = lambda it: gone.append(it.label)
+show(Menu(tag="T", items=[Item(label=f"Entry {i}", forget=[["spawn", "x"]]) for i in range(80)] + [Item(label="All of it")]))
+c.move(40, wrap=False)
+settle()
+for _ in range(2):
+    _rig.keys((Gdk.KEY_Delete, 0))
+    spin(1, lambda n=len(gone): len(gone) > n)
+settle()
+check(f"Delete forgets the row, and the next one takes its place ({gone})", gone == ["Entry 40", "Entry 41"] and c.selected().label == "Entry 42" and in_view())
+c.selected().row.get_child().get_last_child().emit("clicked")
+check("so does its cross", gone.pop() == "Entry 42" and c.selected().label == "Entry 43")
+c.move(200, wrap=False)
+settle()
+_rig.keys((Gdk.KEY_Delete, 0))
+spin(0.1)
+check("only a row that can be", len(gone) == 2 and len(c.shown) == 78)
+
+# ── a picture on a row ──
+c.entry.set_text("")
+seen = Path(os.environ["XDG_RUNTIME_DIR"]) / "seen"
+picture = card.pictures.GdkPixbuf.Pixbuf.new(card.pictures.GdkPixbuf.Colorspace.RGB, False, 8, 400, 200)
+picture.savev(str(seen.with_name("a.png")), "png", [], [])
+show(Menu(tag="T", items=[Item(label=f"Image {i}", size=(400, 200), picture=("sh", "-c", f"echo {i} >> {seen}; " + ("echo no" if i == 1 else f"cat {seen.with_name('a.png')}"))) for i in range(30)]))
+shown = lambda i: c.shown[i].row.picture
+spin(5, lambda: shown(2).get_paintable() is not None and not shown(1).get_visible())
+check("a picture is there, no larger than its place", shown(0).get_paintable().get_intrinsic_width() == shown(0).get_width() == 88)
+check("one that can't be read says its name", not shown(1).get_visible() and shown(1).get_prev_sibling().get_visible())
+spin(0.5)
+check(f"only those in view are read, once ({seen.read_text().split()})", 3 <= len(seen.read_text().split()) == len(set(seen.read_text().split())) < 20)
+some = card.pictures.Pictures()
+reads, some.read = [], lambda cmd, _size: reads.append(cmd)
+some.ask(("a",), (1, 1), lambda: None)
+time.sleep(0.1)                                      # read, and not handed over yet: nothing spins
+some.ask(("a",), (1, 1), lambda: None)
+spin(0.2)
+check("one that is read and not yet shown isn't read again", reads == [("a",)] and ("a",) in some.have)
+show(Menu(tag="T", items=[Item(label="Image 0", size=(400, 200), picture=("true",))]))
+check("a deleted one is forgotten", set(c.pictures.have) <= {("true",)} and not any(k[-1] and k[-1] != ("true",) for k in c.rows))
+
+# ── a row that is kept ──
+def entries(*order: int, kept: int = 0) -> list:
+    return [Item(label=f"Entry {n}", section="Kept" if i < kept else "Copied", keep=["x", n], kept=i < kept, forget=[["x"]]) for i, n in enumerate(order)]
+
+
+asked = []
+c.keep_cb = asked.append
+show(Menu(tag="T", items=entries(*range(60))))
+c.move(40, wrap=False)
+settle()
+_rig.keys((Gdk.KEY_s, CTRL))
+spin(1, lambda: asked)
+check("Ctrl+S asks to keep the row", [it.label for it in asked] == ["Entry 40"])
+c.renew(entries(40, *(n for n in range(60) if n != 40), kept=1), asked[0])
+settle()
+check(f"it moves up, and the next one is selected, in view ({c.selected().label})", c.shown[0].label == "Entry 40" and c.selected().label == "Entry 41" and in_view())
+pin = c.shown[0].row.get_child().get_last_child().get_prev_sibling()
+check("its pin stays lit", pin.has_css_class("on") and not c.selected().row.get_child().get_last_child().get_prev_sibling().has_css_class("on"))
+pin.emit("clicked")
+check("and lets it go", asked[-1] is c.shown[0])
 
 # ── a question, and the mode on a row ──
 show(Menu(tag="T", lead="Restart with Files open?\nIt'll be asked to close.", items=rows(2)))

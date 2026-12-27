@@ -48,6 +48,8 @@ class StripView(Gtk.Widget):
         Gtk.Widget.do_dispose(self)
 
     def set_strip(self, tex, n: int) -> None:
+        if tex is self.tex:
+            return
         self.tex, self.n = tex, max(1, n)
         self.rest = min(self.n - 1, self.n // 4)          # a quarter in, like a poster
         self.i = self.rest
@@ -56,7 +58,7 @@ class StripView(Gtk.Widget):
         self.queue_draw()
 
     def fail(self) -> None:
-        """Show an empty box: no picture will come. The effects' head says so once for all."""
+        """Show an empty box, without the glyph."""
         if self.glyph is not None and self.tex is None:
             self.glyph.set_visible(False)
 
@@ -199,7 +201,7 @@ def empty_note(msg: str, sub: str, *actions: Gtk.Widget) -> Gtk.Box:
     b.set_valign(Gtk.Align.CENTER)
     b.set_vexpand(True)
     b.set_hexpand(True)
-    for text, cls in ((msg.upper(), "msg"), (sub, "hint")):
+    for text, cls in ((msg, "msg"), (sub, "hint")):
         w = lbl(text, cls, 0.5, wrap=True)
         w.set_justify(Gtk.Justification.CENTER)
         w.set_visible(bool(text))
@@ -213,7 +215,7 @@ def empty_note(msg: str, sub: str, *actions: Gtk.Widget) -> Gtk.Box:
 def say_empty(b: Gtk.Box, msg: str, sub: str) -> None:
     """Set the two texts of an empty_note."""
     m = b.get_first_child()
-    for w, text in ((m, msg.upper()), (m.get_next_sibling(), sub)):
+    for w, text in ((m, msg), (m.get_next_sibling(), sub)):
         w.set_text(text)
         w.set_visible(bool(text))
 
@@ -302,7 +304,9 @@ class Tile(Gtk.Box):
         self.set_hexpand(False)                          # the name's label expands inside it, not the tile
         self.set_halign(Gtk.Align.START)
         self.sig = None
-        self.made: tuple | None = None                   # the import its picture is of (Manager.made)
+        self.asked: tuple | None = None                  # the picture it has or waits for (Manager.picture_of)
+        self.named: tuple | None = None                  # what `words` were made of
+        self.words = ""                                  # what the search looks in, folded
         self.hover = False
         motion = Gtk.EventControllerMotion()
         motion.connect("enter", lambda *_: setattr(self, "hover", True))

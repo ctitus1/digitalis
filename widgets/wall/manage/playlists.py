@@ -5,12 +5,12 @@ import json
 import time
 from pathlib import Path
 
-from gi.repository import Gdk, GLib, GObject, Graphene, Gtk
+from gi.repository import Gdk, GObject, Graphene, Gtk
 
 import library as L
 from common import labels
 from manage.base import (
-    GLYPH, REELS_W, SEP, box, btn, clear, drop_popover, dur_choices, dur_word, inks, lbl, reason, scene_still, spacer)
+    GLYPH, REELS_W, SEP, box, btn, clear, dur_choices, dur_word, inks, lbl, reason, scene_still, spacer)
 from manage.views import StripView, counted, cut_name, empty_note, faded, say_empty
 
 
@@ -53,10 +53,11 @@ class Playlists:
         left.set_size_request(REELS_W[0], -1)           # REELS_W[1] in a narrow window (_fit_due)
         self.reels_left = left
         left.set_hexpand(False)                          # the name field expands inside it, not the pane
-        self.reel_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE)
+        self.reel_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.BROWSE, activate_on_single_click=False)
         self.reel_list.add_css_class("wm-reels")
+        self.right_clicks(self.reel_list)
         self.reel_list.connect("row-selected", self.reel_row_selected)
-        self.reel_list.connect("row-activated", lambda *_: self.play_reel())
+        self.reel_list.connect("row-activated", lambda *_: self.play_reel())      # a double-click: one only shows it
         sc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
         sc.set_child(self.reel_list)
         self.reels_scroll = sc
@@ -77,11 +78,13 @@ class Playlists:
         right.append(head)
         self.items = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
         self.items.add_css_class("wm-items")
+        self.right_clicks(self.items)
         self.items.set_margin_start(6)
         self.items.set_margin_end(6)
         isc = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
         isc.set_child(self.items)
         self.items_sc = isc
+        self.scroll_drags(isc)
         self.items_scroll = faded(isc, self.ground)
         self.reel_empty = empty_note("", "")
         right.append(self.reel_empty)
@@ -97,6 +100,8 @@ class Playlists:
         if sig != self.reel_sig:
             self.reel_sig = sig
             self.filling = True
+            f = self.win.get_focus() if self.win else None
+            inside = f is not None and f.is_ancestor(self.reel_list)
             clear(self.reel_list)
             for rid, r in reels.items():
                 row = Gtk.ListBoxRow()
@@ -114,6 +119,8 @@ class Playlists:
             if self.reel_sel not in reels:
                 self.reel_sel = next(iter(reels), None)
             self.select_reel_row()
+            if inside:                      # at once: until GTK finds another, the window hears no key
+                self.focus_grid()
         self.fill_items()
 
     def select_reel_row(self) -> None:
@@ -146,6 +153,8 @@ class Playlists:
         self.items_sig = sig
         f = self.win.get_focus() if self.win else None
         inside = f is not None and f.is_ancestor(self.items)
+        adj = self.items_sc.get_vadjustment()
+        at, self.items_of = adj.get_value() if self.items_of == self.reel_sel else 0.0, self.reel_sel
         srow = self.items.get_selected_row()
         sel_i = srow.get_index() if srow is not None else None
         clear(self.items)
@@ -223,6 +232,7 @@ class Playlists:
             self.items.select_row(row)
             if inside:                              # for another Delete or Alt+Up
                 row.grab_focus()
+                adj.set_value(at)                   # the focus went to a row without a place yet
         # The last item went. Don't focus the playlists: Delete there would remove one.
         elif inside:
             self.tab_btns["reels"][0].grab_focus()
@@ -284,6 +294,33 @@ class Playlists:
         dst.connect("drop", self.dropped)
         row.add_controller(dst)
 
+    @staticmethod
+    def scroll_drags(sc: Gtk.ScrolledWindow) -> None:
+        """Scroll the list while a row is held near its upper or lower edge."""
+        near, ticks = 36, []
+        over = Gtk.DropControllerMotion()
+
+        def frame(_w, _clock) -> bool:
+            h, adj = sc.get_height(), sc.get_vadjustment()
+            far = min(0.0, at[0] - near) or max(0.0, at[0] - h + near)
+            adj.set_value(adj.get_value() + far / 3)      # faster nearer to the edge, 12 px a frame at most
+            return True
+        at = [0.0]
+
+        def leave(*_a) -> None:
+            while ticks:
+                sc.remove_tick_callback(ticks.pop())
+
+        def motion(_c, _x: float, y: float) -> None:
+            at[0] = y
+            if near < y < sc.get_height() - near:
+                leave()
+            elif not ticks:
+                ticks.append(sc.add_tick_callback(frame))
+        over.connect("motion", motion)
+        over.connect("leave", leave)
+        sc.add_controller(over)
+
     def drag_over(self, target, _x: float, y: float):
         """Draw a line above or below the row under the pointer, where the item would go."""
         row, a = target.get_widget(), target.get_value()
@@ -297,10 +334,10 @@ class Playlists:
         self.move_item(int(v), drop_place(int(v), row.idx, y > row.get_height() / 2))
         return True
 
-    def save_reel(self, mutate, items: bool = False, token: str | None = None) -> dict | None:
+    def save_reel(self, mutate, items: bool = False, token: str | None = None, rid: str | None = None) -> dict | None:
         """Change a playlist as its file is now, and return it as saved, None if it wasn't.
 
-        It is the one shown, or the one that `token` names. `digitalis wall playlist` may have
+        It is the one shown, or the one that `rid` and `token` name. `digitalis wall playlist` may have
         changed it meanwhile. With items=True, mutate() finds items by their place, so nothing is
         saved unless they are still the ones shown.
         """
@@ -314,7 +351,7 @@ class Playlists:
             mutate(now)
         saved = None
         try:
-            saved = L.edit_reel(self.reel_sel, change, r.get("token", "") if token is None else token)
+            saved = L.edit_reel(rid or self.reel_sel, change, r.get("token", "") if token is None else token)
             if saved is None:
                 self.note("That playlist is gone.", bad=True)
         except (OSError, ValueError) as e:
@@ -331,41 +368,25 @@ class Playlists:
         def mv(r):
             it = r["items"].pop(a)
             r["items"].insert(b, it)
-        self.save_reel(mv, items=True)
-        if (row := self.items.get_row_at_index(b)) is not None:
+        if self.save_reel(mv, items=True) is not None and (row := self.items.get_row_at_index(b)) is not None:
+            adj = self.items_sc.get_vadjustment()
+            at = adj.get_value()
             self.items.select_row(row)
             row.grab_focus()
+            adj.set_value(at)                       # clear_of_fades() brings the row into view
 
     def dur_menu(self, button: Gtk.Button, i: int) -> None:
         """Open the menu under an item's length, with every choice for it."""
         r = self.reel()
         if r is None or i >= len(r["items"]):
             return
-        pop = Gtk.Popover(has_arrow=False, position=Gtk.PositionType.BOTTOM, halign=Gtk.Align.START)
-        pop.set_parent(button)
-        gone = button.connect("destroy", lambda *_: drop_popover(pop))      # the list was made again with the menu open
-        pop.add_css_class("wm-pop")
+        self.menu(button, [(word, lambda d=d: self.save_reel(lambda r: r["items"][i].update(dur=d), items=True), on)
+                           for d, word, on in dur_choices(r["items"][i])], button)
 
-        def closed(p) -> None:                      # disconnect, or the button keeps every menu it had
-            if button.handler_is_connected(gone):
-                button.disconnect(gone)
-            GLib.idle_add(lambda: (drop_popover(p), False)[1])
-            self.keys_back(button)
-        pop.connect("closed", closed)
-        col, now = box(True, 0), None
-        for d, word, on in dur_choices(r["items"][i]):
-            b = btn(word, "wm-pop-row", lambda d=d, pop=pop: (pop.popdown(), self.save_reel(
-                lambda r: r["items"][i].update(dur=d), items=True)))
-            b.get_child().set_xalign(0.0)
-            if on:
-                b.add_css_class("on")
-                now = b
-            col.append(b)
-        pop.set_child(col)
-        self.menu_from = button                     # for keys_back
-        pop.popup()
-        if now is not None:
-            now.grab_focus()                        # the arrows start from the current length
+    def reel_rows(self, item: dict | None = None) -> list[tuple]:
+        """Return the menu rows that add an item, or the picked one, to a playlist or to a new one."""
+        return [*((r.get("name") or rid, lambda rid=rid, r=r: self.add_to_reel(rid, r, item)) for rid, r in self.lib.get("reels", {}).items()),
+                ("A new playlist", lambda: self.add_to_reel(None, None, item))]
 
     def remove_item(self, i: int) -> None:
         r = self.reel()
@@ -376,7 +397,7 @@ class Playlists:
         if saved is None:
             return
         self.reel_back, self.reel_back_at = (self.reel_sel, saved["token"], i, item), time.monotonic()
-        self.offer_undo(f"Taken out of the playlist: {name}")
+        self.offer_undo(f"Removed from the playlist: {name}")
         self.update_undo()
 
     def reel_pane(self) -> tuple:
@@ -468,15 +489,15 @@ class Playlists:
                 row.grab_focus()
         return rid
 
-    def add_to_reel(self, rid: str | None, r: dict | None = None) -> None:
-        """Add the picked item to playlist `rid`, or to a new one if None.
+    def add_to_reel(self, rid: str | None, r: dict | None = None, item: dict | None = None) -> None:
+        """Add an item, or else the picked one, to playlist `rid`, or to a new one if None.
 
         `r` is the playlist as the menu showed it; its token says which one is meant.
         """
-        if self.edit is None:
+        if item is None and self.edit is None:
             self.note("No wallpaper is picked yet.", bad=True)
             return
-        item, why = self.resolved(self.edit, self.lib)
+        item, why = self.resolved(item or self.edit, self.lib)
         if why:
             self.note(why, bad=True)
             return

@@ -36,7 +36,7 @@ float asideAt(float s, float seed, out float slope) {
 vec2 lightAt(float s, float lane, float seed, float up, float soft) {
     float key = lane * 1.37 + seed * 23.7, h = h11(key);
     // A burst by itself in most of the 40-unit stretches: a front, and bits that go out behind it.
-    float q = s / 40.0 - uTime * uP_flow * (0.16 + 0.12 * h) + h * 9.0;
+    float q = s / 40.0 - uR_flow * (0.16 + 0.12 * h) + h * 9.0;
     float hc = h21(vec2(floor(q), key)), behind = (1.0 - fract(q)) * 40.0;
     float env = hc < 0.5 ? exp(-behind / (3.0 + 12.0 * hc)) * smoothstep(0.0, 0.5, behind) : 0.0;
     env *= 1.0 - 0.65 * music(uP_react);

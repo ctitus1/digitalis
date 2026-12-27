@@ -20,7 +20,8 @@
 // only a few steps into each frame of a clip, and leaves stripes. Music: a kick's ring brightens
 // the streaks that it crosses.
 
-float inRange(float l) { return step(uP_low, l) * step(l, uP_high); }
+// (the limits in either order: a lower one above the upper would leave nothing to sort)
+float inRange(float l) { return step(min(uP_low, uP_high), l) * step(l, max(uP_low, uP_high)); }
 
 //! pass sorted work
 void main() {

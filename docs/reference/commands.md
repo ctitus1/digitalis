@@ -27,6 +27,14 @@ What these change is in [Modes and colours](colours.md).
 | `digitalis theme save NAME [HUE] [--ground HUE] [--strength PERCENT]` | Keep the custom colour, or HUE, as a mode of its own, and switch to it. |
 | `digitalis theme remove NAME` | Delete a saved mode. |
 | `digitalis fx [off\|crt\|phosphor\|chroma\|glitch\|cycle]` | The screen effect: crt, phosphor (Bloom), chroma (Chromatic) or glitch. |
+| `digitalis night` | How night light is set, and whether it is on now. |
+| `digitalis night on\|off\|toggle` | Night light: warmer colours on every screen. |
+| `digitalis night auto [FROM TO]` | Night light by itself between two times, fading in and out over a minute. |
+| `digitalis night warmth KELVIN` | How warm it is, from 2500, the warmest, to 6000. |
+| `digitalis night screen NAME on\|off` | Whether a screen has night light too. Leave a TV out for films. |
+| `digitalis text [PERCENT\|larger\|smaller\|default]` | How large text is, in Digitalis and in other programs, from 80 to 200%. |
+| `digitalis pointer [PIXELS\|larger\|smaller\|default]` | How large the pointer is, from 16. 24 is the usual size. 96 is the largest, and 48 with a screen at 125 to 200%. |
+| `digitalis motion [on\|off\|toggle]` | Whether things slide and fade. Off, the wallpaper stands still too. |
 
 **`digitalis theme [MODE|toggle|next|prev|reload]`**
 
@@ -70,8 +78,35 @@ Delete a saved mode. If you're in it, its hue stays on as the custom colour.
 
 **`digitalis fx [off|crt|phosphor|chroma|glitch|cycle]`**
 
-The screen effect: crt, phosphor (Bloom), chroma (Chromatic) or glitch. On its own, or with cycle, it goes to the next one. Performance mode keeps
-effects off, so a choice made there waits until it ends.
+The screen effect: crt, phosphor (Bloom), chroma (Chromatic) or glitch. On its own, it says which one is on, and cycle goes to the next. Performance
+mode keeps effects off, so a choice made there waits until it ends.
+
+**`digitalis night on|off|toggle`**
+
+Night light: warmer colours on every screen. Screenshots and the colour picker keep the true colours, and screen effects go with it. Between two
+times, toggle turns it round until the next of them.
+
+**`digitalis night auto [FROM TO]`**
+
+Night light by itself between two times, fading in and out over a minute. They are 20:00 and 7:00 until you give others.
+
+Example: `digitalis night auto 21:30 6:30`
+
+**`digitalis night screen NAME on|off`**
+
+Whether a screen has night light too. Leave a TV out for films. NAME is its port, such as HDMI-A-1, or its name.
+
+**`digitalis text [PERCENT|larger|smaller|default]`**
+
+How large text is, in Digitalis and in other programs, from 80 to 200%. On its own it says so. It's GNOME's setting. The bar and the title bars keep
+theirs. To make everything larger, use digitalis display scale.
+
+Example: `digitalis text 125`
+
+**`digitalis motion [on|off|toggle]`**
+
+Whether things slide and fade. Off, the wallpaper stands still too. It's GNOME's setting, so other programs follow. Blur and shadows stay, unlike in
+performance mode.
 <!-- /facts -->
 
 ## Wallpaper
@@ -153,7 +188,7 @@ Give a video or model another name. Its ID stays.
 Take a video or model out of the library. There's no undo, and a copy that Digitalis made goes with it. Your original stays, and so does a file you
 put in a drop folder yourself. The built-in models can't be removed. rm is short for remove.
 
-If a video and a model share an ID, write clip:ID or model:ID. The same goes for retry and rename.
+If a video and a model share an ID, write video:ID or model:ID. The same goes for retry and rename.
 
 **`digitalis wall scene [SCENE]`**
 
@@ -319,7 +354,7 @@ login.
 | `digitalis kbd toggle LAYER` | Add a layer, or take it off if it's on. |
 | `digitalis kbd off` | Darken the keys. |
 | `digitalis kbd stop` | Stop driving the keyboard. |
-| `digitalis kbd brightness N` | From 0 to 100% of the ceiling that Fn+F8 sets. |
+| `digitalis kbd brightness N` | From 0 to 100% of the maximum that Fn+F8 sets. |
 | `digitalis kbd speed N` | How fast the lights move, from 0 to 100. |
 | `digitalis kbd test [--dry-run]` | Light one zone for 2 seconds, then the whole board in the accent. |
 | `digitalis kbd bench [--dry-run]` | Count how many full updates the board takes in 3 seconds. |
@@ -367,11 +402,11 @@ Put the window in the left, right, top or bottom half. The same direction again 
 
 **`digitalis zones [on|off|toggle]`**
 
-Drag zones: the places that light up while you drag a window, and the layout strip. On its own, it switches them on or off.
+Drag zones: the places that light up while you drag a window, and the layout strip. On its own, it says whether they're on.
 
 **`digitalis gaps [on|off|toggle]`**
 
-The space between windows. On its own, it switches it on or off.
+The space between windows. On its own, it says whether it's on.
 
 **`digitalis close [ADDRESS]`**
 
@@ -403,6 +438,8 @@ A second time, each of these closes what it opened. The pages behind them: [bar 
 | `digitalis menu` | The Digitalis menu (Super+Shift+T). |
 | `digitalis power` | The Power menu (Super+Esc). |
 | `digitalis clip` | Clipboard history (Super+V). |
+| `digitalis notifications [ID]` | Notifications: what each one offers, and the earlier ones (Super+Ctrl+N). |
+| `digitalis notifications clear` | Dismiss every notification (Super+N). |
 | `digitalis llm` | Your Ollama models: chat with one, or unload it. |
 | `digitalis emoji` | The emoji picker (Super+.). |
 | `digitalis shot [ui\|region\|record]` | The capture toolbar (Print Screen), ready for a selection with region or for a recording with record. |
@@ -415,7 +452,7 @@ A second time, each of these closes what it opened. The pages behind them: [bar 
 **`digitalis quick [PANEL]`**
 
 Open or close one of the bar's panels. It's the sound panel unless you name another: audio, display, network, bluetooth, power, lighting for the
-keyboard, system, ai, media, or calendar for the time.
+keyboard, screens, system, ai, media, or calendar for the time.
 
 A panel that dropped because the pointer rests there stays open.
 
@@ -426,6 +463,11 @@ Close the panel. It won't drop again until the pointer has moved away.
 **`digitalis launcher [apps|run|windows]`**
 
 The launcher, on that tab. If it's open, it closes.
+
+**`digitalis notifications [ID]`**
+
+Notifications: what each one offers, and the earlier ones (Super+Ctrl+N). Picking an earlier one copies its text. ID is the number that makoctl list
+gives one on the screen. It ends when you've picked or closed it.
 
 **`digitalis shot [ui|region|record]`**
 
@@ -461,10 +503,13 @@ More about these: [locking and sleep](lock.md), [screens, graphics cards and gam
 <!-- facts: commands group="System" -->
 | Command | What it does |
 |---|---|
+| `digitalis dnd [on\|off\|toggle]` | Do not disturb: notifications stay out of sight. |
+| `digitalis dnd get` | Whether Do not disturb is on. |
 | `digitalis doctor [--json]` | What is wrong with the desktop, and the command that repairs it. |
 | `digitalis update [--check]` | Get the newest version of Digitalis and install it. |
 | `digitalis update --set-aside` | Update without your own changes to the files of Digitalis itself. |
 | `digitalis status` | The settings and readings of the desktop, as JSON. |
+| `digitalis version` | Which version this is: its number, its commit and its folder. |
 | `digitalis perf [on\|off\|toggle]` | Performance mode: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still. |
 | `digitalis brightness [get]` | How bright the built-in screen is, in percent. |
 | `digitalis brightness up\|down` | One step brighter or darker. |
@@ -476,6 +521,10 @@ More about these: [locking and sleep](lock.md), [screens, graphics cards and gam
 | `digitalis display modes` | The resolutions and refresh rates the second screen offers. |
 | `digitalis display res WIDTHxHEIGHT[@HZ]\|preferred\|highres\|highrr\|default` | The second screen's resolution. |
 | `digitalis display scale N\|auto\|default` | How large things are on the second screen, from 0.25 to 4. |
+| `digitalis display screen NAME WORD [VALUE]…` | One screen's own settings, as many as you like at once. |
+| `digitalis display open [NAME]` | The Screens window: arrange them, and set each one up. |
+| `digitalis display json` | All screens with their modes and settings, for programs. |
+| `digitalis display apply [SECONDS]` | Set several screens at once, from a line of JSON on standard input, for programs. |
 | `digitalis gpus [igpu\|both]` | Which GPUs the desktop opens at login. |
 | `digitalis games [list]` | Your installed Steam games, and which GPU each one is set to use. |
 | `digitalis games gpu [--dry-run]` | Have Steam start its games on the discrete GPU, by putting prime-run in their launch options. |
@@ -488,7 +537,19 @@ More about these: [locking and sleep](lock.md), [screens, graphics cards and gam
 | `digitalis idle lock 2m\|5m\|10m\|30m\|never` | Lock after this long without a key or the pointer. |
 | `digitalis idle sleep 15m\|30m\|1h\|2h\|never` | Sleep after this long. |
 | `digitalis idle ac awake\|same` | When plugged in, stay awake, which is the default, or use the same times as on battery. |
+| `digitalis idle awake on\|off` | Stay awake for now: no dimming, locking or sleep by itself, on battery too. |
+| `digitalis autostart` | The programs that start at login, and why one doesn't. |
+| `digitalis autostart on\|off\|toggle NAME` | Have a program start at login, or no longer. |
 | `digitalis bootseq` | Play the start-up check again, in this terminal. |
+| `digitalis bar on\|off` | The bar at the top. |
+
+**`digitalis dnd [on|off|toggle]`**
+
+Do not disturb: notifications stay out of sight. On its own, it switches it.
+
+**`digitalis dnd get`**
+
+Whether Do not disturb is on. It's none if no notification service answers.
 
 **`digitalis doctor [--json]`**
 
@@ -514,9 +575,13 @@ system file of its own is missing. It says which packages first, and without a t
 Update without your own changes to the files of Digitalis itself. For when an update stops because of them. They move to a branch. At the end it says
 which of your own files each belongs in, and for a shortcut the lines to put there. The rest is as with digitalis update.
 
+**`digitalis version`**
+
+Which version this is: its number, its commit and its folder. It says so if files of Digitalis itself are edited. --version does the same.
+
 **`digitalis perf [on|off|toggle]`**
 
-Performance mode: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still. On its own, it switches it.
+Performance mode: no blur, shadows, motion or screen effect, and the wallpaper holds a dimmed still. On its own, it says whether it's on.
 
 **`digitalis brightness [get]`**
 
@@ -524,7 +589,7 @@ How bright the built-in screen is, in percent. It's none on a computer without a
 
 **`digitalis brightness dim [PCT]`**
 
-Dim to 15%, or to PCT, until you touch a key or the pointer. A screen that is darker already stays as it is.
+Dim to 15%, or to PCT, until you touch a key or the pointer. A screen that is nearly that dark already dims to a third of what it is.
 
 **`digitalis display panel|mirror|extend|external|next`**
 
@@ -540,13 +605,35 @@ external  Second screen only   second, tv and other
 **`digitalis display res WIDTHxHEIGHT[@HZ]|preferred|highres|highrr|default`**
 
 The second screen's resolution. preferred is the one it asks for, highres the largest, highrr the fastest. default goes back to your own settings
-file, local.conf.
+file, local.conf. A screen with settings of its own keeps them: for one, use digitalis display screen.
 
 Example: `digitalis display res 1920x1080@60`
 
 **`digitalis display scale N|auto|default`**
 
 How large things are on the second screen, from 0.25 to 4. auto leaves it to Hyprland, default to local.conf.
+
+**`digitalis display screen NAME WORD [VALUE]…`**
+
+One screen's own settings, as many as you like at once. NAME is its port, such as HDMI-A-1, or its name in `digitalis display json`.
+
+```text
+extend        a desktop of its own
+mirror OTHER  the picture of any other screen
+off           nothing
+res, scale    as above, for this screen
+at XxY        where its top left corner is on the desktop
+turn 90       turned by 0, 90, 180 or 270 degrees
+```
+
+A screen keeps them on whichever port it's plugged in. Super+P goes back to one choice for all.
+
+Example: `digitalis display screen HDMI-A-1 res 3840x2160@60 scale 1.5 at 2048x0`
+
+**`digitalis display apply [SECONDS]`**
+
+Set several screens at once, from a line of JSON on standard input, for programs. The line has {"KEY": SETTINGS}, both as `digitalis display json` has
+them. With SECONDS, it all goes back unless a line that says keep follows in time.
 
 **`digitalis gpus [igpu|both]`**
 
@@ -578,6 +665,10 @@ on puts them in the bar and the AI panel. For that, Digitalis adds itself to Cla
 
 Put on the pointer in the mode's colours, made first if need be. status says which one that is and whether it's made.
 
+**`digitalis lock`**
+
+Lock the screen (Super+L). Over ssh, from cron or on a text console, it locks the desktop that runs, and ends with 1 if it couldn't.
+
 **`digitalis sleep`**
 
 Lock the screen, then sleep. If the lock can't be confirmed, the computer stays awake and says so.
@@ -589,6 +680,23 @@ Lock after this long without a key or the pointer. The screen dims a minute befo
 **`digitalis idle sleep 15m|30m|1h|2h|never`**
 
 Sleep after this long. It never comes before the screen is off.
+
+**`digitalis idle awake on|off`**
+
+Stay awake for now: no dimming, locking or sleep by itself, on battery too. It ends when you switch it off or log out. Locking the screen yourself
+still lets it sleep.
+
+**`digitalis autostart on|off|toggle NAME`**
+
+Have a program start at login, or no longer. on takes any installed app. It's the same list as in GNOME, so it counts there too.
+
+What Digitalis does itself, such as a second applet for the network, stays out.
+
+Example: `digitalis autostart on Thunderbird`
+
+**`digitalis bar on|off`**
+
+The bar at the top. off is for a bar of your own. A Waybar that you start with files of its own is left alone in any case.
 <!-- /facts -->
 
 <a id="desktop-processes"></a><a id="run-by-the-session"></a><a id="start-and-maintain-desktop-processes"></a><a id="mode-and-window-helpers"></a>
@@ -616,10 +724,13 @@ Save your work first.
 | `digitalis lockart [build]` | Whether the lock screen's pictures for this mode are drawn. |
 | `digitalis idle apply` | Write the lock and sleep times out again and restart what keeps them. |
 | `digitalis idle watch` | The session's watch: it starts again what has died, and follows the charger, the battery, the screens and your config files. |
+| `digitalis text follow` | Give the notifications and Qt programs the text size of GNOME's setting. The panels run it when that changes. |
+| `digitalis motion follow` | Have Hyprland do what GNOME's setting says. The panels run it when that changes. |
 | `digitalis perf game-start\|game-end` | Performance mode for the length of a game. |
 | `digitalis close --after ADDRESS PID [CLASS [WORKSPACE]]` | The second half of close, for a window that has been asked already: see whether its app stays behind. |
+| `digitalis close --tray NAME` | Quit the app with that name on the session bus. It is the Quit that the bar adds to a tray icon's menu. |
 | `digitalis overview start\|restart\|stop` | Start the overview out of sight, or stop it. |
-| `digitalis zones start\|restart\|stop` | Start or stop the drag zones, and leave the on or off setting alone. |
+| `digitalis zones start\|restart\|stop` | Start or stop the program behind drag zones, the edges of windows and the shortcuts that move them. |
 | `digitalis quick start\|restart\|stop` | Start the bar's panels with none open, or stop them. |
 | `digitalis quick hush KEY` | Tell the panels that a reading of the bar was clicked for something else, such as mode: its panel waits its usual time again. |
 | `digitalis hud start\|restart\|stop` | Start the system console out of sight, or stop it. |
@@ -630,6 +741,7 @@ Save your work first.
 | `digitalis bar` | Run the bar, and start it again when it stops. |
 | `digitalis bar restart` | Start the bar afresh, and what keeps it running. |
 | `digitalis osd [start\|restart\|stop]` | The card that shows volume, brightness and Caps Lock changing. |
+| `digitalis clip start\|restart\|stop` | What puts your copies into the history, and keeps them when their program ends. |
 | `digitalis thaw [start\|restart\|stop]` | A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed. |
 | `digitalis menus [start\|restart\|stop]` | The program behind the launcher, the cheat sheet and the menus. |
 | `digitalis auth [start\|restart\|stock\|watch]` | The administrator's password prompt. |
@@ -697,6 +809,10 @@ Start the capture toolbar out of sight, or stop it. restart and quit finish a re
 
 Take the keyboard back from a menu that is stuck (Super+Ctrl+Esc). One that doesn't let go is stopped.
 
+**`digitalis clip start|restart|stop`**
+
+What puts your copies into the history, and keeps them when their program ends. After stop, nothing more is kept until the next login.
+
 **`digitalis thaw [start|restart|stop]`**
 
 A helper for terminals that stay frozen after a change of workspace, which Hyprland 0.55 has fixed. There it ends by itself.
@@ -710,7 +826,7 @@ The administrator's password prompt. stock goes back to hyprpolkitagent, watch i
 What the bar asks for its readings. Some go on printing.
 
 ```text
-mode  gpu  ollama  perf  claude  kbd  media  net  system
+mode  gpu  ollama  perf  claude  kbd  screens  media  net  system
 transport  tray
 ```
 <!-- /facts -->

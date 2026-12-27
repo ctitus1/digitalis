@@ -11,7 +11,7 @@ tests/wall/test_library.py` or with pytest.
 from __future__ import annotations
 
 import json
-import os
+import random
 import shutil
 import subprocess
 import sys
@@ -32,9 +32,16 @@ def test_ids() -> None:
     assert L.slug("My Holiday (2024)")[0] == "my-holiday-2024"
     assert L.unique_id("a", {"a"}, ["hevc"]) == "a-hevc"
     assert L.unique_id("a", {"a", "a-hevc"}, ["hevc"]) == "a-2"
+    long = "x" * 48                                     # an index and a playlist take no longer id
+    assert L.unique_id(long, {long}, ["h264", "aac", "hevc"]) == "x" * 46 + "-2"
     assert L.humanise("bbb-meadow-1080p60-hevc") == "Bbb Meadow 1080p60 HEVC"
     assert L.clean_name("  bad\tapple\x00 ") == "bad apple" and len(L.clean_name("x" * 100)) == 48
     assert L.clean_name("x" * 48) == "x" * 48 and L.clean_name("x" * 49).endswith("…")      # cut, and seen to be
+    for name in ("Trip 👨‍👩‍👧", "می‌خواهم"):                  # joined by a character that has no width
+        assert L.clean_name(name) == name
+    assert L.clean_name("\u200d ") == "" and L.clean_name("e\u0301te\u0301") == "été"        # as macOS writes a file's name
+    for kept, typed in (("Été", "e\u0301te\u0301"), ("E\u0301te\u0301", "été")):
+        assert L.find({"clips": {"x": {"name": kept}}}, typed) == ("clips", "x")
     assert L.clean_dur("2m") == 120.0 and L.clean_dur(30) == 30.0 and L.clean_dur("clip") == "clip"
     assert L.clean_dur("3x") == "3x" and L.clean_dur("10x") == "10x" and L.clean_dur("0x") is L.clean_dur("00x") is None
     assert L.clean_dur("0") is None and L.clean_dur("soon") is None
@@ -63,6 +70,13 @@ def test_an_index_that_cannot_be_read() -> None:
     L.INDEX.parent.mkdir(parents=True, exist_ok=True)
     L.INDEX.write_text("{ not json")
     assert "library.json is damaged" in L.load()["trouble"]
+    good = {"name": "Good", "state": "ready", "src": __file__, "used": 2, "probe": {"dur": 4.0, "codec": "h264"}}
+    L.INDEX.write_text(json.dumps({"clips": {"good": good}}))
+    assert "trouble" not in L.load() and L.load()["clips"]["good"] == good
+    bad = {"name": 5, "src": 5, "used": "x", "state": [], "probe": {"dur": None, "fps": "a", "codec": []}}
+    L.INDEX.write_text(json.dumps({"clips": {"good": good, "a-b": bad}}))
+    lib = L.load()                                          # one wrong entry doesn't stop the others
+    assert "library.json is damaged" in lib["trouble"] and lib["clips"] == {"good": good, "a-b": {"name": "A B", "probe": {}}}
     L.INDEX.unlink()
     if had is not None:
         L.INDEX.write_bytes(had)
@@ -106,6 +120,8 @@ def test_resolve_and_reels() -> None:
     r = L.reels()["night"]
     assert r.pop("token") and r == {"name": "Night shift", "order": "loop", "transition": "cut", "on_kick": True,
                  "items": [{"kind": "scene", "scene": "rain"}]}, r
+    odd = {"kind": None, "scene": "spectrum", "looks": 5, "layers": "rings+hud", "every": "x", "transition": [], "dur": "clip"}
+    assert L.clean_reel({"items": [odd]})["items"] == [{"scene": "rain", "layers": ["rings", "hud"], "dur": "clip"}]
     assert L.remove_reel("night") and "night" not in L.reels()
 
 
@@ -134,7 +150,7 @@ def test_imports() -> None:
     cut2 = src / "cut_fast.mp4"                     # its index first: whole header, a third of the frames
     cut2.write_bytes(fast.read_bytes()[: fast.stat().st_size // 3])
     junk = src / "random.mp4"
-    junk.write_bytes(os.urandom(50_000))
+    junk.write_bytes(random.Random(1).randbytes(50_000))      # the same each time: ffprobe takes some noise for a video
 
     a = L.add(h264)
     e = L.load()["clips"][a]

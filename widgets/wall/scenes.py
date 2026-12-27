@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-import os
 import sys
 import time
 from collections.abc import Callable
@@ -120,7 +119,6 @@ class Scenes:
         self.reel_serial = None             # the last playlist switch seen here
         self.trans_run = None               # (kind, start, length) of a running transition
         self.trans_until = 0.0              # TRANS_WAIT's end
-        self.last = None                    # (framebuffer, size) of the last picture (area.py)
         while GL.glGetError() != GL.GL_NO_ERROR:        # errors left by others
             pass
         try:
@@ -128,10 +126,10 @@ class Scenes:
             # Each glyph scene is (per-cell program, full-screen program). Where a float texture
             # can't be drawn into, it is (None, one program that does both).
             was = gl_int(GL.glGetIntegerv(GL.GL_DRAW_FRAMEBUFFER_BINDING))
-            baked = os.environ.get("DIGITALIS_WALL_ONE_PASS") != "1" and self._cell_target(8, 8)
+            baked = self._cell_target(8, 8)
             GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, was)
             if not baked:
-                print("wall: glyph scenes in one pass (asked for, or no float render target)", file=sys.stderr, flush=True)
+                print("wall: glyph scenes in one pass (no float render target)", file=sys.stderr, flush=True)
             for name, halves in GLYPH_SCENES.items():
                 cells_fs, show_fs, one_fs = glyph_scene(*halves)
                 self.makers[name] = lambda c=cells_fs, s=show_fs, o=one_fs: (
@@ -310,9 +308,9 @@ class Scenes:
     def frame(self, app: "WallApp", scene: str, w: float, h: float, px: float, dim: float, show: float) -> None:
         """Draw one frame, through a playlist's transition while one runs.
 
-        At a switch, `last` (the picture on the screen) is copied, whatever caused the switch. The
-        incoming item is drawn into a texture and composited over that copy; to draw both live would
-        double the cost. The transition waits up to TRANS_WAIT for the item's first picture.
+        The incoming item is drawn into a texture and composited over the picture that keep() took;
+        to draw both live would double the cost. The transition waits up to TRANS_WAIT for the item's
+        first picture.
         """
         reel = app.reel if app.scene == "reel" else None
         if reel is None and self.trans_gl is not None:      # frees three screen-sized textures (49 MB)
@@ -326,9 +324,10 @@ class Scenes:
         if reel is not None and reel.serial != self.reel_serial:
             seen, self.reel_serial = self.reel_serial, reel.serial
             kind, length = reel.trans
-            self.trans_run = None
-            if seen is not None and kind != "cut" and self.trans_gl is not None and self.last is not None:
-                self.trans_gl.keep(int(w), int(h), *self.last)
+            self.trans_run, kept = None, self.trans_gl.kept if self.trans_gl is not None else None
+            if self.trans_gl is not None:
+                self.trans_gl.kept = None
+            if seen is not None and kind != "cut" and kept == (int(w), int(h)):
                 self.trans_run, self.trans_until = (kind, now, length), now + TRANS_WAIT
         run = self.trans_run
         if run is not None and now - run[1] < run[2]:
@@ -340,6 +339,21 @@ class Scenes:
         else:
             self.trans_run = None
             self.draw(app, scene, w, h, px, dim, show)
+
+    def keep(self, app: "WallApp", w: float, h: float, px: float, dim: float, show: float) -> None:
+        """Keep the picture on the screen for a transition. Call it before the playlist moves on.
+
+        Nothing has moved since that picture, so it is drawn again. After two steps before a frame,
+        the one kept at the first stays: the item between was never seen.
+        """
+        reel, scene = app.reel, self.pick(app.view())
+        if self.trans_gl is None or scene is None or reel is None or reel.serial != self.reel_serial:
+            return
+        was = gl_int(GL.glGetIntegerv(GL.GL_DRAW_FRAMEBUFFER_BINDING))
+        try:
+            self.trans_gl.keep(int(w), int(h), self.turning(), lambda: self.frame(app, scene, w, h, px, dim, show))
+        finally:
+            GL.glBindFramebuffer(GL.GL_FRAMEBUFFER, was)
 
     def draw(self, app: "WallApp", scene: str, w: float, h: float, px: float, dim: float, show: float) -> None:
         """Draw one frame of `scene`, dimmed by `dim`; `show` is how much of what moves is shown."""

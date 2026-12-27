@@ -50,6 +50,9 @@ check("another's is left alone", f.exists())
 resident.write_pid("test")
 resident.drop_pid("test")
 check("one's own goes", not f.exists())
+resident.write_pid("hud")
+check("a screen reader hears a name", resident.GLib.get_prgname() == "System console")
+resident.drop_pid("hud")
 
 # The successor writes its number while this process leaves, held up between its look at the file
 # and the removal. The successor's must still be there. It is already running and waits for a line,

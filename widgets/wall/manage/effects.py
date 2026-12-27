@@ -177,7 +177,7 @@ class Effects:
             self.fx_list.append(grid)
         else:
             self.fx_list.append(empty_note("No effect by that name", "Esc clears the search.") if q else
-                                empty_note("No effects found", "They belong in widgets/wall/looks."))
+                                empty_note("No effects found", "A part of Digitalis is missing."))
         self.count_fx()
         self.light_fx()
 

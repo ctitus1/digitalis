@@ -36,16 +36,18 @@ PAM_LOCK=$ROOT/etc/pam.d/digitalis-lock
 WATCHES=$ROOT/etc/sysctl.d/60-digitalis-inotify.conf
 KBD_RULE=$ROOT/etc/udev/rules.d/70-digitalis-mysticlight.rules
 
-usage() { echo "usage: install/uninstall.sh [--dry-run] [--yes]
+usage() { echo "usage: install/uninstall.sh [--dry-run] [--yes] [--everyone]
   Takes Digitalis out and puts back what it moved aside. The packages stay.
-  --dry-run  List everything it would do, and do none of it.
-  --yes      Don't ask, not even inside Hyprland. The boot and login screens go
-             back to the system's too. sudo may still want your password."; }
-DRY=0 YES=0
+  --dry-run   List everything it would do, and do none of it.
+  --yes       Don't ask, not even inside Hyprland. The boot and login screens go
+              back to the system's too. sudo may still want your password.
+  --everyone  Take out what all accounts share, even if another one uses Digitalis."; }
+DRY=0 YES=0 EVERYONE=0
 while (($#)); do
   case "$1" in
     --dry-run|-n) DRY=1 ;;
     -y|--yes) YES=1 ;;
+    --everyone) EVERYONE=1 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "uninstall.sh: There's no option '$1'." >&2; usage >&2; exit 2 ;;
   esac
@@ -53,6 +55,11 @@ while (($#)); do
 done
 [[ $EUID -eq 0 ]] && { echo "uninstall.sh: Run it as yourself, without sudo. It asks for your password when it needs it." >&2; exit 1; }
 
+# The gear menu is GDM's. Other login screens have a list of sessions.
+case "$(readlink /etc/systemd/system/display-manager.service 2>/dev/null || true)" in
+  */gdm*) menu="from the gear menu" ;;
+  *) menu="at the login screen" ;;
+esac
 g() { if [[ -t 1 ]]; then printf '\033[38;2;255;130;0m%s\033[0m\n' "$*"; else printf '%s\n' "$*"; fi; }
 warn() { if [[ -t 2 ]]; then printf '\033[38;2;255;200;0m%s\033[0m\n' "$*"; else printf '%s\n' "$*"; fi >&2; }
 ask() {  # ask QUESTION: 0 = yes (--yes says yes; without a terminal, no)
@@ -165,17 +172,34 @@ if ((DRY)); then
 else g "Digitalis uninstaller"; fi
 if [[ "${XDG_CURRENT_DESKTOP:-}" == Hyprland* ]] && ((!DRY)); then
   warn "You're in Hyprland, and this takes out files it's using. Save your work first.
-It's safer from GNOME: log out, pick Ubuntu from the gear menu and run it there."
+It's safer from GNOME: log out, pick Ubuntu $menu and run it there."
   ask "Go on here anyway?" || { echo "Nothing changed."; exit 1; }
 elif ((!DRY)); then
   ask "Take Digitalis out of your account and the system?" || { echo "Nothing changed."; exit 1; }
 fi
+# What all accounts share stays if this one may not change it, or if another one's desktop needs it.
+kept_for="" unseen=""
+may_sudo() { sudo -n true 2>/dev/null || [[ " $(id -nG) " =~ \ (sudo|admin|wheel)\  ]] || sudo -n -l >/dev/null 2>&1; }
+others() {  # the other accounts with Digitalis. With `unseen`, those whose home can't be read without sudo
+  local name uid home
+  while IFS=: read -r name _ uid _ _ home _; do
+    ((uid >= 1000 && uid < 60000 && uid != EUID)) && [[ -d "$home" ]] || continue
+    if [[ "${1:-}" == unseen ]]; then [[ -x "$home" ]] || sudo -n true </dev/null 2>/dev/null || echo "$name"
+    elif [[ -L "$home/.local/bin/digitalis" ]] || sudo -n test -L "$home/.local/bin/digitalis" </dev/null 2>/dev/null; then echo "$name"; fi
+  done < <(getent passwd)
+}
+if ((system_work)); then
+  if ! may_sudo; then kept_for="your account may not use sudo"
+  else
+    ((DRY)) || sudo -v || { echo "Nothing changed."; exit 1; }
+    who="$(others | paste -sd, | sed 's/,/, /g')" unseen="$(others unseen | paste -sd, | sed 's/,/, /g')"
+    [[ -z "$who" ]] || ((EVERYONE)) || kept_for="also in use by $who"
+  fi
+fi
+[[ -z "$kept_for" ]] || units=()
 # Asked before anything changes: from here on it needs nobody (and a terminal whose font goes may close).
 give_boot=0
-if ((!DRY)) && boot_installed && ask "Give the boot and login screens back to the system too, for every account?"; then give_boot=1; fi
-if ((system_work && !DRY)); then
-  sudo -v
-fi
+if ((!DRY)) && [[ -z "$kept_for" ]] && boot_installed && ask "Give the boot and login screens back to the system too, for every account?"; then give_boot=1; fi
 
 undone=0                                             # something couldn't be put back: the ending says so
 # Report a step that fails or is cancelled, and go on with the rest.
@@ -203,7 +227,7 @@ if ((in_steam && DRY)); then                         # (not where one of yours i
 fi
 # Also look in folders of ~/.config that are links, to dotfiles for example. `find` doesn't enter
 # them.
-places=("$C/" "$HOME/.local/bin/")
+places=("$C/" "$HOME/.local/bin/" "$HOME/.local/share/bash-completion/")
 for d in "$C"/* "$C/systemd/user"; do
   if [[ -L "$d" && -d "$d" ]] && ! ours "$d"; then places+=("$d/"); fi
 done
@@ -217,7 +241,7 @@ done < <(find "$HOME/" -maxdepth 1 -type l -print0
          find "${places[@]}" -maxdepth 3 -path "$REPO" -prune -o -type l -print0 2>/dev/null)
 # The files rendered from templates/ outside ~/.config/digitalis, and hypridle's, which `digitalis
 # idle` writes. Those of the user's own manifest too: nothing changes their colours any longer.
-mapfile -t rendered < <(python3 - "$REPO/templates/manifest.toml" "$C/digitalis/templates/manifest.toml" <<'PY'
+mapfile -t rendered < <(/usr/bin/python3 - "$REPO/templates/manifest.toml" "$C/digitalis/templates/manifest.toml" <<'PY'
 import os, sys, tomllib
 for path in sys.argv[1:]:
     try:
@@ -276,7 +300,7 @@ done < <(find "$HOME/" -maxdepth 1 \( -name '*.pre-digitalis' -o -name '*.pre-di
 # ─────────────────────────────────────────────────────────────── settings
 g "» Settings shared with GNOME"
 # The accent of the present mode. Any of GNOME's names can be a mode's, so only this one is reset.
-accent="$(python3 - "$REPO" <<'PY' 2>/dev/null || true
+accent="$(/usr/bin/python3 - "$REPO" <<'PY' 2>/dev/null || true
 import sys
 sys.path.insert(0, sys.argv[1] + "/lib")
 from digitalis import looks
@@ -296,7 +320,7 @@ ours_value() {
     *" font-rendering") [[ "$v" == manual ]] ;;
     *" button-layout") [[ "$v" == appmenu: || "$v" == appmenu:close ]] ;;
     *" color-scheme") [[ "$v" == prefer-dark ]] ;;
-    *" style-scheme"|*" scheme") [[ "$v" == digitalis ]] ;;
+    *" style-scheme"|*" scheme") [[ "$v" == digitalis || "$v" == digitalis-* ]] ;;
     *" accent-color") [[ -n "$accent" && "$v" == "$accent" ]] ;;
     *) return 1 ;;
   esac
@@ -345,6 +369,10 @@ shopt -s nullglob
 gone_all "the GTK themes $(short "$DATA")/themes/Digitalis-*" "$DATA"/themes/Digitalis-*
 gone_all "the icon themes $(short "$DATA")/icons/Digitalis-*" "$DATA"/icons/Digitalis-*
 gone_all "the pointers ~/.icons/Digitalis-Cursor*" "$HOME"/.icons/Digitalis-Cursor* "$HOME"/.icons/.Digitalis-Cursor*
+# one colour scheme for each built-in mode (write_schemes in lib/digitalis/render.py)
+for f in "$DATA"/*gtksourceview-*/styles/digitalis-*.xml; do
+  grep -qs 'DIGITALIS generated' "$f" && gone "$f"
+done
 # install/desktop.sh's launcher entries (tagged), its copies for Ptyxis and the game launchers, and
 # the link to GNOME's default apps.
 for f in "$DATA"/applications/*.desktop; do
@@ -384,6 +412,13 @@ shopt -u nullglob
 
 # ─────────────────────────────────────────────────────────────── system
 g "» The system, for every account"
+if [[ -n "$kept_for" ]]; then
+  echo "  All of it stays: $kept_for."
+  [[ "$kept_for" != also* ]] || echo "  With --everyone it goes, and those accounts lose what they need of it."
+fi
+if ((DRY)) && [[ -z "$kept_for" && -n "$unseen" ]]; then
+  echo "  A dry run can't see whether Digitalis is in use by $unseen too. If it is, all of this stays:"
+fi
 if ((${#units[@]})); then
   if ((DRY)); then printf '  Would let %s start by itself again\n' "${units[@]}"
   elif sudo systemctl --global enable "${units[@]}" 2>/dev/null; then printf '  %s starts by itself again\n' "${units[@]}"
@@ -391,16 +426,16 @@ if ((${#units[@]})); then
     sudo systemctl --global enable ${units[*]}"; fi
 fi
 for f in "$PAM_LOCK" "$WATCHES"; do
-  [[ -e "$f" ]] && grep -q '^# DIGITALIS' "$f" || continue
+  [[ -z "$kept_for" && -e "$f" ]] && grep -q '^# DIGITALIS' "$f" || continue
   if ((DRY)); then echo "  Would remove $f"
   elif sudo rm -f "$f"; then echo "  Removed $f"
   else left "$f is still there. sudo rm $f takes it out."; fi
 done
-if [[ -e "$KBD_RULE" ]]; then
+if [[ -z "$kept_for" && -e "$KBD_RULE" ]]; then
   if ((DRY)); then echo "  Would remove $KBD_RULE, the keyboard's rule"
   else "$REPO/install/keyboard.sh" --undo || left "The keyboard's rule may still be there. install/keyboard.sh --undo removes it."; fi
 fi
-if boot_installed; then
+if [[ -z "$kept_for" ]] && boot_installed; then
   if ((DRY)); then
     g "» Boot and login screens, for every account. It asks first."
     DIGITALIS_STEP=1 "$REPO/install/boot.sh" --undo --dry-run
@@ -416,7 +451,8 @@ mapfile -t pk < <(recorded package)
 # The packages stay in it: a second run, or one after a second install, names them again.
 ((!DRY && !undone)) && rm -f -- "$STATE_DIR/install.log" "$STATE_DIR/window-buttons"
 if ((!DRY && !undone)) && [[ -f "$STATE" ]]; then
-  if ((${#pk[@]})); then printf 'package %s\n' "${pk[@]}" >"$STATE"; else rm -f -- "$STATE"; fi
+  rest="$(grep -E "^(package${kept_for:+|unit-disabled}) " "$STATE" || true)"
+  if [[ -n "$rest" ]]; then printf '%s\n' "$rest" >"$STATE"; else rm -f -- "$STATE"; fi
 fi
 
 # ─────────────────────────────────────────────────────────────── fonts
@@ -447,7 +483,8 @@ if [[ "$(getent passwd "$(id -u)" | cut -d: -f7)" == */zsh ]]; then
   for i in "${!pk[@]}"; do [[ "${pk[i]}" != zsh ]] || unset "pk[i]"; done
   echo "  zsh, since it's your login shell. chsh -s /bin/bash changes that; then sudo apt remove zsh"
 fi
-if ((${#pk[@]})); then
+if [[ -n "$kept_for" ]]; then echo "  The packages: $kept_for"
+elif ((${#pk[@]})); then
   echo "  The packages the installer added, since other programs may need them by now. This removes them.
     Read apt's list before you agree:"
   echo "    sudo apt remove ${pk[*]}" | fold -s -w 72 | sed -e '2,$s/^/      /' -e '$!s/ *$/ \\/'      # (can be copied whole)
@@ -460,5 +497,5 @@ elif ((undone)); then warn "Some of Digitalis is still here. The warnings above 
 or run install/uninstall.sh again."; exit 1
 elif [[ "${XDG_CURRENT_DESKTOP:-}" == Hyprland* ]]; then
   g "Digitalis is uninstalled, its shortcuts and menus too. To log out, run: hyprctl dispatch exit
-Then pick Ubuntu from the gear menu."
-else g "Digitalis is uninstalled. Log out, and pick Ubuntu from the gear menu."; fi
+Then pick Ubuntu $menu."
+else g "Digitalis is uninstalled. Log out, and pick Ubuntu $menu."; fi

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -25,6 +26,7 @@ CURRENT = STATE_DIR / "current"
 # widgets/common/env.py.
 RUN = (Path(os.environ["XDG_RUNTIME_DIR"]) / "digitalis" if os.path.isdir(os.environ.get("XDG_RUNTIME_DIR", ""))
        else Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "digitalis" / "run")
+WELCOME = RUN / "welcome"                # the number of the first login's card, while it is up
 TEMPLATES = REPO / "templates"
 SELF = str(Path(__file__).resolve().parents[2] / "bin" / "digitalis")
 
@@ -73,10 +75,15 @@ def usage(form: str, note: str = "") -> NoReturn:
     sys.exit(2)
 
 
+def point(text: str) -> str:
+    """Return 1.25 for 1,25, which is what many keypads type. Any other text stays as it is."""
+    return re.sub(r"^([+-]?\d*),(\d+)$", r"\1.\2", text)
+
+
 def number(args: list[str], i: int = 0) -> float | None:
     """Return args[i] as a finite number, or None if it is missing, no number, inf or nan."""
     try:
-        v = float(args[i])
+        v = float(point(args[i]))
     except (IndexError, ValueError):
         return None
     return v if math.isfinite(v) else None

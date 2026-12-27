@@ -6,10 +6,10 @@ import os
 import shutil
 import sys
 
-from .base import HOME, REPO, usage
+from .base import HOME, REPO, Fail, usage
 from .proc import terminal
 from .hypr import hypr_json, hyprctl, in_hyprland, windows_now
-from .residents import quick_close
+from .residents import heard, quick_close, told_already
 
 
 def opencode_exe() -> str | None:
@@ -26,6 +26,11 @@ def place_mod():
     return mod
 
 
+def zones_took_it() -> bool:
+    """Return whether the key's word is with the drag zones already. If they hang, they are ended."""
+    return told_already() and heard("zones")
+
+
 def cmd_snap(args: list[str]) -> None:
     """Handle `digitalis snap`: put the focused window in a half of the screen.
 
@@ -35,7 +40,8 @@ def cmd_snap(args: list[str]) -> None:
     pl = place_mod()
     if len(args) != 1 or args[0] not in pl.HALVES:
         usage("snap")
-    pl.half_key(args[0])
+    if not zones_took_it():
+        pl.half_key(args[0])
 
 
 def cmd_equalize(args: list[str]) -> None:
@@ -46,9 +52,13 @@ def cmd_equalize(args: list[str]) -> None:
     """
     if args:
         usage("equalize")
+    if zones_took_it():
+        return
     sys.path.insert(0, str(REPO / "widgets" / "zones"))
     tiles = importlib.import_module("tiles")
-    print(tiles.equalize())
+    if (said := tiles.equalize()) == tiles.OTHER_LAYOUT:
+        raise Fail(said)
+    print(said)
 
 
 def toggle_app(cls: str, *cmd: str, close: bool = True, opacity: float | None = None) -> None:

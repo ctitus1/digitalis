@@ -9,7 +9,7 @@
 //! cost medium
 //! group solid
 //! use stage
-//! param strength float 0.2 2.0 1.0 "Brightness"
+//! param strength float 0.6 2.0 1.0 "Brightness"
 //! param falloff  float 0.5 4.0 1.8 "Edge fade"
 //! param react    float 0.0 1.0 0.4 "Music"
 

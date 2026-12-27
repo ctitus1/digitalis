@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """AI: an Ollama model whose unload fails says so under its row, until it is tried again."""
+import os
 import time
 from datetime import UTC, datetime
 from urllib.error import HTTPError
@@ -57,7 +58,7 @@ def test_what_one_answer_cannot_say() -> None:
     for path in ("tags", "ps"):
         was, says[path] = says[path], TimeoutError("timed out")
         p.show_ollama(p.read_ollama())
-        assert "qwen" in p.stuck and "qwen" in p.model_rows.rows and p.o_state.get_text() == ("LAST READING" if path == "ps" else "RUNNING"), path
+        assert "qwen" in p.stuck and "qwen" in p.model_rows.rows and p.o_state.get_text() == ("LAST READING" if path == "ps" else "LOADED"), path
         says[path] = was
     says["ps"] = {"models": []}
     says["tags"] = HTTPError("", 500, "busy", None, None)
@@ -95,7 +96,7 @@ def test_no_answer_is_not_nothing_loaded() -> None:
 def test_a_limit_past_its_reset_is_an_old_reading() -> None:
     """Claude Code hasn't run since the window ended.
 
-    There is no alarm colour, and the header doesn't use this reading.
+    There is no alarm colour.
     """
     p = q.AI(App())
     at = lambda s: datetime.fromtimestamp(time.time() + s, UTC).isoformat()
@@ -106,9 +107,22 @@ def test_a_limit_past_its_reset_is_an_old_reading() -> None:
         return [(v.has_css_class("warn") or v.has_css_class("bad"), "closest to its limit" in when.get_text(),
                  v.get_text() == "—" and when.get_text().startswith("Reset ") and "Last seen at" in when.get_text())
                 for v, _lv, when in p.lrows]
-    assert show(9000, 900) == [(True, False, False), (True, True, False)] and p.last_sub == "week 75% · 5 hours 96%"
-    assert show(9000, -60) == [(True, False, False), (False, False, True)] and p.last_sub == "week 75%"
-    assert show(-60, -60) == [(False, False, True)] * 2 and p.last_sub == "limits reset"
+    assert show(9000, 900) == [(True, False, False), (True, True, False)]
+    assert show(9000, -60) == [(True, False, False), (False, False, True)]
+    assert show(-60, -60) == [(False, False, True)] * 2
+
+
+def test_a_reset_is_told_in_the_present_time_zone() -> None:
+    """TZ stands in for /etc/localtime: the C library keeps both."""
+    was = os.environ.get("TZ")
+    at = time.time() + 7200
+    try:
+        for zone, off in (("AAA+3", -3), ("BBB-4", 4)):
+            os.environ["TZ"] = zone
+            assert time.strftime("%a %H:%M", time.gmtime(at + off * 3600)) in q.until(datetime.fromtimestamp(at, UTC).isoformat(), 5), zone
+    finally:
+        os.environ.pop("TZ") if was is None else os.environ.update(TZ=was)
+        time.tzset()
 
 
 if __name__ == "__main__":

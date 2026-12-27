@@ -22,6 +22,8 @@ from .render import QT_SRCS, render_all
 from .switch import apply_mode, drift_start
 from .live import LiveHue
 
+from common.hypr import dark          # base has put widgets/ on sys.path
+
 DRIFT_PERIOD = 120.0                                # s for a full turn, so 3 degrees a second
 DRIFT_FAST = 0.2                                    # s between two hues for the quick surfaces
 DRIFT_APPS = 1.0                                    # s between two for terminals, Neovim and mako
@@ -40,7 +42,7 @@ def drift_held() -> str | None:
         mons = json.loads(hypr_ipc("j/monitors"))
     except (OSError, ValueError):
         return "no Hyprland"
-    if mons and all(not m.get("dpmsStatus", True) for m in mons):
+    if dark(mons):
         return "screen off"
     return None
 

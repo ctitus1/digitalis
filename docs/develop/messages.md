@@ -81,6 +81,7 @@ flowchart LR
   n2 --> n11
   n5 --> n11
   n3 --> n12
+  n2 --> n12
 ```
 <!-- /facts -->
 
@@ -89,6 +90,11 @@ It never waits for a client: one that says nothing is dropped after a second, an
 It closes the connection before the word is handled, so nothing tells the sender how that went.
 Only `ping` and an unknown word get an answer, a line of JSON.
 A `ping` that isn't answered in 2 seconds means that the widget runs but is stuck.
+
+The kernel takes a word for a widget that hangs, so the sender can't tell. `dg.sh`, `menu.sh` and `digitalis` therefore send a `ping` after the word of a key.
+If no answer comes, `heard()` in `lib/digitalis/residents.py` looks closer. A widget whose main thread did nothing for 3 seconds, or was busy for 10,
+is ended, and a new one does what the key asked for. Time in which Hyprland stands still doesn't count.
+The word is never sent again to the same widget: one that was only busy still reads the first.
 
 <!-- facts: messages -->
 | Endpoint | Message | What it does |
@@ -100,6 +106,7 @@ A `ping` that isn't answered in 2 seconds means that the widget runs but is stuc
 | `menu.fifo` | `emoji` | Open or close the emoji picker |
 | `menu.fifo` | `keys` | Open or close the cheat sheet |
 | `menu.fifo` | `win` | Open or close the options of the focused window |
+| `menu.fifo` | `titlebar` | The same, at the pointer, which is on the title bar's button |
 | `menu.fifo` | `menu` | Open or close the Digitalis menu |
 | `menu.fifo` | `power` | Open or close the power menu |
 | `menu.fifo` | `clip` | Open or close the clipboard history |
@@ -122,12 +129,16 @@ A `ping` that isn't answered in 2 seconds means that the widget runs but is stuc
 | `snap.sock` | `ping` | Answer `{"ok": true}` once the main loop has a moment |
 | `zones.sock` | `snap l\|r\|u\|d` | Put the focused window on that half. Told again, maximise it |
 | `zones.sock` | `equalize` | Even out the tiles |
+| `zones.sock` | `zones` | Read again whether drag zones are on |
 | `zones.sock` | `ping` | Answer `{"ok": true}` once the main loop has a moment |
 | `hud.sock` | `ping` | Answer `{"ok": true}` once the main loop has a moment |
-| `osd.fifo` | `vol PCT MUTED` | Show the volume. MUTED is 0 or 1 |
-| `osd.fifo` | `mic MUTED` | Show whether the microphone is muted |
+| `osd.fifo` | `vol PCT MUTED\|none` | Show the volume. MUTED is 0 or 1. `none`: there is no output |
+| `osd.fifo` | `mic MUTED\|none` | Show whether the microphone is muted. `none`: there is none |
+| `osd.fifo` | `light PCT` | Show the level of the keyboard's light |
 | `osd.fifo` | `brt up\|down\|show` | Step the brightness and show it, or only show it |
 | `osd.fifo` | `caps` | Show Caps Lock, read from Hyprland a moment later |
+| `osd.fifo` | `layout` | Go to the next keyboard layout and show its name |
+| `osd.fifo` | `dnd 0\|1` | Show whether Do not disturb is on |
 | `osd.fifo` | `disp [show]` | Show the screen arrangements, or step to the next one |
 | `osd.fifo` | `scratch [away]` | Say that the scratchpad is empty, or stop saying it |
 | `osd.fifo` | `quit` | Exit |
@@ -185,6 +196,7 @@ Take one with `resident.on_signal(sig, handler, stay=True)`. A plain GLib callba
 | `SIGRTMIN+1` | `waybar` | Read **CLAUDE** again |
 | `SIGRTMIN+2` | `waybar` | Run the user's own readings again |
 | `SIGRTMIN+7` | `waybar` | Read **KBD** again |
+| `SIGRTMIN+11` | `waybar` | Count the screens again |
 | `SIGRTMIN+8` | `waybar` | Read **PERF** again |
 | `SIGRTMIN+9` | `waybar` | Read the mode tab again |
 | `SIGRTMIN+10` | `waybar` | Read the recording's time again |

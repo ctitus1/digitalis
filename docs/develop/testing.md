@@ -5,7 +5,7 @@ Which test fits which change, how to run it, and what no test here can show.
 There is no CI service. `tools/check` is the whole of it.
 
 ```sh
-tools/check                          # after an edit: the linters, the docs and every short test. Half a minute
+tools/check                          # after an edit: the linters, the docs and every short test. Under a minute
 tools/check core docs                # the tests of some areas, long ones too
 python3 tests/core/test_state.py     # one file. Exit 0 is a pass
 tools/check --changed                # before a commit: also the long tests that cover what you changed
@@ -61,9 +61,13 @@ A test is a script named `test_WHAT.py` that exits 0. `tools/check` finds it by 
 - **Share nothing.** Several tests run at once, so no fixed path, port or socket.
 - **Touch nobody.** No sound, no notification, no key of the real session. `tools/check` gives the tests a session bus that isn't there. A test that needs one starts its own.
 - **See it fail.** Take your change out once, and check that the test notices.
+- **Any input is a kind of input.** `tests/core/test_any_*.py` spoil what a person or another program writes, and its reader must answer: `file` has the settings,
+  the library and the playlists, `media` the models and ffprobe's answers, `message` the wallpaper's socket and the volume card's FIFO, `command` odd arguments.
+  If you add such a file or message, add it there. A failure prints the smallest input and the command that repeats it. `test_any_file.py 7 20` takes other
+  mistakes, by the seed 7, and 20 times as many. Add an input that failed to the ones that come first. `tests/session/test_monkey.py` does the same with keys.
 - **Say what was wanted.** Give an assertion that compares values the values: `assert got == want, (got, want)`.
 
-A file has 180 seconds. After 170, a test with the core rig prints where it stands. Session tests run last, up to three at a time, and one that fails gets a second try alone,
+A file has 180 seconds, one of `tests/session` 300. There, 90 seconds without a new check end it sooner. After 170, a test with the core rig prints where it stands. Session tests run last, up to three at a time, and one that fails gets a second try alone,
 because another desktop starting beside it can make it late. A test that passes only alone still needs a look.
 
 ## The sealed session
@@ -88,6 +92,8 @@ The only device in it is the GPU: the integrated one, or a virtual machine's. No
 | An effect or a layer | `tools/dev shot effect:halftone --set cell=6` |
 | A scene at a moment | `tools/dev shot scene:rain+rings --time 30 --set rings.react=1` |
 | A scene over time, in two modes, on one sheet | `tools/dev shot scene:rain --time 1,10,30 --mode sodium,neon` |
+| What your change did to a picture | `tools/dev shot menu quick:audio bar --against main` |
+| Windows of X11 programs, another language | `tools/dev box --x11 --lang de_DE.UTF-8 probe.py` |
 | Anything else | `tools/dev box 'digitalis theme neon; grim $OUT/neon.png'`, or `tools/dev box probe.py` |
 
 - `try` starts in the mode you use. It says what a key you took did before, which row of a menu is lit and where each of your templates was written.
@@ -97,6 +103,9 @@ The only device in it is the GPU: the integrated one, or a virtual machine's. No
   A script can lie anywhere and use the rig: [Without a test](../../tests/session/README.md#without-a-test).
 - `--own` gives `shot` and `box` your own files too, such as a menu row, a panel or an effect, and starts them in the mode you use.
 - A scene or an effect whose picture isn't opaque fails, because the desktop would show white or a window behind it there.
+- `--against main` takes each picture from that branch as well, and says how much differs and where. `NAME-against.png` has the earlier one, the present one and
+  the difference below each other. The clock, the live figures of the console and the caret of a text field always differ. No
+  picture is kept in the repository for this: one from another GPU or another font would differ everywhere.
 - Pictures are `NAME-MODE.png`, so two modes don't replace each other.
 
 Look at each picture at its full size, in two modes and on a small screen, before you call a change of the interface right.

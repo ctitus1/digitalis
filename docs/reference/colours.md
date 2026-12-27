@@ -12,7 +12,7 @@ To change the colour or mix your own, start with [the guide](../guides/colour.md
 | **SODIUM** | The orange of old street lamps. | `#f17b00` | `orange`, `sodium`, `flipper` |
 | **RADIUM** | The green of a luminous watch dial. | `#74b600` | `green`, `radium`, `nvidia` |
 | **ARGON** | The violet of an argon tube. | `#a08cfa` | `purple`, `argon`, `foxglove`, `violet` |
-| **NEON** | Neon-sign blue. Neon itself glows red-orange. | `#00b1dc` | `blue`, `neon` |
+| **NEON** | The blue of a neon sign. | `#00b1dc` | `blue`, `neon` |
 | **LITHIUM** | The pink of lithium in a flame. | `#f9639d` | `pink`, `lithium` |
 | **IRIDIUM** | The whole spectrum, once round every 2 minutes. | changes | `rainbow`, `iridium` |
 <!-- /facts -->

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3
 """digitalis-keys: the cheat sheet, every shortcut with a description, read live from Hyprland.
 
 Shortcuts with one description share a row: several ways to do one thing (Super+Q, Alt+F4), or a
@@ -11,6 +11,7 @@ reads the colours again. Started without a terminal, it logs to RUN/keys.log.
 """
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -24,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "menu"))
 import card  # also loads GTK and puts widgets/ on the path
 from card import GLib, Gtk  # noqa: E402
 from common import env as _env
-from common import binds, hypr, layout, modal, resident  # noqa: E402
+from common import binds, hypr, layout, modal, procs, resident  # noqa: E402
 
 HOME = Path.home()
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
@@ -40,26 +41,31 @@ NAMED = {
     "the window that way": {"left": "the window on the left", "right": "the window on the right", "up": "the window above", "down": "the window below"},
     "a half: same arrow again to maximise": {"left": "the left half", "right": "the right half", "up": "the top half", "down": "the bottom half"},
 }
-# More words that find a row: older names, and what people open its menu for.
+# More words that find a row: older names, those of other desktops, and what people open its menu for.
 OLD_WORDS = {
-    "terminal": "ghostty", "drop-down terminal": "show hide", "overview: every window on this workspace": "show hide",
-    "emoji": "picker", "system console": "show hide", "bar over a fullscreen window": "show hide", "clear all notifications": "dismiss",
-    "bring back the last notification": "restore", "next mode": "switch theme", "Digitalis menu": "open", "wallpaper on or off": "turn",
+    "go to a workspace": "virtual desktop switch new add empty", "centre a floating window": "center middle", "launcher": "apps start menu search run dmenu rofi", "clipboard history": "paste old older earlier previous win v",
+    "web browser": "internet online website chrome chromium edge firefox safari", "files": "my computer this pc explorer finder file manager usb stick drive eject trash bin deleted", "task manager (btop)": "processes system monitor slow lag what is using memory", "reload Hyprland's settings": "refresh config", "window options": "menu title bar", "next workspace": "virtual desktop switch", "previous workspace": "virtual desktop switch",
+    "terminal": "ghostty", "drop-down terminal": "show hide", "overview: every window on this workspace": "show hide hidden lost all mission control task view expose activities windows",
+    "emoji": "picker", "system console": "show hide dashboard hud slow lag using memory fan noise hot heat loud", "bar over a fullscreen window": "show hide peek", "clear all notifications": "dismiss close",
+    "bring back the last notification": "restore missed earlier history notifications", "next mode": "switch theme", "Digitalis menu": "open", "wallpaper on or off": "turn",
     "next wallpaper": "switch", "wallpaper manager": "open", "next screen effect": "switch", "screen effect off": "turn",
-    "window gaps": "turn on off", "performance mode": "turn on off", "close the window and its tray icon": "quit app",
-    "fullscreen": "enter exit window", "maximise": "window restore size", "float or tile": "window tiled",
-    "go to the window that way": "focus above below", "snap to a half: same arrow again to maximise": "move window top bottom",
-    "swap with the window that way": "above below", "resize the window": "make narrower wider shorter taller",
-    "even out the tiles": "tiled windows", "flip the split: side by side or stacked": "turn", "tab group": "make break up",
-    "keep a floating window on every workspace": "pin unpin", "keep its own size inside the tile": "window fill",
-    "move a window": "with the pointer", "resize a window": "with the pointer", "take the window to a workspace": "move",
-    "scratchpad": "show hide", "send the window to the scratchpad": "move take", "put the window in the drop-down": "move",
-    "what the second screen shows": "choose arrangement display monitor tv", "screenshot or recording": "open capture tool stop",
-    "screenshot of a selection": "take stop recording", "screenshot of the window": "take", "screenshot of the whole screen": "take pointer",
-    "record the screen": "start stop recording", "pick a colour off the screen": "copy hex code", "lock": "screen", "Power menu": "open log out sign out restart reboot shut down turn off sleep suspend",
+    "window gaps": "turn on off", "performance mode": "turn on off slow lag laggy stutter", "close the window and its tray icon": "quit app program kill force exit hangs frozen alt f4",
+    "fullscreen": "enter exit window", "maximise": "window restore size maximize zoom", "float or tile": "window tiled floating toggle",
+    "go to the window that way": "focus above below", "snap to a half: same arrow again to maximise": "move window top bottom tile split side screen two windows by",
+    "move the window that way": "swap above below", "resize the window": "make narrower wider shorter taller",
+    "even out the tiles": "tiled windows", "flip the split: side by side or stacked": "turn vertical horizontal orientation toggle", "tab group": "make break up tabbed stacking stacked layout container",
+    "keep a window on every workspace": "pin unpin sticky always on top all desktops", "keep its own size inside the tile": "window fill",
+    "move a window": "with the pointer", "resize a window": "with the pointer", "take the window to a workspace": "move send container desktop virtual",
+    "scratchpad": "show hide hidden lost minimised minimized", "send the window to the scratchpad or back": "move take out bring minimise minimize hide restore", "put the window in the drop-down or back": "move take out bring",
+    "what the second screen shows": "choose arrangement display monitor tv mirror duplicate extend projector external", "screenshot or recording": "open capture tool stop",
+    "screenshot of a selection": "take stop recording snip region area", "screenshot of the window": "take", "screenshot of the whole screen": "take pointer",
+    "record the screen": "start stop recording video capture screencast", "pick a colour off the screen": "copy hex code color picker dropper", "lock": "screen", "Power menu": "open log out sign out restart reboot shut down turn off sleep suspend",
+    "last window: hold Alt for more": "next switch alt tab", "the other way round": "previous window",
+    "take the window to the next workspace": "move send", "take the window to the previous workspace": "move send",
+    "back to the last workspace": "previous before back and forth",
     "this cheat sheet": "help shortcuts keys",
     "keyboard stuck? Take it back": "from an open menu", "replay the start-up check": "sequence", "volume": "turn", "mute": "unmute sound",
-    "mute the microphone": "unmute", "screen brightness": "turn", "next track": "play", "previous track": "play", "stop playback": "media",
+    "mute the microphone": "unmute", "screen brightness": "turn", "next track": "play song music skip", "previous track": "play song music back", "stop playback": "media",
 }
 HINTS = (("ENTER", "RUN"), ("↑ ↓", "MOVE"), ("PGUP PGDN", "PAGE"), ("ESC", "CLOSE"))
 MOST_WAYS = 3                # different ways to do one thing, shown on its row
@@ -154,7 +160,7 @@ def menu(raw: str | None = None, names: tuple[str, str, str] | None = None) -> c
     except (OSError, ValueError) as e:
         print("keys: reading the binds:", repr(e), file=sys.stderr, flush=True)
         found = None
-    empty = (("The shortcuts couldn't be read", "Hyprland didn't answer.") if found is None else
+    empty = (("The shortcuts couldn't be read", "Close this, then press the key again.") if found is None else
              ("No shortcuts here", "The sheet lists the ones that have a description in Hyprland."))
     sec = sections()
     order = {s: i for i, s in enumerate(dict.fromkeys(sec.values()))}
@@ -162,15 +168,19 @@ def menu(raw: str | None = None, names: tuple[str, str, str] | None = None) -> c
     named = sorted(alike, key=lambda d: order.get(sec.get(d, "more"), 99))       # sorted() keeps the file's order in a section
     return card.Menu(tag="CHEAT SHEET", items=[it for d in named for it in rows(sec.get(d, "more"), d, alike[d])], name="keys",
                      noun=("shortcut", "shortcuts"), hints=HINTS, width=720, fill=True, placeholder="What do you want to do?",
-                     empty=empty, nomatch=("No shortcut for that", "The Digitalis menu finds things that have no key."))
+                     empty=empty, nomatch=("No shortcut for that", "The launcher finds things that have no key."))
 
 
 def family(it: card.Item) -> card.Menu | None:
     """Return the menu that a family's row opens, or None for a row with one shortcut."""
-    if not isinstance(it.data, list):
+    if not isinstance(it.data, list) or not isinstance(it.data[0], card.Item):
         return None
     return card.Menu(tag="CHEAT SHEET", items=it.data, name="keys-family", hints=(HINTS[0], *card.HINTS[1:]), width=720,
                      back=["menu", "keys"])
+
+
+# These can go to a screen without a window. The `modal` watcher then leaves the focus there (_Stays in widgets/common/modal.py).
+GOES = ("workspace", "focusmonitor")
 
 
 def run_bind(b: dict, done=None) -> None:
@@ -179,7 +189,7 @@ def run_bind(b: dict, done=None) -> None:
         hold = "+".join(caps(b)[:-1])
         button = {"mouse:272": "left", "mouse:273": "right", "mouse:274": "middle"}.get(b["key"])
         try:
-            subprocess.Popen(["notify-send", "-a", "Cheat sheet", "-h", "string:desktop-entry:digitalis", "That one needs the mouse",
+            subprocess.Popen(["notify-send", "-a", "Cheat sheet", "-h", "string:desktop-entry:digitalis", "--", "That one needs the mouse",
                               (f"Hold {hold} and drag" if hold else "Drag") + f" with the {button} button." if button else
                               f"Use {'+'.join(caps(b))}."],
                              env=_env.child_env(), cwd=HOME, stdin=subprocess.DEVNULL)
@@ -197,6 +207,9 @@ def run_bind(b: dict, done=None) -> None:
         if done:
             done()
         return False
+    if b.get("dispatcher") in GOES:
+        with contextlib.suppress(OSError):
+            hypr.request("dispatch event digitalis:goes")
     # Wait until focus is back on the window that the shortcut is meant for.
     GLib.timeout_add(120, dispatch)
 
@@ -236,6 +249,7 @@ class Keys(Gtk.Application):
             left[0] -= 1
             if not left[0]:
                 self.quit()
+        modal.before_lock(it.data.get("arg") or "")
         self.win.hide(then=one)
         run_bind(it.data, one)
 
@@ -271,7 +285,7 @@ def only_one() -> int | None:
             try:
                 pid = int((RUN / "keys.pid").read_text())
                 # The number may belong to another program by now.
-                if b"keys.py" in Path(f"/proc/{pid}/cmdline").read_bytes():
+                if any("keys.py" in a for a in procs.argv(pid)):
                     os.kill(pid, signal.SIGTERM)
                     break
             except (OSError, ValueError):

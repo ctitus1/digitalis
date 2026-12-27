@@ -7,13 +7,12 @@ import sys
 
 from .base import REPO, RUN, SELF, backup_once, Fail, hw, on_ac, usage, write_atomic
 from .proc import pids_of, spawn, stop_all, stop_proc, tell
-from .state import IDLE_CONF, IDLE_DEFAULT, IDLE_LOCK, IDLE_SLEEP, IDLE_STEPS, Unread, idle_settings, state_change
+from .state import IDLE_CONF, IDLE_DEFAULT, IDLE_LOCK, IDLE_SLEEP, IDLE_STEPS, Unread, idle_settings, load_state, state_change
 
 
 def in_words(step: str) -> str:
-    """Return '5 min' for 5m and '1 hour' for 1h."""
-    n, unit = step[:-1], step[-1]
-    return f"{n} min" if unit == "m" else f"{n} hour{'s' * (n != '1')}"
+    """Return '5 min' for 5m and '1 h' for 1h."""
+    return f"{step[:-1]} {'min' if step[-1] == 'm' else 'h'}"
 
 
 def cmd_idle(args: list[str]) -> None:
@@ -25,14 +24,18 @@ def cmd_idle(args: list[str]) -> None:
     if args == ["watch"]:
         from .watch import idle_watch     # late: it loads most of the package
         return idle_watch()
+    if len(args) == 2 and args[0] == "awake" and args[1] in ("on", "off"):
+        return stay_awake(args[1] == "on")
     idle, steps = None, IDLE_STEPS
     if len(args) == 2 and args[0] in steps and args[1] in steps[args[0]]:
         with state_change() as st:
             idle = st["idle"] = {**IDLE_DEFAULT, **(st.get("idle") or {}), args[0]: args[1]}
     elif args and args != ["apply"]:
-        usage(f"idle {args[0]}" if args[0] in steps else "idle")
+        usage(f"idle {args[0]}" if args[0] in (*steps, "awake") else "idle")
     elif not args:
         idle = idle_settings()
+        if load_state()["stay_awake"]:
+            print("Staying awake until you log out or run: digitalis idle awake off")
         times = ("never lock" if idle["lock"] == "never" else f"lock after {in_words(idle['lock'])}") + ", " + (
             "never sleep" if idle["sleep"] == "never" else f"sleep after {in_words(idle['sleep'])}")
         if not hw().batteries():             # then only these times count: hold_awake
@@ -66,6 +69,19 @@ def cmd_idle(args: list[str]) -> None:
             if args == ["apply"] or not tell("idle", signal.SIGUSR1):
                 stop_all("idle", 1.0)
                 spawn(sys.executable, SELF, "idle", "watch", log=RUN / "idle.log")
+
+
+def stay_awake(on: bool) -> None:
+    """Keep the computer from dimming, locking and sleeping by itself until the next login, or stop that.
+
+    The times stay as they are. The watch does it (hold_awake), and hypridle runs on.
+    """
+    with state_change() as st:
+        st["stay_awake"] = on
+    if not tell("idle", signal.SIGUSR1):             # it isn't ready for the signal, or not there
+        stop_all("idle", 1.0)
+        spawn(sys.executable, SELF, "idle", "watch", log=RUN / "idle.log")
+    print("Staying awake until you log out or run: digitalis idle awake off" if on else "The lock and sleep times count again")
 
 
 def timers(idle: dict) -> dict[str, int]:

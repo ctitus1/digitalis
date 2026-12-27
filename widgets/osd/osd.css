@@ -1,8 +1,8 @@
 /* DIGITALIS: the volume / brightness indicator (widgets/osd). Not a template: osd.py puts the
    mode's colours in front of this sheet as named colours (@dg_<token>, from palette.json) and fills
    in the three font names, so the card recolours live with the hue slider.
-   The card is the quick panels' (templates/hud.css: 3 px corners, 0.985 alpha, the slanted tab, the
-   shadow in the shadow token) with the menu card's head (templates/menu.css: 30 px, a 7 px tab). */
+   Its measures are the cards' (templates/cards.css: 3 px corners, 0.985 alpha, the shadow, the
+   30 px head with its slanted tab, the rows to choose from). */
 window.osd-win { background: transparent; }
 
 .osd {
@@ -23,7 +23,7 @@ window.osd-win { background: transparent; }
   background-image: linear-gradient(110deg, @dg_primary_fill calc(100% - 11px), transparent calc(100% - 11px));
 }
 /* The figure is in the mono font, so that it stays in place as it counts. Regular's horizontal
-   strokes are too thin at a scale of 1.25 (.hud-frame in templates/hud.css), so it is Medium. */
+   strokes are too thin at a scale of 1.25 (templates/cards.css), so it is Medium. */
 .osd-value { font-family: "{{fonts.mono}}"; font-weight: 500; font-size: 12px; color: @dg_fg; }
 /* A word in its place (MUTED, ON, OFF, LIVE) is in the spaced capitals of the labels. */
 .osd.word .osd-value {
@@ -32,6 +32,7 @@ window.osd-win { background: transparent; }
   letter-spacing: 2px;
   font-size: 11px;
 }
+.osd.name .osd-value { font-family: "{{fonts.ui}}"; }
 .osd-body { border-top: 1px solid @dg_border; padding: 11px 14px; }
 /* Muted, or caps lock off. osd.py dims the meter, which it draws. */
 .osd.off .osd-value { color: @dg_fg_dim; }
@@ -46,14 +47,12 @@ window.osd-win { background: transparent; }
 .osd-row.selected { background: @dg_primary_soft; box-shadow: inset 2px 0 @dg_primary; }
 .osd-pic { margin-right: 12px; }
 .osd-row-label {
-  font-family: "{{fonts.display}}";
-  font-weight: 600;
-  letter-spacing: 2px;
-  font-size: 11.5px;
-  color: @dg_fg_dim;
+  font-family: "{{fonts.ui}}";
+  font-weight: 500;
+  font-size: 13.5px;
+  color: @dg_fg;
 }
-.osd-row.selected .osd-row-label { color: @dg_fg; }
 .osd-row.current .osd-row-label { color: @dg_primary_text; }
-.osd-check { font-family: "{{fonts.mono}}"; font-size: 12px; color: @dg_primary_text; margin-left: 12px; }
+.osd-check { font-family: "{{fonts.mono}}"; font-size: 12px; color: @dg_primary_text; margin: 0 3px 0 12px; }
 .osd-note { font-family: "{{fonts.ui}}"; font-size: 12px; color: @dg_fg_dim; padding: 6px 14px; }
-.osd-hint { border-top: 1px solid @dg_border; padding: 10px 14px; }
+.osd-hint { border-top: 1px solid @dg_border; padding: 12px 14px; }

@@ -1,13 +1,14 @@
-#!/usr/bin/env python3
-"""digitalis-osd: the card for volume, brightness, microphone, caps lock and Super+P.
+#!/usr/bin/python3
+"""digitalis-osd: the card for volume, brightness, microphone, caps lock, keyboard layout, Do not disturb and Super+P.
 
 It runs from login (`digitalis osd`), so that a key only has to draw. The keys
 (config/hypr/scripts/hwkeys.sh) write one line each to RUN/osd.fifo, in the words of MESSAGES in
 widgets/common/protocol.py. That is a FIFO because bash can write to one without starting a process.
 A client in Python costs 40 ms.
 
-- `vol` and `mic` only show: the script has set the level already.
+- `vol`, `mic`, `light` and `dnd` only show: the sender has set it already.
 - `brt` sets the panel's brightness here, through logind (brightness).
+- `layout` goes to the next keyboard layout (next_layout).
 - `disp` lists what a second screen can show, and applies the choice (display_key).
 
 The style is osd.css with the colours of palette.json, which is watched. So the card follows the hue
@@ -22,6 +23,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import queue
 import signal
 import stat
 import subprocess
@@ -32,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # widgets/: common
 from common import env as _env  # noqa: E402 - first: gtk4-layer-shell must load before GTK
-from common import binds, hypr  # noqa: E402
+from common import binds, dimmed, hypr  # noqa: E402
 from common import hw  # noqa: E402
 from common.keep import keep  # noqa: E402 - keeps a frame tick after an error in it
 
@@ -45,7 +47,7 @@ gi.require_version("Gdk", "4.0")
 import cairo  # noqa: E402
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
-from common import resident  # noqa: E402
+from common import motion, resident, sheets  # noqa: E402
 from common import pixels  # noqa: E402
 
 LayerShell = _env.layer_shell()
@@ -75,7 +77,7 @@ BOTTOM = 96            # from the card to the bottom of the screen
 TRACE = bool(os.environ.get("DIGITALIS_OSD_TRACE"))
 FALLBACK_FONTS = {"ui": "Inter", "display": "Barlow Semi Condensed", "mono": "JetBrainsMono Nerd Font"}
 # The choices of Super+P. Keep them as DISPLAY_MODES in lib/digitalis/display.py, in its order.
-DISPLAY_ROWS = (("panel", "LAPTOP ONLY"), ("mirror", "DUPLICATE"), ("extend", "EXTEND"), ("external", "SECOND SCREEN ONLY"))
+DISPLAY_ROWS = (("panel", "Laptop only"), ("mirror", "Duplicate"), ("extend", "Extend"), ("external", "Second screen only"))
 DISPLAY_ORDER = [m for m, _ in DISPLAY_ROWS]
 # Seconds after the last Super+P before the choice is applied. A TV needs a second or more to
 # change its mode, so the presses on the way to a choice must set nothing.
@@ -84,48 +86,6 @@ NOTE_STAY = 6.0        # seconds for a note with a command to type
 DISP_STAY = 2.2        # seconds for the list at the first press
 PIC_W, PIC_H = 26, 12  # the picture of the two screens in each row
 CHECK_GLYPH = "\uf00c"  # marks what is on now, as in widgets/menu/card.py
-
-
-def brightness_step(cur: float, want: str) -> float:
-    """Return the level that a brightness key goes to from `cur` %.
-
-    These are the steps of cmd_brightness (lib/digitalis/brightness.py): 1 % below 10 %, 5 % above,
-    and never under 1 %.
-    """
-    step = 1.0 if cur < 10 or (want == "down" and cur <= 10.5) else 5.0
-    return max(1.0, min(100.0, round(cur + step if want == "up" else cur - step)))
-
-
-def claim_saved() -> float | None:
-    """Take the level that the idle dim saved, or None if there is none.
-
-    A key and hypridle's restore both want it (lib/digitalis/brightness.py), and only the first gets
-    it, by renaming the file. A key pressed while the screen is dimmed steps from this level, and
-    the restore then finds nothing. Otherwise the panel and the card end at different levels.
-    """
-    saved = RUN / "brightness.saved"
-    mine = saved.with_name(f"{saved.name}.{os.getpid()}")
-    try:
-        os.rename(saved, mine)
-    except OSError:
-        return None
-    try:
-        return float(mine.read_text())
-    except (OSError, ValueError):
-        return None
-    finally:
-        mine.unlink(missing_ok=True)
-
-
-def woken_now() -> None:
-    """Say that there is input, so that an idle dim that began before now stops.
-
-    lib/digitalis/brightness.py reads the time, in seconds of CLOCK_BOOTTIME.
-    """
-    try:
-        (RUN / "brightness.woke").write_text(f"{time.clock_gettime(time.CLOCK_BOOTTIME):.3f}")
-    except OSError:
-        pass
 
 
 def screen_name(out: dict) -> str:
@@ -153,10 +113,31 @@ def caps_lock() -> bool | None:
         return False if known else None
 
 
+def next_layout() -> tuple[str, bool] | None:
+    """Set every keyboard to the layout after the present one. Blocks until Hyprland has done it.
+
+    A press mustn't get lost because Hyprland is busy, so each request waits for up to 10 s. Returns
+    the layout's name and whether there is more than one, or None if Hyprland didn't answer.
+    """
+    def main() -> dict:
+        boards = json.loads(hypr.request("j/devices", 10.0))["keyboards"]
+        return next((k for k in boards if k.get("main")), boards[0])
+    try:
+        was = main()
+        hypr.request(f"switchxkblayout {was['name']} next", 10.0)
+        now = main()
+        if more := now["active_layout_index"] != was["active_layout_index"]:
+            hypr.request(f"switchxkblayout all {now['active_layout_index']}", 10.0)    # those that differ go along
+        return now["active_keymap"], more
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
+
+
 class Osd(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=None, flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.css = Gtk.CssProvider()
+        sheets.when_changed(self.load_style)
         self.css_text = ""
         self.buf = b""
         self.hide_id = 0
@@ -184,6 +165,7 @@ class Osd(Gtk.Application):
         # The presses since Hyprland was asked for the screens, or None if it wasn't.
         self.disp_asked: list[str] | None = None
         self.disp_outs: list | None = None          # its last answer
+        self.layouts: queue.SimpleQueue | None = None    # the presses of the layout's key, for its thread
         self.connect("activate", self.build)
 
     # setup --------------------------------------------------------------------
@@ -260,6 +242,8 @@ class Osd(Gtk.Application):
         card.append(self.list)
         self.hint = Gtk.Label(label=f"{binds.Live(None).text('Super', 'Alt', 'S')} sends a window here", css_classes=["osd-note", "osd-hint"], xalign=0.0, visible=False)
         card.append(self.hint)
+        self.lone = Gtk.Label(label="No other keyboard layout is set up", css_classes=["osd-note", "osd-hint"], xalign=0.0, visible=False)
+        card.append(self.lone)
         win.set_child(card)
 
         # logind, for the brightness keys. Connect before the first press.
@@ -328,7 +312,7 @@ class Osd(Gtk.Application):
                        if isinstance(v, str) and v.startswith("#"))
         for k in ("ui", "display", "mono"):
             sheet = sheet.replace("{{fonts.%s}}" % k, str(fonts[k]))
-        text = defs + sheet
+        text = defs + sheets.scaled(sheet)
         if text != self.css_text:
             self.col, self.mono = col, str(fonts["mono"])
             self.css.load_from_string(text)
@@ -378,17 +362,30 @@ class Osd(Gtk.Application):
     def command(self, a: list[str]) -> None:
         if not a:
             return
-        if a[0] == "vol" and len(a) >= 3:
+        if a[0] in ("vol", "mic") and a[1:] == ["none"]:
+            self.show(a[0], "NO DEVICE", off=True)
+        elif a[0] == "vol" and len(a) >= 3:
             pct, muted = int(a[1]), a[2] == "1"
             self.show("vol", "MUTED" if muted else f"{pct}%", pct / 100, off=muted, warn=pct > 100)
         elif a[0] == "mic" and len(a) >= 2:
             self.show("mic", "MUTED" if a[1] == "1" else "LIVE", off=a[1] == "1")
+        elif a[0] == "light" and len(a) >= 2:
+            self.show("light", f"{a[1]}%", int(a[1]) / 100)
         elif a[0] == "brt":
             pct = self.brightness(a[1] if len(a) > 1 else "show")
             if pct is not None:
                 self.show("brt", f"{pct}%", pct / 100)
+            elif not hw.backlight():                 # a desktop's screens have buttons of their own
+                self.show("brt", "NO BACKLIGHT", off=True)
+        elif a[0] == "dnd" and len(a) >= 2:
+            self.show("dnd", "ON" if a[1] == "1" else "OFF", off=a[1] != "1")
         elif a[0] == "disp":
             self.display_key(a[1] if len(a) > 1 else "step")
+        elif a[0] == "layout":
+            if self.layouts is None:
+                self.layouts = queue.SimpleQueue()
+                threading.Thread(target=self.switch_layouts, daemon=True).start()
+            self.layouts.put(a)
         elif a[0] == "scratch":
             if a[1:] != ["away"]:
                 self.show("scratch", "EMPTY", off=True, stay=DISP_STAY)
@@ -401,6 +398,16 @@ class Osd(Gtk.Application):
             GLib.timeout_add(60, self.show_caps)
         elif a[0] == "quit":
             self.quit()
+
+    def switch_layouts(self) -> None:
+        """Go one layout on for each press, in turn. On a thread of its own: Hyprland can be busy."""
+        while self.layouts.get():
+            if got := next_layout():
+                GLib.idle_add(self.show_layout, *got)
+
+    def show_layout(self, name: str, more: bool) -> bool:
+        self.show("layout", name, off=not more, stay=STAY if more else DISP_STAY)
+        return False
 
     def show_caps(self) -> bool:
         on = caps_lock()
@@ -454,7 +461,7 @@ class Osd(Gtk.Application):
             self.disp_sel = self.disp_cur = None
             self.note.set_label("Hyprland didn't answer.\nPress the key again.")
             self.mark_rows()
-            self.show("disp", "—", off=True)
+            self.show("disp", "")
             return False
         self.disp_outs = outs
         for how, on in presses:
@@ -474,7 +481,7 @@ class Osd(Gtk.Application):
                 self.note.set_markup(f"{before.strip()}\n<span face='{self.mono}' foreground='{self.col.get('fg', '#f0ece9')}'>{command}</span>"
                                      f"\n{after.strip(' ,')}")
             self.mark_rows()
-            self.show("disp", "NONE", off=True, stay=NOTE_STAY if command else STAY)
+            self.show("disp", "", stay=NOTE_STAY if command else STAY)
             return
         on = on or how == "step" and self.shown and self.kind == "disp"
         stepping = on and self.disp_sel is not None
@@ -496,8 +503,8 @@ class Osd(Gtk.Application):
         self.note.set_label("")
         self.mark_rows()
         self.model.set_label(screen_name(lit[0]) if lit else "")
-        # The figure is the resolution of the other screen, or OFF while that is off.
-        self.show("disp", f"{lit[0]['width']} \u00d7 {lit[0]['height']}" if lit else "OFF", off=not lit,
+        # The figure is the resolution of the other screen. While that is off, there is none.
+        self.show("disp", f"{lit[0]['width']} \u00d7 {lit[0]['height']}" if lit else "",
                   stay=APPLY_AFTER + STAY if stepping else DISP_STAY)
 
     @staticmethod
@@ -605,7 +612,7 @@ class Osd(Gtk.Application):
             return None
         if self.brt_goal is None:
             if not self.brt_tries:
-                woken_now()                      # stops an idle dim
+                dimmed.woken_now()                      # stops an idle dim
             if not self.take_brt_lock():
                 # The CLI has the lock, for a step of the bar's wheel or for an idle dim, which can
                 # take a second. Try the press again until it is free.
@@ -619,12 +626,12 @@ class Osd(Gtk.Application):
             self.brt_tries = 0
             # Both under the lock. During an idle dim, start from the level before it. Claimed
             # earlier, that would be missing for a step that has the lock, which would start dimmed.
-            woke = claim_saved()
+            woke = dimmed.claim_saved()
             try:
                 cur = level() if woke is None else woke
             except (OSError, ValueError):
                 pass
-        new = brightness_step(self.brt_goal if self.brt_goal is not None else cur, want)
+        new = dimmed.step(self.brt_goal if self.brt_goal is not None else cur, want)
         self.brt_goal = new
         self.bus.call("org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
                       "org.freedesktop.login1.Session", "SetBrightness",
@@ -664,7 +671,7 @@ class Osd(Gtk.Application):
 
     def take_brt_lock(self) -> bool:
         try:
-            f = open(RUN / "brightness.lock", "a")
+            f = open(dimmed.LOCK, "a")
         except OSError:
             return True                          # no lock to have: step without it
         try:
@@ -695,18 +702,22 @@ class Osd(Gtk.Application):
 
         `warn` sets the figure in the warning colour, for over 100 % and for caps lock on.
         """
-        names = {"vol": "VOLUME", "brt": "BRIGHTNESS", "mic": "MICROPHONE", "caps": "CAPS LOCK", "disp": "SCREENS", "scratch": "SCRATCHPAD"}
-        # OFF and NONE are the second screen's. A resolution has the screen's name beside it.
-        self.tab.set_label("SECOND SCREEN" if kind == "disp" and not value[:1].isdigit() else names[kind])
+        names = {"vol": "VOLUME", "brt": "BRIGHTNESS", "mic": "MICROPHONE", "light": "KEYBOARD LIGHT", "caps": "CAPS LOCK", "layout": "KEYBOARD",
+                 "dnd": "DO NOT DISTURB", "disp": "SCREENS", "scratch": "SCRATCHPAD"}
+        self.tab.set_label(names[kind])
         self.value.set_label(value)
         self.model.set_visible(kind == "disp" and value[:1].isdigit() and bool(self.model.get_label()))
         # A figure is in the mono font, and a word (MUTED, ON) in the capitals of the tab.
-        word = not value[:1].isdigit()
-        for cls, on in (("word", word), ("off", off), ("warn", warn)):
+        # A layout's name can be long. Only that is cut, as letters set apart are measured too narrow for it.
+        name = kind == "layout"
+        self.value.set_ellipsize(Pango.EllipsizeMode.END if name else Pango.EllipsizeMode.NONE)
+        word = not value[:1].isdigit() and not name
+        for cls, on in (("name", name), ("word", word), ("off", off), ("warn", warn)):
             (self.card.add_css_class if on else self.card.remove_css_class)(cls)
         self.body.set_visible(frac is not None)
         self.list.set_visible(kind == "disp")
         self.hint.set_visible(kind == "scratch" and bool(self.hint.get_label()))
+        self.lone.set_visible(kind == "layout" and off)
         if kind == "scratch":
             threading.Thread(target=self.name_key, daemon=True).start()     # Hyprland may be busy
         if frac is not None:
@@ -773,7 +784,7 @@ class Osd(Gtk.Application):
         return False
 
     def animate(self, a: float, b: float, seconds: float) -> None:
-        self.anim = (None, a, b, seconds)
+        self.anim = (None, a, b, motion.length(seconds))
         if not self.tick_id:
             self.tick_id = self.card.add_tick_callback(keep(self.on_tick))
 
@@ -786,7 +797,7 @@ class Osd(Gtk.Application):
         if t0 is None:
             t0 = now
             self.anim = (t0, a, b, seconds)
-        p = min(1.0, (now - t0) / seconds)
+        p = min(1.0, (now - t0) / seconds) if seconds else 1.0
         e = 1 - (1 - p) ** 3 if b > a else p * p         # eases out as it comes, in as it leaves
         self.card.set_opacity(a + (b - a) * e)
         if p < 1.0:

@@ -176,12 +176,6 @@ def modes(_page: str) -> str:
                  ((f"**{m.name}**", m.about, code(m.accent) if m.accent else "changes", codes((m.id, *m.aliases))) for m in facts.modes()))
 
 
-@view()
-def mode_notes(_page: str) -> str:
-    """Return the modes with the line each has in the menu, for a page that only shows them."""
-    return table(("Mode", "Its colour"), ((f"**{m.name}**", m.about) for m in facts.modes()))
-
-
 @view(name=lambda: graph.GRAPHS)
 def diagram(_page: str, name: str) -> str:
     """The site draws it itself, from the same facts."""

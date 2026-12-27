@@ -10,7 +10,7 @@ import os
 import subprocess
 import sys
 
-from _sandbox import REPO, digitalis, run, sandbox
+from _sandbox import REPO, digitalis, patched, run, sandbox
 
 root = sandbox()
 dg = digitalis()
@@ -25,18 +25,6 @@ def said(*args: str) -> tuple[int, str]:
         except SystemExit as e:
             rc = e.code
     return rc, out.getvalue()
-
-
-@contextlib.contextmanager
-def patched(**names):
-    real = {k: getattr(dg, k) for k in names}
-    for k, v in names.items():
-        setattr(dg, k, v)
-    try:
-        yield
-    finally:
-        for k, v in real.items():
-            setattr(dg, k, v)
 
 
 def switching():
@@ -183,6 +171,9 @@ def test_help() -> None:
     assert rc == 0 and "Exit status" in whole and len(whole) > 10 * len(short)
     assert said("help", "gaps") == said("gaps", "--help") and said("help", "gaps")[0] == 0
     assert said("help", "a", "b")[0] == 2
+    assert "digitalis quick network" in said("help", "wifi")[1], "what people call it"
+    assert "digitalis display" in said("help", "second", "screen")[1]
+    assert said("help", "night", "bogus")[0] == 2
 
 
 def test_the_end_of_the_start_up_check() -> None:
@@ -193,10 +184,10 @@ def test_the_end_of_the_start_up_check() -> None:
                         (look, "Ready, but look at 4 things: battery, screen, network, wallpaper."),
                         ([], "Ready, but nothing could be checked.")):
         assert bootseq.ready_line(lines) == says, bootseq.ready_line(lines)
-    assert [bootseq.first_starts() for _ in range(5)] == [True, True, True, False, False]
+    assert [bootseq.starts_before() for _ in range(5)] == [0, 1, 2, 3, 3]
     assert (dg.STATE_DIR / "boots").read_text() == "3\n"
     (dg.STATE_DIR / "boots").write_text("what?")              # a file of nonsense counts as a new desktop
-    assert bootseq.first_starts() and (dg.STATE_DIR / "boots").read_text() == "1\n"
+    assert not bootseq.starts_before() and (dg.STATE_DIR / "boots").read_text() == "1\n"
 
 
 def test_a_battery_worth_a_look() -> None:

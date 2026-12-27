@@ -22,7 +22,8 @@ try:                                    # GLib 2.80 moved Gio's Unix parts here;
 except (ValueError, ImportError):
     DesktopAppInfo = Gio.DesktopAppInfo
 
-from cards import DESK_GAP, EDGE_X, HINTS, TOP, Card, now  # noqa: E402
+from common.paint import rect, rgba  # noqa: E402
+from cards import DESK_GAP, EDGE_X, HINTS, TOP, Card, Desk, now  # noqa: E402
 
 if TYPE_CHECKING:
     from overview import Overview
@@ -40,14 +41,6 @@ def face(family: str, style: str) -> str:
     return f"{family}, {style}"
 
 
-def rgba(h: str | None, a: float = 1.0) -> Gdk.RGBA:
-    c = Gdk.RGBA()
-    if not h or not c.parse(h):
-        c.parse("#808080")
-    c.alpha = max(0.0, min(1.0, a))
-    return c
-
-
 def mix(a: str | None, b: str | None, k: float, alpha: float = 1.0) -> Gdk.RGBA:
     """Return colour a, moved by the share k towards b, with the opacity alpha."""
     ca, cb = rgba(a), rgba(b)
@@ -58,10 +51,6 @@ def mix(a: str | None, b: str | None, k: float, alpha: float = 1.0) -> Gdk.RGBA:
     return ca
 
 
-def rect(x: float, y: float, w: float, h: float) -> Graphene.Rect:
-    return Graphene.Rect().init(x, y, max(0.0, w), max(0.0, h))
-
-
 def rrect(x: float, y: float, w: float, h: float, r: float) -> Gsk.RoundedRect:
     # Return rr itself. init_from_rect() returns a struct that rr owns: once rr is gone, that is
     # garbage, and a clip made from it hides everything.
@@ -70,10 +59,34 @@ def rrect(x: float, y: float, w: float, h: float, r: float) -> Gsk.RoundedRect:
     return rr
 
 
+class Spoken(Gtk.Widget):
+    """A card or a tile for screen readers. It has a place, a name and the focus, and draws nothing."""
+
+    def __init__(self, role: Gtk.AccessibleRole):
+        super().__init__(accessible_role=role, focusable=True, can_target=False)
+        self.name = ""
+
+    def call(self, name: str) -> None:
+        if name != self.name:
+            self.name = name
+            self.update_property([Gtk.AccessibleProperty.LABEL], [name])
+
+
 class View(Gtk.Widget):
     def __init__(self, app: "Overview"):
         super().__init__()
         self.app = app
+        self.set_focusable(True)                # it has the focus while no card or tile is lit
+        # Never drawn: do_snapshot() doesn't ask its children. See speak().
+        self.lists = []
+        for name in ("Windows", "Workspaces"):
+            box = Gtk.Fixed(accessible_role=Gtk.AccessibleRole.LIST, can_target=False)
+            box.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            box.set_parent(self)
+            self.lists.append(box)
+        self.spoken: dict = {}                  # Card or Desk -> its Spoken
+        self.speak_src = 0
+        self.announced = ""
         self.layouts: dict = {}
         self.icon_cache: dict = {}
         self.warming: list[str] = []
@@ -82,6 +95,54 @@ class View(Gtk.Widget):
         # them up again, so that no frame is without. A mode doesn't change it: env.steady_icons().
         self.stale: dict = {}
         Gtk.IconTheme.get_for_display(Gdk.Display.get_default()).connect("changed", self.icons_changed)
+
+    def do_size_allocate(self, w: int, h: int, _baseline: int) -> None:
+        for box in self.lists:
+            box.measure(Gtk.Orientation.HORIZONTAL, -1)     # GTK warns about an allocation without it
+            box.allocate(w, h, -1, None)
+
+    def speak_soon(self) -> None:
+        if not self.speak_src:
+            self.speak_src = GLib.idle_add(self.speak, priority=GLib.PRIORITY_LOW)
+
+    def speak(self) -> bool:
+        """Keep what a screen reader finds in step: a list of the windows and one of the workspaces.
+
+        The lit card or tile has GTK's focus, so its name is read out.
+        """
+        app, self.speak_src = self.app, 0
+        there = {}
+        if app.state == "open":
+            for c in app.visible_cards():
+                where = f", {c.ws_label.capitalize() if c.ws < 0 else f'workspace {c.ws}'}" if app.filter or c.ws != app.view_ws else ""
+                there[c] = (0, c.title + where, c.t)
+            for d in app.desks:
+                n = len(app.desk_cards(d.ws))
+                there[d] = (1, "New workspace" if d.new else f"{d.label.capitalize()}{f' on {d.on}' if d.on else ''}, "
+                                                             f"{n or 'no'} window{'s' * (n != 1)}", d.pos.b)
+        lit = app.dsel or app.sel
+        if lit not in there:
+            self.grab_focus()                   # before its child goes: the window would get no keys
+        for k in [k for k in self.spoken if k not in there]:
+            self.lists[isinstance(k, Desk)].remove(self.spoken.pop(k))
+        for k, (which, name, r) in there.items():
+            x, y, w, h = r or (0, 0, 0, 0)
+            it = self.spoken.get(k)
+            if it is None:
+                it = self.spoken[k] = Spoken(Gtk.AccessibleRole.LIST_ITEM)
+                self.lists[which].put(it, x, y)
+            else:
+                self.lists[which].move(it, x, y)
+            it.set_size_request(int(w), int(h))
+            it.call(name)
+        if lit in there and not self.spoken[lit].has_focus():
+            self.spoken[lit].grab_focus()
+        say = ". ".join(filter(None, app.empty_txt)) if there and app.empt.b else ""
+        if say != self.announced:
+            self.announced = say
+            if say:
+                self.announce(say, Gtk.AccessibleAnnouncementPriority.MEDIUM)
+        return False
 
     def icons_changed(self, _theme) -> None:
         self.stale = {**self.stale, **self.icon_cache}
@@ -133,6 +194,8 @@ class View(Gtk.Widget):
         names = [cls, cls.lower(), cls.split(".")[-1].lower()]
         if cls == "digitalis.wallpaper":           # the wallpaper manager; the others are terminals
             names.insert(0, "preferences-desktop-wallpaper")
+        elif cls == "digitalis.screens":
+            names.insert(0, "video-display")
         elif cls.startswith("digitalis."):
             names.insert(0, "com.mitchellh.ghostty")
         for name in names:
@@ -251,7 +314,8 @@ class View(Gtk.Widget):
         if fill > .002:
             s.append_color(rgba(p["bg_alt"], fill), rect(x, y, w, h))
         # No icon under a finished picture, or under the last one while the next fades in.
-        ic = self.icon_ready(c.cls) if c.tex is None or (c.pic_a < .999 and c.old is None) else None
+        # Nor right after the opening: it would only flash up before a late picture.
+        ic = self.icon_ready(c.cls) if (c.tex is None or (c.pic_a < .999 and c.old is None)) and now() >= c.icon_at else None
         if ic is not None:
             z = min(64, w * .3, h * .3)
             s.save()
@@ -260,6 +324,9 @@ class View(Gtk.Widget):
             s.restore()
         if c.tex is not None:
             self.picture(s, c, x, y, w, h)
+            veil = c.veil.at(now())
+            if veil > .002:
+                s.append_color(rgba(p["bg"], veil), rect(x, y, w, h))
         s.pop()
 
     @staticmethod
@@ -288,8 +355,8 @@ class View(Gtk.Widget):
 
         If they don't fit, those with the highest rank are left out first.
         """
-        kf, wf = face(p["mono"], "8.5"), face(p["font"], "SemiBold 9.5")
-        pad, gap, between, ch = 5, 6, 18, 18
+        kf, wf = face(p["mono"], "7.125"), face(p["font"], "SemiBold 7.5")      # 9.5 and 10 px, as in the menus
+        pad, gap, between, ch = 5, 6, 16, 16
 
         def measure(es: list) -> list:
             out, x = [], 0.0
@@ -323,10 +390,10 @@ class View(Gtk.Widget):
         app = self.app
         acc, disp, ui = p["primary"], p["font"], p["ui"]
         tgt = app.drag["target"] if app.drag else None
-        font = face(disp, "SemiBold 10.5")
+        font = face(disp, "SemiBold 8.25")             # 11 px, a label as in the panels
         # Full names only if every tile has room for its own. Otherwise numbers on all of them.
         room = app.desks[0].pos.b[2] + DESK_GAP - 12      # where the tiles are going: no flip on the way
-        short = max((self.layout(d.label, font, spacing=1.6)[1] for d in app.desks if not d.new), default=0) > room
+        short = max((self.layout(d.label, font, spacing=2)[1] for d in app.desks if not d.new), default=0) > room
         s.push_opacity(lab)
         rise = 10 * (1 - lab)
         tile_w = app.desks[0].pos.b[2]
@@ -342,10 +409,12 @@ class View(Gtk.Widget):
                 pl, pw, ph = self.layout("+", face(ui, "Light 24"))
                 self.text(s, pl, x + (w - pw) / 2, y + (h - ph) / 2, rgba(p["fg_dim"]))
             else:
-                sc = w / max(app.mon["lw"], 1)
+                mx, my, mw, mh = d.screen
+                sc = min(w / max(mw, 1), h / max(mh, 1))
+                ox, oy = x + (w - mw * sc) / 2 - mx * sc, y + (h - mh * sc) / 2 - my * sc
                 for c in app.desk_cards(d.ws):
                     rx, ry, rw, rh = c.real
-                    wx, wy, ww, wh = x + rx * sc, y + ry * sc, max(1.0, rw * sc), max(1.0, rh * sc)
+                    wx, wy, ww, wh = ox + rx * sc, oy + ry * sc, max(1.0, rw * sc), max(1.0, rh * sc)
                     s.append_color(rgba(p["overlay"]), rect(wx, wy, ww, wh))
                     if c.tex is not None:
                         self.picture(s, c, wx, wy, ww, wh)
@@ -360,12 +429,16 @@ class View(Gtk.Widget):
                 self.outline(s, x - g, y - g, w + 2 * g, h + 2 * g, 2, rgba(acc, .95 * d.hov), 3 + g)
             if d.current:
                 s.append_color(rgba(acc), rect(x + w * .3, y + h + 5, w * .4, 2))
+            if d.first and d.on:
+                # Another screen's workspaces, with its name over them.
+                sl, _w, sh = self.layout(d.on, face(p["mono"], "8.5"))
+                self.text(s, sl, x, y - 8 - sh, rgba(p["fg_dim"]))
             if d is tgt:
                 names = ("NEW WORKSPACE", "NEW") if d.new else (f"MOVE TO {d.short}", f"TO {d.short}")
             else:
                 names = ("NEW", "NEW") if d.new else (d.label, d.short)
-            label = names[1] if short or self.layout(names[0], font, spacing=1.6)[1] > room else names[0]
-            ll, lw, lh = self.layout(label, font, spacing=1.6)
+            label = names[1] if short or self.layout(names[0], font, spacing=2)[1] > room else names[0]
+            ll, lw, lh = self.layout(label, font, spacing=2)
             grown = min(1.0, w / max(tile_w, 1.0)) ** 2     # a joining tile's name comes in as it grows
             # The name of the drop target is in primary_text, because primary is for lines.
             self.text(s, ll, x + (w - lw) / 2, y + h + 10,
@@ -423,7 +496,7 @@ class View(Gtk.Widget):
                     s.push_rounded_clip(rrect(x, y, w, h, 3))
                     s.append_color(rgba(p.get("primary_soft") or p["overlay"], .45 * c.hov), rect(x, y, w, h))
                     s.pop()
-                    sl, sw, sh = self.layout("SWAP", face(disp, "SemiBold 11.5"), spacing=2.5)
+                    sl, sw, sh = self.layout("SWAP", face(disp, "SemiBold 8.625"), spacing=3)
                     bw, bh = sw + 28, 28
                     cut = bh * TAN20
                     bx, by = x + (w - bw - cut) / 2, y + 16
@@ -445,12 +518,18 @@ class View(Gtk.Widget):
                     s.append_color(ink, rect(-5.5, -.75, 11, 1.5))
                     s.append_color(ink, rect(-.75, -5.5, 1.5, 11))
                     s.restore()
+            if lab > .01 and c.t is not None and not c.slot:
+                if c is sel:
+                    # Too many cards for titles: the lit one's, under them all.
+                    tl, tw, th = self.layout(c.title, face(ui, "Medium 9.75"), min(W - 2 * EDGE_X, 700))
+                    self.text(s, tl, (W - tw) / 2, H - app.grid_bottom + 3, rgba(p["fg"], lab * a))
+            elif lab > .01:
                 # The label, placed by the card at rest and not as it lifts: the workspace if the
                 # grid mixes them, the icon and the title.
                 ly = y0 + h0 + 13               # clear of the frame at full lift
                 tx = x0
                 if app.filter or c.ws != app.view_ws:
-                    wl, ww, wh = self.layout(c.ws_label, face(disp, "SemiBold 10"), spacing=1.2)
+                    wl, ww, wh = self.layout(c.ws_label, face(disp, "SemiBold 8.25"), spacing=1.5)
                     chip_w = max(18, ww + 10)
                     s.append_color(rgba(p["bg_alt"], lab), rect(tx, ly, chip_w, 18))
                     self.outline(s, tx, ly, chip_w, 18, 1, rgba(p["border"], lab * .9), 2)
@@ -468,7 +547,7 @@ class View(Gtk.Widget):
                 room = (max(c.t[2], c.slot) if c.t is not None else w0) - (tx - x0)
                 if room > 24:
                     # One weight for all: a bolder title on the lit card would jump wider.
-                    tl, tw, th = self.layout(c.title, face(ui, "Medium 10.5"), room)
+                    tl, tw, th = self.layout(c.title, face(ui, "Medium 9.75"), room)      # 13 px, as in a title bar
                     self.text(s, tl, tx, ly + (18 - th) / 2, mix(p["fg_dim"], p["fg"], c.hov, lab))
             if a < .999:
                 s.pop()
@@ -483,9 +562,9 @@ class View(Gtk.Widget):
         if lab > .01:
             fa = lab * app.fa
             if fa > .01 and app.typed:
-                kl, kw, kh = self.layout("SEARCH", face(disp, "SemiBold 11"), spacing=2.2)
+                kl, kw, kh = self.layout("SEARCH", face(disp, "SemiBold 8.25"), spacing=2)
                 # A long search is cut at its start, because its end is what was typed last.
-                fl, fw, fh = self.layout(app.typed, face(ui, "SemiBold 15"), W - 2 * EDGE_X - kw - 38, start=True)
+                fl, fw, fh = self.layout(app.typed, face(ui, "Medium 10.5"), W - 2 * EDGE_X - kw - 38, start=True)
                 bw = kw + fw + 38
                 bx, by = (W - bw) / 2, 26
                 s.append_color(rgba(p["bg_alt"], .95 * fa), rect(bx, by, bw, 32))
@@ -495,8 +574,10 @@ class View(Gtk.Widget):
             ea = lab * app.ea
             if ea > .01:
                 # The same style as an empty menu (menu.css .menu-empty).
-                el, ew, eh = self.layout(app.empty_txt, face(ui, "Medium 15"))
-                self.text(s, el, (W - ew) / 2, (TOP + H - app.grid_bottom - eh) / 2, rgba(p["fg"], ea))
+                mid = (TOP + H - app.grid_bottom) / 2
+                for txt, font, ink, y in ((app.empty_txt[0], face(ui, "10.125"), "fg", mid - 20), (app.empty_txt[1], face(ui, "9"), "fg_dim", mid + 4)):
+                    el, ew, _h = self.layout(txt, font)
+                    self.text(s, el, (W - ew) / 2, y, rgba(p[ink], ea))
             # One hint line at a time: one fades out, then the next fades in.
             if app.hints_was is not None and app.ha < .5:
                 self.hint_line(s, p, app.hints_was, W, H - HINTS / 2, lab * (1 - 2 * app.ha))

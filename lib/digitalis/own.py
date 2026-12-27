@@ -23,7 +23,7 @@ from typing import NamedTuple
 
 from .base import CURRENT, HOME, REPO, RUN, STATE_DIR, TEMPLATES, Fail, near, write_atomic
 from .palette import read_toml
-from .proc import WIDGET_ONLY
+from .proc import WIDGET_ONLY, WITHIN
 
 OWN = STATE_DIR / "templates"
 OWN_MANIFEST = OWN / "manifest.toml"
@@ -74,8 +74,10 @@ def wrong(item: object, desktops: list[str]) -> str:
         return "an entry starts with [[t]], in two pairs of brackets"
     for key in item:
         if key not in KEYS:
-            return f"there's no key {key!r}.{near(key, KEYS)}"
+            return f"there's no key {key!r}.{near(key, KEYS) or f' An entry takes {', '.join(KEYS)}'}"
     srcs, out, app, how = (item.get(k, "") for k in ("src", "out", "app", "reload"))
+    if "\0" in "".join(s for v in (srcs, out, how) for s in (v if isinstance(v, list) else [v]) if isinstance(s, str)):
+        return "a name can't have the character \\u0000 in it"
     srcs = [srcs] if isinstance(srcs, str) else srcs
     if not isinstance(srcs, list) or not srcs or not all(isinstance(s, str) and s for s in srcs):
         return "src has to name a template, or a list of them"
@@ -128,7 +130,7 @@ def own_entries(desktops: list[str]) -> tuple[list[Entry], list[Fault]]:
     good, faults = [], []
     for n, item in enumerate(items if isinstance(items, list) else [None]):
         if why := wrong(item, desktops):
-            faults.append(Fault(f"One of your templates is left out: {why}.", OWN_MANIFEST, line_of(text, n)))
+            faults.append(Fault(f"One of your templates is left out: {why}{'' if why.endswith('?') else '.'}", OWN_MANIFEST, line_of(text, n)))
         else:
             good.append(entry(item, own=True))
     return good, faults
@@ -178,7 +180,12 @@ def signals_of(found: list[Entry]) -> list[tuple[str, signal.Signals]]:
 
 
 def commands_of(found: list[Entry], pids: dict[str, list[int]]) -> list[tuple[str, ...]]:
-    """Return the user's commands to run, each once. One whose app isn't running isn't needed."""
+    """Return the user's commands to run, each once. One whose app isn't running isn't needed.
+
+    None at all if one of them has started this process.
+    """
+    if WITHIN in os.environ:
+        return []
     return list(dict.fromkeys(e.reload for e in found if e.own and isinstance(e.reload, tuple) and (not e.app or pids.get(e.app))))
 
 
@@ -218,7 +225,7 @@ def run_command(cmd: tuple[str, ...]) -> str:
     with tempfile.TemporaryFile() as err:
         try:
             p = subprocess.Popen(argv, cwd=HOME, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, start_new_session=True,
-                                 env={k: v for k, v in os.environ.items() if k not in WIDGET_ONLY})
+                                 env={k: v for k, v in os.environ.items() if k not in WIDGET_ONLY} | {WITHIN: "1"})
         except (OSError, ValueError) as e:
             return f"it couldn't be started: {getattr(e, 'strerror', None) or e}"
         try:

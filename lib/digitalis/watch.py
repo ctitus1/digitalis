@@ -15,9 +15,11 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 from .base import CONF, CURRENT, HOME, RUN, SELF, Fail, hw, on_ac, write_atomic
+from .pins import Pins
 from .proc import (
     found_again, have, in_session, notify, pids_named, pids_of, reap, running_pid, say, sh, signal_pids, single_instance, spawn, starting,
 )
@@ -25,14 +27,17 @@ from .services import SERVICE, SERVICES
 from .hypr import hypr_alive, hypr_ipc, hyprland_version, in_hyprland
 from .state import IDLE_CONF, fragment_lock, idle_settings, load_state
 from .residents import service, stock_agent_up
+from .night import NightWatch
 from .display import DisplayWatch, write_display_conf
 from .effects import write_ghostty_smear
+from .looks import cursor_follow
 from .iridium import drift_keep
 from .lock import lock_orphaned
 from .guard import Guard
 from .unseen import Unseen
 from .games import games_watch
 from .claude import UsageKeeper
+from .local_conf import loop, place
 from .kbd import kbd_present
 
 from common import sleeping         # base puts widgets/ on sys.path
@@ -91,6 +96,8 @@ WATCHED = tuple(s.name for s in SERVICES if s.watched)
 RESIDENT_SETTLED = 20.0
 # Seconds between starts that don't hold. The last one repeats.
 RESIDENT_AGAIN = (60.0, 300.0, 900.0, 1800.0)
+# Seconds without a change of the screens, before what they ended starts again.
+SCREENS_STILL = 2.0
 THAW_FIXED = (0, 55)         # FIXED_IN in widgets/thaw/thaw.py: not needed from here on
 
 # A line for each start after a death. `digitalis doctor` reads it, and it outlives the session.
@@ -153,9 +160,11 @@ class Watch:
     def __init__(self, inhibit, ac_awake: bool | None = None) -> None:
         self.inhibit = inhibit
         self.ac_awake = ac_awake                 # the setting: awake while plugged in. None: not read
+        self.stay_awake = False                  # `digitalis idle awake on`, read with it
         self.hold = self.keyhold = None          # systemd-inhibit, for idle and for the power key
         self.warned: int | None = None           # the last battery warning, in percent
-        self.smear_ac: bool | None = None        # on_ac() when the smear was last set
+        self.disk_low = False                    # disk_warn has said it
+        self.smear_for: tuple[bool, bool] | None = None   # on_ac() and hw.no_driver() when the smear was last set
         self.up_since: dict[str, float] = {}     # those that run, and since when
         self.again: dict[str, tuple[int, float]] = {}    # those that don't: starts so far, next one
         self.stopped: tuple[int, int] | None = None      # a stopped `digitalis lock` (sleeping.retire)
@@ -197,8 +206,10 @@ def keep_resident(w: Watch, name: str) -> None:
         # The password prompt counts as up while its supervisor runs, also without a PID file.
         w.ends.follow(name, resident_pid(name) or found_again(name))
         return
+    if (wanted := resident_wanted(name)) is None:
+        return                           # nothing is known: the next look goes on from here
     since = w.up_since.pop(name, None)
-    if not resident_wanted(name) or (RUN / f"{name}.off").exists():     # the mark last: a start removes it
+    if not wanted or (RUN / f"{name}.off").exists():     # the mark last: a start removes it
         w.again.pop(name, None)
         return
     if pid := found_again(name):
@@ -223,6 +234,16 @@ def keep_resident(w: Watch, name: str) -> None:
         raise Fail(f"exit {e.code}") from None
 
 
+def retry_residents(w: Watch) -> None:
+    """Start again at once what ended while the screens changed, however often it was started before.
+
+    A cable with a bad contact ends widgets, and would end the new ones too, so this comes when it
+    is still. Without this, the wallpaper stays away for minutes (RESIDENT_AGAIN).
+    """
+    w.again = {name: (0, 0.0) if tries else (tries, due) for name, (tries, due) in w.again.items()}
+    keep_residents(w)
+
+
 def resident_pid(name: str) -> int | None:
     """Return its process ID. hypridle writes no PID file."""
     if name == "hypridle":
@@ -238,24 +259,30 @@ def resident_up(name: str) -> bool:
     return bool(resident_pid(name)) or starting(name) or name == "auth" and (bool(running_pid("auth-watch")) or stock_agent_up())
 
 
-def resident_wanted(name: str) -> bool:
-    """Return whether its setting is on, and this Hyprland or computer has a use for it."""
+def resident_wanted(name: str) -> bool | None:
+    """Return whether its setting is on, and this Hyprland or computer has a use for it.
+
+    None if only Hyprland can tell and it doesn't answer.
+    """
     setting = SERVICE[name].setting
     if setting and not load_state(sure=True)[setting]:
         return False
     if name == "thaw":
         v = hyprland_version()
-        return bool(v) and v[:2] < THAW_FIXED
+        return v[:2] < THAW_FIXED if v else None
     return name != "kbd" or kbd_present()
 
 
 # From this percentage down: the urgency, and what to do. At 2 % UPower acts (hybrid sleep).
-BATTERY_WARN = ((5, "critical", "Save your work and plug in now."), (10, "critical", "Time to find the charger."), (20, "normal", ""))
+BATTERY_WARN = ((5, "critical", "Save your work and plug in now."), (10, "critical", "Plug in soon."), (20, "normal", ""))
 
 
-# The kernel's word for a battery that has stopped running down -> title and icon.
-BATTERY_SAVED = {"Charging": ("Charging", "battery-good-charging"), "Not charging": ("Plugged in", "battery-good"),
-                 "Full": ("Battery full", "battery-full")}
+# The kernel's word for a battery that has stopped running down -> the card's title.
+BATTERY_SAVED = {"Charging": "Charging", "Not charging": "Plugged in", "Full": "Battery full"}
+
+
+CARDS: deque[float] = deque(maxlen=2)               # when the last two cards about the battery came
+CARDS_S = 60
 
 
 def battery_now() -> tuple[int, str] | None:
@@ -285,13 +312,32 @@ def battery_warn(warned: int | None) -> int | None:
     if not b:
         return None
     new, due = battery_step(b[0], b[1] == "Discharging", warned)
+    if due or warned is not None and new is None:
+        # A plug that is loose comes and goes: after two cards in a minute, the next round has a look.
+        if len(CARDS) == 2 and time.monotonic() - CARDS[0] < CARDS_S:
+            return warned
+        CARDS.append(time.monotonic())
     if due:
         _, urgency, todo = due
-        notify(f"Battery at {b[0]}%", todo, icon="battery-caution", urgency=urgency, tag="digitalis-battery", subject="Battery")
+        notify(f"Battery at {b[0]}%", todo, urgency=urgency, tag="digitalis-battery", subject="Battery")
     elif warned is not None and new is None:      # replace the warning, which stays otherwise
-        title, icon = BATTERY_SAVED.get(b[1], ("Battery", "battery-good"))
-        notify(title, f"{b[0]}%", icon=icon, tag="digitalis-battery", subject="Battery")
+        notify(BATTERY_SAVED.get(b[1], "Battery"), f"{b[0]}%", tag="digitalis-battery", subject="Battery")
     return new
+
+
+DISK_LOW = 0.03, 10e9                               # both: less than this part free, and fewer bytes
+DISK_FINE = 1.5                                     # times that before it can warn again
+
+
+def disk_warn(warned: bool) -> bool:
+    """Say once that the disk with the home folder is nearly full. Return whether that has been said."""
+    disk = os.statvfs(HOME)
+    free, size = disk.f_bavail * disk.f_frsize, disk.f_blocks * disk.f_frsize
+    low = min(size * DISK_LOW[0], DISK_LOW[1])
+    if free < low and not warned:
+        notify("The disk is nearly full", f"{free / 1e9:.1f} GB are free. Without any, settings and work can't be saved.",
+               urgency="critical", tag="digitalis-disk", subject="Disk")
+    return free < low * DISK_FINE if warned else free < low
 
 
 class HyprConfigWatch:
@@ -419,6 +465,13 @@ class HyprConfigWatch:
             return
         self.due, self.stale = None, False
         self.arm()
+        if at := loop(CONF / "hypr" / "hyprland.conf"):
+            # WORKAROUND(hyprland 0.53, lib/digitalis/local_conf.py): it would crash, with all open work.
+            say(f"not reloaded: {place(*at)} leads back to a file that is being read")
+            notify(f"{at[0].name} would crash Hyprland", f"Line {at[1]} leads back to a file that Hyprland is reading already. "
+                   "Take that line out and save.\nUntil then your other changes there wait, and a new login fails.",
+                   urgency="critical", tag="digitalis-config", subject="Hyprland")
+            return
         try:
             hypr_ipc("reload")
         except OSError:
@@ -463,11 +516,13 @@ def watch_round(w: Watch) -> None:
     w.step("charger", lambda: hold_awake(w))
     w.step("cursor smear", lambda: smear_follows(w))
     w.step("battery", lambda: setattr(w, "warned", battery_warn(w.warned)))
+    w.step("disk", lambda: setattr(w, "disk_low", disk_warn(w.disk_low)))
     if in_hyprland():
         keep_residents(w)
         w.step("lock screen", lambda: keep_lock(w))
         w.step("iridium", lambda: keep_drift(w))
         w.step("games", games_watch)
+        w.step("performance mode", lost_game)
         w.step("Claude usage", w.usage.look)
     reap()
 
@@ -476,6 +531,13 @@ def keep_drift(w: Watch) -> None:
     """Keep IRIDIUM's motion running while that is the mode. If it dies, it is back in a second."""
     drift_keep()
     w.ends.follow("drift", running_pid("drift"))
+
+
+def lost_game() -> None:
+    """End the performance mode that a game began if GameMode isn't running: only its hook would end it."""
+    st = load_state()
+    if st["perf"] and st["perf_game"] and not pids_named("gamemoded")["gamemoded"]:
+        spawn(sys.executable, SELF, "perf", "game-end")
 
 
 def keep_lock(w: Watch) -> None:
@@ -497,19 +559,27 @@ def hold_power_key(w: Watch) -> None:
         w.keyhold = w.inhibit("handle-power-key", "the power key opens the power menu")
 
 
+def charger_too_weak() -> bool:
+    """Return whether a low battery runs down although it's plugged in, as at a small USB charger."""
+    pct, status = battery_now() or (100, "")
+    return pct <= BATTERY_WARN[-1][0] and status == "Discharging"
+
+
 def hold_awake(w: Watch) -> None:
-    """Hold off dimming, locking and sleep while the computer is plugged in, if the settings say so.
+    """Hold off dimming, locking and sleep: while plugged in, if the settings say so, or for now.
 
     This is a step of its own, so that an error elsewhere can't keep the hold when the charger is
     unplugged. The laptop would then never lock on battery.
     """
     if w.ac_awake is None:                       # after Unread, the next round retries, and it locks
         w.ac_awake = idle_settings(sure=True)["ac"] == "awake"
+        w.stay_awake = load_state()["stay_awake"]
     # Not while the screen is locked: hypridle turns it off a minute after its lock time, and it
     # shouldn't light the room all night.
-    want = w.ac_awake and on_ac() and bool(hw().batteries()) and not running_pid("lock")
+    plugged = w.ac_awake and on_ac() and not charger_too_weak() and bool(hw().batteries())
+    want = (w.stay_awake or plugged) and not running_pid("lock")
     if want and (w.hold is None or w.hold.poll() is not None):
-        w.hold = w.inhibit("idle", "plugged in: no dim, lock or sleep")
+        w.hold = w.inhibit("idle", "no dim, lock or sleep: `digitalis idle` says why")
         # The screen may have dimmed just before. Light it now, not at the next key.
         spawn(sys.executable, SELF, "brightness", "restore")
     elif not want and w.hold is not None:
@@ -519,12 +589,15 @@ def hold_awake(w: Watch) -> None:
 
 
 def smear_follows(w: Watch) -> None:
-    """Set Ghostty's cursor smear when the charger comes or goes."""
-    if w.smear_ac == (now := on_ac()):
+    """Set Ghostty's cursor smear when the charger comes or goes, or the wallpaper finds that there's no graphics driver."""
+    if w.smear_for == (now := (on_ac(), hw().no_driver())):
         return
     with fragment_lock():
         changed = write_ghostty_smear()
-    w.smear_ac = now
+    if now[1] and w.smear_for and not w.smear_for[1]:          # found in this session, so it's the first time
+        notify("The graphics have no driver", "The processor draws, so the wallpaper moves at a lower rate.\nTo see what makes it lighter:\ndigitalis doctor",
+               tag="digitalis-driver", subject="Graphics")
+    w.smear_for = now
     if changed:
         signal_pids(pids_named("ghostty")["ghostty"], signal.SIGUSR2)
 
@@ -538,9 +611,9 @@ def idle_watch() -> None:
 
     logind wouldn't end it at a logout. A round (watch_round) comes every WATCH_S seconds and after
     a power event. Between rounds it waits for the end of a program, an edit of Hyprland's
-    configuration, a screen, a route, and SIGUSR1 from `digitalis idle`. Two threads run beside it:
-    the sleep guard (guard.py) and Steam's windows (unseen.py). For as long as it lives it holds
-    logind's action on the power key, which would turn the computer off.
+    configuration, a screen, a route, and SIGUSR1 from `digitalis idle`. Three threads run beside it:
+    the sleep guard (guard.py), Steam's windows (unseen.py) and pinned ones (pins.py). For as long
+    as it lives it holds logind's action on the power key, which would turn the computer off.
     docs/develop/architecture.md#the-sessions-watch
     """
     import select
@@ -570,8 +643,9 @@ def idle_watch() -> None:
     except OSError:
         mon = None
     conf = HyprConfigWatch() if in_hyprland() else None
-    screens = DisplayWatch() if in_hyprland() else None
+    screens = DisplayWatch(cursor_follow) if in_hyprland() else None
     routes = RouteWatch() if in_hyprland() else None
+    night = NightWatch() if in_hyprland() else None
     # The guard sends a zero byte: no round, but look after its hold.
     guard = Guard(tied, lambda: os.write(told, b"\0")) if in_hyprland() else None
     if guard:
@@ -579,7 +653,9 @@ def idle_watch() -> None:
     unseen = Unseen() if in_hyprland() else None
     if unseen:
         threading.Thread(target=unseen.run, daemon=True).start()
+        threading.Thread(target=Pins().run, daemon=True).start()
     next_round = 0.0
+    still = None                                 # when to call retry_residents
     try:
         while True:
             if time.monotonic() >= next_round:
@@ -590,14 +666,19 @@ def idle_watch() -> None:
                     w.step("config watch", conf.arm)
                 if screens and screens.fd < 0:
                     screens.connect()
+                if night:
+                    w.step("night light", night.look)
                 next_round = time.monotonic() + (WATCH_S if mon else WATCH_POLL_S)
             fds = [nudge] + ([mon.stdout] if mon else []) + ([conf.fd] if conf and conf.fd >= 0 else []) \
                 + ([screens.fd] if screens and screens.fd >= 0 else []) + ([routes.fd] if routes and routes.fd >= 0 else []) \
+                + ([night.fd] if night and night.fd >= 0 else []) \
                 + w.ends.fds
             wait = next_round - time.monotonic()
-            for x in (conf, screens, routes, w.ends):
+            for x in (conf, screens, routes, night, w.ends):
                 if x and x.due is not None:
                     wait = min(wait, x.due - time.monotonic())
+            if still is not None:
+                wait = min(wait, still - time.monotonic())
             if guard and guard.hold:
                 w.step("sleep guard", guard.free)
                 wait = min(wait, 2.0)
@@ -624,13 +705,22 @@ def idle_watch() -> None:
                         screens.read()
                         if screens.fd < 0 and not hypr_alive():
                             break
+                        if screens.due is not None:
+                            still = time.monotonic() + SCREENS_STILL
                     screens.fire()
                 except Exception as e:  # noqa: BLE001 (the same)
                     say(f"screen watch: {type(e).__name__}: {e}")
+            if still is not None and time.monotonic() >= still:
+                still = None
+                retry_residents(w)
             if routes:
                 if routes.fd in ready:
                     routes.read()
                 routes.fire(lambda: w.step("Claude usage", w.usage.look))
+            if night:
+                if night.fd in ready:
+                    night.read()
+                w.step("night light", night.fire)
             w.ends.read(ready)
             if w.ends.due is not None and not hypr_alive():      # they ended with Hyprland
                 break

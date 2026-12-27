@@ -26,9 +26,9 @@ To change one boundary, drag the edge or the gap. A corner moves both. `Super+ri
 
 ## Let a window float
 
-`Super+G` lifts a tile out over the others, and puts it back. `Super+O` keeps a floating window with you on every workspace, and `Super+C` centres it.
+`Super+G` lifts a tile out over the others, and puts it back. `Super+O` keeps a window with you on every workspace, and `Super+C` centres it.
 
-`Super+M` lists everything else you can do with the window in front.
+`Super+Alt` and an arrow moves it a step. `Super+M` lists everything else you can do with the window in front.
 
 ## Find a window and move it elsewhere
 
@@ -41,6 +41,11 @@ The strip below has your workspaces, and **+** for an empty one. Drag a window o
 and the two change places. [Everything the overview does](../reference/windows.md#overview)
 
 Without the overview, `Super+Alt+1` to `Super+Alt+0` take the window in front to a workspace, and you with it.
+You can also drag a window onto a workspace's number on the bar.
+
+`Alt+Tab` goes to the window you used last on this workspace, and a second tap back. Hold `Alt`, and a list shows where `Tab` goes next: the windows
+here, then those on other workspaces and on the scratchpad. Let go of `Alt` to go there, or press `Esc` to stay. `Super+Shift+Tab` goes back to the
+workspace you came from.
 
 ## Put several windows in one tile
 
@@ -52,29 +57,29 @@ its tab bar. `Super+Alt+Tab` or a click goes from tab to tab.
 ## Fill the screen
 
 `Super+Shift+F` maximises: the bar and the gaps stay. `Super+F` covers the bar as well, and `Super+Z` brings it back for a while. The same key again
-undoes either.
+undoes either. With the mouse, rest at the top edge and click **LEAVE FULLSCREEN**.
 
 ## Keep music playing without its window
 
 `Super+Q` closes a window, and an app that would live on in the tray is asked to quit as well. Closing the last window of a music player therefore stops
-the music. Put it on the scratchpad with `Super+Alt+S` instead, and it goes on out of sight. `Super+S` shows it again.
+the music. Put it on the scratchpad with `Super+Alt+S` instead, and it goes on out of sight. `Super+S`, `Alt+Tab` or its name in the
+launcher shows it again.
 
 ## Get title bars
 
-Run this inside Hyprland, and every window gets a title bar with buttons to close, maximise, float and more:
+Run this, and every window gets a title bar with buttons to close, maximise, float and more:
 
 ```sh
 ~/digitalis/install/plugins.sh
 ```
 
-It uses Ubuntu's prebuilt hyprbars plugin, so apt keeps it in step with Hyprland. To turn it off, empty `~/.config/hypr/plugins.conf`
-and run `hyprctl reload`. [Apps that bring a title bar of their own](../reference/windows.md#title-bars).
+It uses Ubuntu's prebuilt hyprbars plugin, so apt keeps it in step with Hyprland. `install/plugins.sh --undo` takes
+the title bars off again. [Apps that bring a title bar of their own](../reference/windows.md#title-bars).
 
 ## Have it your way
 
-- **No gaps**: `Super+Alt+G` takes them away, and the round corners with them, or brings both back.
-- **No drag zones**: *Drag zones* in the Digitalis menu, or `digitalis zones off`. Hyprland then does the resizing at the edges, a double-click on a gap
-  does nothing, and a video in a picture-in-picture window moves only with `Super` held. The shortcuts for halves and even tiles still work.
+- **No gaps**: `Super+Alt+G` takes them away, and the round corners with them, or brings both back, your own if you have [set some](shortcuts-and-input.md).
+- **No drag zones**: *Drag zones* in the Digitalis menu, or `digitalis zones off`. The edges and the shortcuts work as before.
 - **An app that should always float**, or open on one workspace: [a window rule](shortcuts-and-input.md#have-an-app-always-float).
 
 Gaps and drag zones are remembered.

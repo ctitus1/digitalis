@@ -123,6 +123,24 @@ GLib.MainLoop().run()
 '''
 
 
+def test_a_place_picked_in_one_track_is_not_for_the_next() -> None:
+    m, app = q.Mpris(), App()
+    app.mpris, asked = m, []
+    p = m.players["x"] = player("mpv", "Playing", "One", 1.0, **{"mpris:length": 100_000_000, "mpris:trackid": "/t/1"})
+    p.can_seek = True
+    m.seek = lambda _p, to: asked.append(round(to))
+    card = media.MediaCards(app)
+    card.update()
+    bar = next(iter(card.cards.values())).bar
+    bar.set_value(50)
+    bar.set_value(60)
+    assert spin(lambda: asked == [60]), asked                        # once, where it came to rest
+    bar.set_value(70)
+    p.meta = {**p.meta, "xesam:title": "Two"}
+    card.update()
+    assert not spin(lambda: len(asked) > 1, 0.3), asked
+
+
 def test_a_player_that_answers_late() -> None:
     q.Mpris.ASK_AGAIN_MS = 50
     m = q.Mpris()

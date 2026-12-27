@@ -1,6 +1,7 @@
 """DISPLAY: brightness, the mode and the custom colour, the wallpaper, screen effects and gaps."""
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import threading
@@ -9,16 +10,16 @@ import time
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 from common import env as _env, hw, labels
+from common.hw import read
 from common.labels import BUILTIN_MODES, PANEL_MS, SEP
-from common.settings import json_object, own_colour, saved_modes
+from common.settings import NIGHT_WARMTH, json_object, own_colour, saved_modes
 
-from .core import CONF, DG, REPO, bg, last_line, Latest, read, run, state
-from .ui import (G, Arm, box, button, Held, lbl, legacy_event, mode_markup, name_it, note, press, rule, section, Seg,
+from .core import DG, REPO, THEMES, bg, last_line, Latest, run, state
+from .ui import (G, Arm, box, button, choice_row, Held, lbl, legacy_event, mode_markup, name_it, note, press, rule, section, Seg,
                  Slider, switch_row, Toggle)
 from .base import Panel
 from .wallpaper import WallPicker
 
-THEMES = CONF / "digitalis" / "themes.json"
 
 
 _builder = None
@@ -27,7 +28,18 @@ _builder = None
 def setting_word(cmd: str) -> str:
     """Return what a DISPLAY command sets, as the start of a sentence."""
     return {"theme": "The mode", "wall": "The wallpaper", "fx": "The screen effect", "gaps": "The window gaps",
-            "perf": "Performance mode"}.get(cmd, cmd)
+            "perf": "Performance mode", "night": "Night light"}.get(cmd, cmd)
+
+
+def warmth_kelvin(pct: int) -> int:
+    """Return the colour temperature for a place on the slider: at 100 the warmest."""
+    low, high = NIGHT_WARMTH
+    return round(high - (high - low) * pct / 100)
+
+
+def warmth_share(kelvin: int) -> int:
+    low, high = NIGHT_WARMTH
+    return round(100 * (high - kelvin) / (high - low))
 
 
 def palette_builder():
@@ -57,9 +69,9 @@ class Display(Panel):
         self.bright = Slider(G["sun"], self.set_brightness, lo=1, name="Brightness")
         self.bright_err = note(bad=True)           # logind refused
         self.mode = Seg([(m, mode_markup(m)) for m in (*BUILTIN_MODES, "custom")],
-                        lambda m: self.pick_mode(m, held=True), markup=True, per_row=3, name="Mode")
+                        lambda m: self.pick_mode(m, held=True), markup=True, name="Mode")
         self.picked: str | None = None             # the mode chosen last, while its command runs
-        self.saved = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3,
+        self.saved = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3, min_children_per_line=3,
                                  column_spacing=6, row_spacing=6, homogeneous=True)
         self.saved.add_css_class("quick-saved")
         self.saved_sig = None
@@ -73,12 +85,16 @@ class Display(Panel):
         self.gaps = Toggle(lambda on: self.dg("gaps", "on" if on else "off", held=self.gaps))
         self.perf = Toggle(lambda on: self.dg("perf", "on" if on else "off", held=self.perf))
         self.perf.add_css_class("warn")            # the colour of PERF on the bar
+        self.night = Seg([("off", "OFF"), ("on", "ON"), ("auto", "AT NIGHT")], lambda w: self.dg("night", w, held=self.night), name="Night light")
+        self.warmth = Slider(G["moon"], lambda pct: self.dg("night", "warmth", str(warmth_kelvin(pct))), name="Warmth of the night light")
+        self.night_note = note()                   # between which hours
         # What the last failed command said, under its control, until one works.
-        self.errs = {k: note(bad=True) for k in ("theme", "wall", "fx", "gaps", "perf")}
+        self.errs = {k: note(bad=True) for k in ("theme", "wall", "fx", "night", "gaps", "perf")}
         self.bright.add_css_class("lead")
         rows = [self.bright, self.bright_err, section("MODE"), self.mode, self.saved,
                 self.errs["theme"], self.custom, *self.wall.parts, self.errs["wall"],
                 section("SCREEN EFFECT"), self.fx, self.fx_note, self.errs["fx"], rule(),
+                choice_row("Night light", self.night, Gtk.SizeGroup()), self.night_note, self.warmth, self.errs["night"],
                 switch_row("Window gaps", self.gaps), self.errs["gaps"],
                 switch_row("Performance mode", self.perf, "No blur, shadows or motion"), self.errs["perf"]]
         if not self.dev:
@@ -86,6 +102,7 @@ class Display(Panel):
         for w in rows:
             self.body.append(w)
         self.set_b = Latest(self._apply_brightness, self._brightness_said)
+        self.lines: dict[str, list[tuple]] = {}        # command -> its calls that run or wait. See dg
         self.live: subprocess.Popen | None = None      # `digitalis theme live`. See tell_live
 
     # custom hue ------------------------------------------------------------------
@@ -131,9 +148,10 @@ class Display(Panel):
         srow = box(spacing=8, cls="quick-name")
         self.name_entry = Gtk.Entry(hexpand=True, placeholder_text="Name this colour", max_length=14)       # as theme.short_name
         self.name_entry.connect("activate", lambda *_: self.save())
-        self.name_entry.connect("changed", lambda *_: self.say(""))      # typing removes the message
+        self.name_entry.connect("changed", self.named)
         srow.append(self.name_entry)
-        srow.append(button("SAVE", "quick-btn", self.save))
+        self.save_button = button("SAVE", "quick-btn", self.save)
+        srow.append(self.save_button)
         self.save_msg = note(bad=True)
         # Only for a colour with a background of its own, which `digitalis theme` gives it.
         self.ground: dict = {}                     # its ground and strength
@@ -254,8 +272,14 @@ class Display(Panel):
         self.app.steady(False)
         return False
 
+    def opened(self) -> None:
+        self.say("")                            # from the last time the panel was open
+        for n in self.errs.values():
+            n.set_visible(False)
+        self.refresh()
+
     def closed(self) -> None:
-        self.wall.browse = None                 # the next open shows what plays
+        self.wall.closed()
         if self.hue_settle:                     # closed before the wait was over
             GLib.source_remove(self.hue_settle)
             self._settle_hue()
@@ -284,10 +308,20 @@ class Display(Panel):
                 self.say("")
                 self.app.load_css()
             else:
-                self.say(last_line(out) or "The mode wasn't saved.")
+                # With the lines below the message: they say which names there can be.
+                self.say(" ".join(out.removeprefix("digitalis: ").split()) or "The mode wasn't saved.")
             self.refresh()
         ground = [word for k, v in self.ground.items() for word in (f"--{k}", str(v))]
         bg(lambda: run(DG, "theme", "save", name, str(h), *ground), done)
+
+    def named(self, *_a) -> None:
+        """Typing removes the message. The button says if it would replace a saved mode."""
+        self.say("")
+        self.show_save()
+
+    def show_save(self) -> None:
+        name = re.sub(r"[^a-z0-9-]+", "-", self.name_entry.get_text().strip().lower()).strip("-")      # as theme.short_name
+        self.save_button.set_label("REPLACE" if name in load_themes()["saved"] else "SAVE")
 
     def say(self, text: str) -> None:
         self.save_msg.set_text(text)
@@ -372,8 +406,28 @@ class Display(Panel):
         self.errs[key].set_visible(bool(text))
 
     def dg(self, *args: str, css: bool = False, held: Held | None = None) -> None:
-        """Run a digitalis command on a thread. `held` keeps its choice until it has finished."""
+        """Run a digitalis command on a thread. `held` keeps its choice until it has finished.
+
+        The commands of one kind run in the order of the clicks. On a thread each, two quick ones
+        could finish in the wrong order. A choice that still waits gives way to a newer one of the
+        same control, and a step in a playlist doesn't. `theme` has a queue of its own.
+        """
+        line = self.lines.setdefault(args[0], [])
+        alone = args[0] == "theme"
+        if len(line) > 1 and not alone and args[-1] not in ("next", "prev") and line[-1][0][:-1] == args[:-1]:
+            if (gone := line.pop()[2]) is not None:
+                gone.settle()
+        line.append((args, css, held))
+        if len(line) == 1 or alone:
+            self.start(*line[-1])
+
+    def start(self, args: tuple, css: bool, held: Held | None) -> None:
+        line = self.lines[args[0]]
+
         def done(res) -> None:
+            line.remove((args, css, held))
+            if line and args[0] != "theme":
+                self.start(*line[0])
             self.said(args[0], res, f"{setting_word(args[0])} didn't change.")
             if held is not None:
                 held.settle()
@@ -431,11 +485,17 @@ class Display(Panel):
                 self.show_hue(hue)
             self.hue_sync = False
         self.chips(th["saved"], "custom" if dragging else mode)
+        self.show_save()
         self.wall.show(st)
         self.fx.display(st["fx"])
         fx = labels.FX_NAMES[st["fx"]]
         self.fx_note.set_text(f"{fx} is waiting for performance mode to end.")
         self.fx_note.set_visible(st["perf"] and fx != "Off")
+        self.night.display(st["night"])
+        self.night_note.set_text("From " + st["night_hours"].replace("-", " to "))
+        self.night_note.set_visible(st["night"] == "auto")
+        self.warmth.set_visible(st["night"] != "off")
+        self.warmth.display(warmth_share(st["night_warmth"]))
         self.gaps.display(st["gaps"])
         self.perf.display(st["perf"])
         name = mode_markup(mode, mode)                  # as on the bar: ◢ SODIUM
@@ -445,6 +505,4 @@ class Display(Panel):
             except ValueError:
                 b = 0.0
             self.bright.display(b)
-            self.sub(f"{round(b)}%{SEP}{name}", markup=True)
-        else:
-            self.sub(name, markup=True)           # no backlight, as on a desktop PC
+        self.sub(name, markup=True)

@@ -57,6 +57,7 @@ ask() {  # ask QUESTION: 0 = yes. --yes answers yes; without a terminal there is
   There's no terminal to answer in, so that's a no. --yes would answer yes to everything."; return 1; }
   local a; read -r -p "$1 [y/N] " a; [[ "$a" == [yY]* ]]
 }
+trap 'echo; warn "Stopped. Run this again to go on from here."; exit 130' INT
 export DIGITALIS_STEP=1        # (the scripts this one runs: they leave their own first and last lines out)
 
 # The packages in one group of packages.txt: core, optional or intel.
@@ -136,8 +137,16 @@ if ((!DRY && ROOT)); then
     if root_done && [[ ! " $(id -nG) " =~ \ (sudo|admin|wheel)\  ]]; then
       ROOT=0; echo "  Another account has installed the packages already, so this one needs no sudo."
     elif [[ ! " $(id -nG) " =~ \ (sudo|admin|wheel)\  ]] && ! sudo -n -l >/dev/null 2>&1; then
-      warn "Your account ($(id -un)) may not use sudo, and Digitalis has to install packages.
-  Ask someone who administers this computer to run this once, then log out and in: sudo adduser $(id -un) sudo"
+      lacking=()
+      for p in "${core[@]}"; do installed "$p" || lacking+=("$p"); done
+      if ((UPDATE && ${#lacking[@]})) && [[ -e "$PAM_LOCK" ]]; then
+        warn "Your account ($(id -un)) may not install packages, and this version needs ${lacking[*]}.
+  Ask someone who administers this computer to run: sudo apt install --no-install-recommends ${lacking[*]}
+  Then run this again."
+      else
+        warn "Your account ($(id -un)) may not use sudo, and Digitalis has to install packages and system files.
+  Someone who administers this computer can install Digitalis in their own account first. Yours needs no sudo then."
+      fi
       exit 1
     elif ! { : </dev/tty; } 2>/dev/null; then
       warn "sudo needs your password, and there's no terminal to type it in. Run this in a terminal."
@@ -383,6 +392,17 @@ fi
 # (A login screen that was up all the while, as over ssh, doesn't know Hyprland until it starts again.)
 if [[ -n "${XDG_CURRENT_DESKTOP:-}" ]]; then out="Log out"; else out="Restart the computer"; fi
 ((AGAIN)) && { g "Digitalis is up to date here. What is running now changes when you log out and in again."; exit 0; }
+# The gear menu is GDM's. A server has no login screen at all.
+dm="$(basename "$(readlink /etc/systemd/system/display-manager.service 2>/dev/null || true)" .service)"
+case "$dm" in
+  gdm*) how="$out, click your name, pick Hyprland from the gear menu and log in." ;;
+  "") how="This computer has no login screen. At a text console, log in and run: start-hyprland" ;;
+  *) how="$out, pick Hyprland from the list of sessions and log in." ;;
+esac
+here="${REPO/#$HOME/\~}/install/"
 g "Digitalis is installed.
-$out, click your name and pick Hyprland from the gear menu.
-Your first key is Super+F1, or Super+/ . It lists all the others."
+$how"
+back="To go back to GNOME, log out and pick Ubuntu. "; [[ -n "$dm" ]] || back=""
+echo "  There, tap Super and type an app's name to open it. Super+F1 lists every shortcut.
+  Windows have no title bars unless you want them, with buttons: ${here}plugins.sh
+  ${back}To take Digitalis off: ${here}uninstall.sh"

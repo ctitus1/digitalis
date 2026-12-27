@@ -16,6 +16,11 @@ write it, and what they write takes effect at once. It's here for scripts that r
 | `wall` | The wallpaper: a scene, also one of your own, or `feed` for a video, `mesh` for a model, `reel` for a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `sound-city`, `sound-highway`, `descent`, `signal`, `field`, `feed`, `mesh`, `reel` | `digitalis wall` |
 | `wall_scene` | The scene to go back to from a video, a model or a playlist | `"rain"` | `rain`, `soundbar`, `lidar`, `highway`, `sound-city`, `sound-highway`, `descent`, `signal`, `field` | `digitalis wall` |
 | `wall_on` | Whether there's a wallpaper | `true` | `true`, `false` | `digitalis wall` |
+| `night` | Night light. `auto` is between its two times | `"off"` | `off`, `on`, `auto` | `digitalis night` |
+| `night_warmth` | The colour of white under it, in kelvin | `4000` | 2500 to 6000 | `digitalis night warmth` |
+| `night_hours` | When it comes and goes | `"20:00-07:00"` | a name | `digitalis night auto` |
+| `night_turned` | Until when `night toggle` has turned those times round, in seconds since 1970 | `0` |  | `digitalis night` |
+| `night_except` | The screens that keep their own white | none | a list, or an object | `digitalis night screen` |
 | `perf` | Performance mode | `false` | `true`, `false` | `digitalis perf` |
 | `perf_game` | Whether a game turned performance mode on. Its end then turns it off | `false` | `true`, `false` | `digitalis perf` |
 | `bootseq` | The start-up check at login | `true` | `true`, `false` | hand |
@@ -25,9 +30,11 @@ write it, and what they write takes effect at once. It's here for scripts that r
 | `kbd_brightness` | The brightness of the keyboard's lighting | `100` | 0 to 100 | `digitalis kbd brightness` |
 | `kbd_speed` | The speed of the keyboard's lighting | `50` | 0 to 100 | `digitalis kbd speed` |
 | `gaps` | The space between windows | `true` | `true`, `false` | `digitalis gaps` |
+| `bar` | The bar | `true` | `true`, `false` | `digitalis bar` |
 | `zones` | Drag zones | `true` | `true`, `false` | `digitalis zones` |
 | `claude_usage` | Claude usage on the bar | `false` | `true`, `false` | `digitalis claude-usage` |
 | `idle` | When it locks and sleeps by itself | none | an object | `digitalis idle` |
+| `stay_awake` | Whether it stays awake for now, whatever those times say. A login ends it | `false` | `true`, `false` | `digitalis idle awake` |
 | `display` | What a second screen shows, its resolution and its scale | none | an object | `digitalis display` |
 | `wall_feed` | The last video, with its effect | none | an object | `digitalis wall video` |
 | `wall_mesh` | The last model, with its effect and its camera | none | an object | `digitalis wall model` |
@@ -48,15 +55,15 @@ Hues are in a file of their own, `themes.json`: the custom one, where IRIDIUM st
 
 ## Recording
 
-In `~/.config/digitalis/snap.json`, which is yours to edit. The capture toolbar reads it as it opens, and keeps its CPU or GPU choice there too.
-[An example](../guides/capture.md#record-with-sound-or-on-the-graphics-card)
+In `~/.config/digitalis/snap.json`, which is yours to edit. The capture toolbar reads it as it opens, and keeps its choice of sound and of CPU or GPU there too.
+[An example](../guides/capture.md#record-on-the-graphics-card)
 
 | Setting | Default | Or |
 |---|---|---|
 | `encoder` | `"cpu"` | `"gpu"`, to try hardware first |
 | `codec` | `"h264"` | `"hevc"` or `"av1"`, for hardware only |
 | `fps` | `60` | 1 to 240 |
-| `audio` | `false` | `true` |
+| `audio` | `"off"` | `"computer"`, what it plays, or `"microphone"` |
 | `backend` | `"auto"` | One recorder of the table below, and no other |
 
 A name it doesn't know means the default. So does a frame rate it can't read.

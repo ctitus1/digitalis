@@ -144,12 +144,8 @@ def test_the_limits() -> None:
     p.show_claude({"limits": [{"name": "WEEK", "pct": 43}, {"name": "WEEK", "pct": 93.55}, {"name": "X", "pct": "nan"}, {"name": "Y"}, 3]})
     said = [(v.get_text(), v.has_css_class("bad"), lv.get_value(), when.get_visible()) for v, lv, when in p.lrows]
     assert said == [("43%", False, 43.0, False), ("93.5%", True, 93.5, False)], said
-    assert p.last_sub == f"week 43%{ai.SEP}week 93%"
     p.show_claude({"limits": [{"name": "WEEK", "pct": 99.97}]})
-    assert p.lrows[0][0].get_text() == "99.9%" and p.last_sub == "week 99%"
-    three = [{"name": "WEEK", "pct": 74}, {"name": "WEEK · OPUS HEAVY USE", "pct": 97.5}, {"name": "5-HOUR", "pct": 31}]
-    p.show_claude({"limits": three})
-    assert p.last_sub == f"3 limits{ai.SEP}highest 97%", p.last_sub
+    assert p.lrows[0][0].get_text() == "99.9%"
     p.show_claude({"limits": {"name": "WEEK"}, "error": "off: `digitalis claude-usage on` shows <it>"})
     assert not p.lrows and p.c_err.get_text() == "Off: digitalis claude-usage on shows <it>"
 
@@ -191,11 +187,33 @@ def test_the_calendar_is_to_look_at() -> None:
         stops.append(w)
     assert all(isinstance(w, clock.Gtk.Button) and not w.get_has_tooltip() for w in stops) and len(set(stops)) == 4, stops
     clock.run = lambda *_a, **_k: (False, "no")
-    p.show_dnd(False)
-    p.dnd_reader.read = lambda: False
+    p.show_dnd((False, [], []))
+    p.dnd_reader.read = lambda: (False, [], [])
     p.dnd.set_active(True)
     assert spin(p.dnd_err.get_visible) and spin(lambda: not p.dnd.get_active())
+    told = lambda: p.missed.get_visible() and p.missed_note.get_text()     # noqa: E731
+    for on, gone, there, said in ((True, [3], [4], False), (True, [3, 4, 5, 6], [7], False), (False, [3, 4, 5, 6], [7], "2 notifications came meanwhile"),
+                                  (False, [4, 5], [6, 7], "1 notification came meanwhile"), (True, [1], [], False), (False, [1], [], False)):
+        p.show_dnd((on, gone, there))
+        assert told() == said, (on, gone, there, told())
     win.destroy()
+
+
+def test_do_not_disturb_outlives_mako() -> None:
+    """The panels started while it was on, as after an update. Then mako starts anew, without it."""
+    did, on = [], [True]
+    was = clock.Calendar.read_dnd, clock.run
+    clock.Calendar.read_dnd = staticmethod(lambda: (on[0], [], []))
+    clock.run = lambda *cmd, **_k: (did.append(cmd), (True, ""))[1]
+    try:
+        p = clock.Calendar(App())
+        p.mako_came()                                  # as GLib says at the start
+        assert spin(lambda: p.quiet) and not did
+        on[0] = False
+        p.mako_came()
+        assert spin(lambda: did) and did == [("makoctl", "mode", "-a", "dnd")], did
+    finally:
+        clock.Calendar.read_dnd, clock.run = staticmethod(was[0]), was[1]
 
 
 def test_the_time_panel_follows_a_new_time_zone() -> None:

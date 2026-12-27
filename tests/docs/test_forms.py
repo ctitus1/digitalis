@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The forms of the commands: what they take, the desktop's own lines, and Tab in zsh."""
+"""The forms of the commands: what they take, the desktop's own lines, and Tab in zsh and bash."""
 from __future__ import annotations
 
 import re
@@ -37,6 +37,12 @@ def test_what_the_forms_take() -> list[str]:
     return [f"not taken: {line}" for line in (*YES, *examples) if not forms.takes(line)] + [f"taken: {line}" for line in NO if forms.takes(line)]
 
 
+def test_the_command_of_each_shortcut() -> list[str]:
+    """`tools/docs json keys` gives it, for a script or another key."""
+    return [f"{k.chord}: no command takes this: {k.command}" for k in forms.facts.keys() if k.command.startswith("digitalis ")
+            and not forms.right(k.command.removeprefix("digitalis "))]
+
+
 def test_lines_in_the_code() -> list[str]:
     return forms.wrong_in_code()
 
@@ -60,10 +66,34 @@ def test_fixed_words_are_in_the_code() -> list[str]:
     return bad
 
 
+def offered_in_bash(line: str) -> list[str]:
+    """Return what the completion offers in bash at the end of a line."""
+    words = line.split(" ")
+    code = (f"digitalis() {{ [[ $* == 'wall list videos' ]] && printf '%s\n' ' * night-drive   Video · Night drive   0:10' '   sea           Video · Sea'; }}\n"
+            f"cd {REPO / 'palette'}; source {REPO / completion.BASH}\nCOMP_WORDS=({' '.join(map(completion.quoted, words))}); COMP_CWORD={len(words) - 1}\n"
+            "_digitalis; printf '%s\\n' \"${COMPREPLY[@]}\"")
+    r = subprocess.run(["bash", "--norc", "-c", code], capture_output=True, text=True, timeout=20)
+    return [f"bash: {r.stderr}"] if r.stderr else r.stdout.split()
+
+
+def test_completion_in_bash() -> list[str]:
+    """As in zsh, with what is typed already in front."""
+    from digitalis.cli import COMMANDS
+    layers = {e.id for e in forms.facts.effects() if e.kind == "layer"}
+    wanted = {
+        "digitalis ": {*COMMANDS, "help"}, "digitalis gap": {"gaps"}, "digitalis gaps ": {"on", "off", "toggle"},
+        "digitalis wall video a fit ": {"fill", "panel"}, "digitalis wall playlist set N order loop kick ": {"on", "off"},
+        "digitalis games gpu off ": {"--dry-run"}, "digitalis wall video n": {"night-drive"}, "digitalis wall add dig": {"digitalis.toml"},
+        "digitalis snap l ": set(), "digitalis kbd flow+": {f"flow+{r.id}" for r in forms.facts.lighting()},
+        "digitalis wall model knot effect ink+": {f"ink+{layer}" for layer in layers}, "digitalis wall bench --json rain --secs ": set(),
+    }
+    return [f"after {line!r}: {got} for {want}" for line, want in wanted.items() if set(got := offered_in_bash(line)) != want]
+
+
 def offered(line: str) -> list[str]:
     """Return what the completion offers at the end of a line."""
     words = line.split(" ")
-    code = f"{STAND_INS}\nwords=({' '.join(map(completion.quoted, words))}); CURRENT={len(words)}; PREFIX=${{words[-1]}}\nsource {REPO / completion.FILE}"
+    code = f"{STAND_INS}\nwords=({' '.join(map(completion.quoted, words))}); CURRENT={len(words)}; PREFIX=${{words[-1]}}\nsource {REPO / completion.ZSH}"
     r = subprocess.run([ZSH, "-fc", code], capture_output=True, text=True, timeout=20)
     return [f"zsh: {r.stderr}"] if r.stderr else r.stdout.split()
 

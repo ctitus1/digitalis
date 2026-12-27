@@ -18,14 +18,18 @@ update and every change of mode.
 | `$XDG_RUNTIME_DIR/digitalis/local.json` | [A reading on the bar](../guides/extend.md) | With every line your program writes |
 | `~/.config/digitalis/quick.local.py` | [A panel, or a part of one](../guides/extend.md) | When the panels start, as at login. It's Python that runs as you: only code you trust |
 | `~/.config/digitalis/wall/looks/*.glsl` | [Wallpapers, effects and layers](../guides/write-an-effect.md) | When you open the wallpaper manager |
-| `~/.config/digitalis/snap.json` | [Recording options](settings.md#recording). The capture toolbar keeps its CPU or GPU choice here too | When you open the toolbar |
+| `~/.config/digitalis/snap.json` | [Recording options](settings.md#recording). The capture toolbar keeps its choices here too | When you open the toolbar |
 
 The installer creates `local.conf` if there is none. The others are yours to create. `digitalis doctor` names a mistake in the ones for notifications,
 the bar, templates, menus and wallpapers. If you kept a `~/.zshrc` of your own, the two zsh places work once that file
 [loads the one from Digitalis](../guides/terminal.md#set-up-zsh-and-the-prompt).
 
-Hyprland reads `local.conf` after its other files, and then what you chose for the
-[second screen](../guides/second-screen.md#set-the-resolution-and-scale).
+Hyprland reads `local.conf` after its other files, and then what is switched on: performance mode, a screen effect, no gaps, and what you chose for the
+[second screen](../guides/second-screen.md#set-the-resolution-and-scale). So a switch counts while it's on, and your own gaps, corners, blur and
+animations are back when it's off.
+
+Any of these can be a link into a folder of dotfiles, and so can `state.json` and `themes.json`: a change goes through the link. What a template writes
+(its `out`) can't: the link is set aside, and a file takes its place.
 
 `~/.config` has to be your configuration folder: if `XDG_CONFIG_HOME` points elsewhere, unset it before you install.
 
@@ -46,7 +50,7 @@ desktop runs, change these through the menus or the [commands](commands.md), not
 | `~/.config/digitalis/state.json` | The settings: mode, wallpaper, effects, gaps, keyboard lighting, idle times, screens, GPUs |
 | `~/.config/digitalis/themes.json` | The custom hue, IRIDIUM's hue and your saved modes |
 | `~/.config/digitalis/games.json` | Steam games kept off the discrete GPU, and those already dealt with on each account |
-| `~/.config/digitalis/boots` | How many start-up checks have named the first three keys |
+| `~/.config/digitalis/boots` | How many start-up checks have named the first keys, up to three. Without this file, the next one ends with the welcome card |
 | `~/.config/digitalis/claude-statusline.json` | The status line Claude Code had before, while its usage is on the bar |
 | `~/.config/digitalis/wall/reels/*.json` | One playlist each |
 | `~/.config/digitalis/wall/manager.json` | Whether you've waved away the offer of a faster video decoder |
@@ -54,14 +58,17 @@ desktop runs, change these through the menus or the [commands](commands.md), not
 | `~/.local/share/digitalis/wall/media/*` | The library's copies, in `videos` and `models`, and what you put there yourself |
 | `~/.local/state/digitalis/install.state` | What the installation changed: GNOME's settings before, packages, services, bookmarks. The uninstaller reads it |
 | `~/.local/state/digitalis/window-buttons` | GNOME's layout of the window buttons, while a Hyprland session has set another |
-| `~/.local/state/digitalis/menu.json` | How often you start which app, and your last emoji |
+| `~/.local/state/digitalis/menu.json` | Which apps you use, what you picked for a search, and your last emoji |
 | `~/.local/state/digitalis/claude-usage.json` | The last reading of your Claude limits |
 | `~/.local/state/digitalis/claude-refresh-off` | The version of Claude Code that can't report them by itself |
+| `~/.local/state/digitalis/no-graphics-driver` | What draws in place of a graphics driver, while there is none |
 | `~/.local/state/digitalis/events.jsonl` | When a part of the desktop stopped and was started again. `digitalis doctor` reads it |
+| `~/.local/state/digitalis/autostart.json` | The programs at login that you've been told of |
+| `~/.local/state/digitalis/clipboard/*` | The entries of the clipboard history that you keep |
 | `~/.zsh_history` | Commands, shared between shells |
 <!-- /facts -->
 
-The clipboard history is on disk too: up to 500 entries, kept by `cliphist`.
+The clipboard history is on disk too: up to 500 entries, and of pictures the newest 250 MB, kept by `cliphist`.
 
 ## Generated files
 
@@ -74,13 +81,12 @@ your own files above, or [write a template](../guides/theme-an-app.md).
 | File | What it is | Made from |
 |---|---|---|
 | `hyprland.conf` | Colours and borders of Hyprland | [`hyprland-colors.conf`](../../templates/hyprland-colors.conf) |
-| `hyprlock.conf` | Colours of hyprlock, the last fallback of the lock screen | [`hyprlock-colors.conf`](../../templates/hyprlock-colors.conf) |
 | `waybar.css` | Colours of the bar | [`waybar-colors.css`](../../templates/waybar-colors.css) |
 | `ghostty-trail.glsl` | The trail behind Ghostty's cursor | [`ghostty-trail.glsl`](../../templates/ghostty-trail.glsl) |
 | `ghostty-pace.css` | How often the terminal in front is drawn while the trail is on | [`ghostty-pace.css`](../../templates/ghostty-pace.css) |
-| `hud.css` | The system console and the bar's panels | [`hud.css`](../../templates/hud.css) |
-| `menu.css` | The menus and the cheat sheet | [`menu.css`](../../templates/menu.css) |
-| `wall-manager.css` | The wallpaper manager | [`wall-manager.css`](../../templates/wall-manager.css) |
+| `hud.css` | The system console and the bar's panels | [`cards.css`](../../templates/cards.css), [`hud.css`](../../templates/hud.css) |
+| `menu.css` | The menus and the cheat sheet | [`cards.css`](../../templates/cards.css), [`menu.css`](../../templates/menu.css) |
+| `wall-manager.css` | The wallpaper manager and the Screens window | [`cards.css`](../../templates/cards.css), [`wall-manager.css`](../../templates/wall-manager.css) |
 | `fzf.sh` | Colours for fzf, bat, eza and what zsh highlights as you type | [`fzf.sh`](../../templates/fzf.sh) |
 | `shaders/crt.frag` | The screen effect CRT | [`shaders/crt.frag`](../../templates/shaders/crt.frag) |
 | `shaders/phosphor.frag` | The screen effect Bloom | [`shaders/phosphor.frag`](../../templates/shaders/phosphor.frag) |
@@ -90,7 +96,7 @@ your own files above, or [write a template](../guides/theme-an-app.md).
 | `fastfetch-slots.jsonc` | The greeting for Ghostty and kitty, in colours by number. It leaves the mode's name out, because printed words can't change | [`fastfetch.jsonc`](../../templates/fastfetch.jsonc) |
 | `env.conf` | The session's environment | [`hypr-env.conf`](../../templates/hypr-env.conf) |
 | `plugins.conf` | The title bars | [`hypr-plugins.conf`](../../templates/hypr-plugins.conf) |
-| `snap.css` | The capture toolbar | [`snap.css`](../../templates/snap.css) |
+| `snap.css` | The capture toolbar | [`cards.css`](../../templates/cards.css), [`snap.css`](../../templates/snap.css) |
 | `rhythmbox.css` | Rhythmbox, over its GTK theme | [`rhythmbox.css`](../../templates/rhythmbox.css) |
 | `palette.json` | The colours and fonts of every mode, for the widgets | [`render.py`](../../lib/digitalis/render.py) |
 | `bar-mode.json` | The mode's name on the bar | [`palette.py`](../../lib/digitalis/palette.py) |
@@ -99,11 +105,10 @@ your own files above, or [write a template](../guides/theme-an-app.md).
 | `gaps.conf` | Window gaps | [`effects.py`](../../lib/digitalis/effects.py) |
 | `ghostty-smear` | Whether Ghostty's cursor leaves its trail | [`effects.py`](../../lib/digitalis/effects.py) |
 | `display.conf` | What the second screen shows, its resolution and scale | [`display.py`](../../lib/digitalis/display.py) |
-| `input.conf` | The keyboard layout, taken from the system | [`render.py`](../../lib/digitalis/render.py) |
+| `input.conf` | The keyboard layouts, and what you changed in GNOME's mouse, touchpad and typing settings | [`render.py`](../../lib/digitalis/render.py) |
 | `gpu.conf` | Which graphics cards Hyprland opens | [`gpu.py`](../../lib/digitalis/gpu.py) |
 | `egl/*` | On hybrid NVIDIA systems, the link to Mesa's driver | [`gpu.py`](../../lib/digitalis/gpu.py) |
 | `lock/*` | The lock screen's pictures | [`lock.py`](../../lib/digitalis/lock.py) |
-| `hyprlock-art.conf` | Where hyprlock finds them | [`lock.py`](../../lib/digitalis/lock.py) |
 <!-- /facts -->
 
 ### In the apps' own folders
@@ -157,6 +162,7 @@ their own.
 | `~/.local/share/rhythmbox/plugins/digitalis/digitalis.py` | The Rhythmbox plugin that loads it and adds the volume slider | [`rhythmbox-plugin.py`](../../templates/rhythmbox-plugin.py) |
 | `~/.local/share/rhythmbox/plugins/digitalis/digitalis.plugin` | The plugin's name and description | [`rhythmbox.plugin`](../../templates/rhythmbox.plugin) |
 | `~/.local/share/themes/Digitalis-*` | GTK themes | [`gtktheme.py`](../../palette/gtktheme.py) |
+| `~/.local/share/*gtksourceview-*/styles/digitalis-*.xml` | Text colours in Text Editor and gedit, one for each built-in mode, so that a running one follows | [`looks.py`](../../lib/digitalis/looks.py) |
 | `~/.local/share/icons/Digitalis-Papirus-*` | Folder icons | [`icons.py`](../../palette/icons.py) |
 | `~/.icons/Digitalis-Cursor` | A link to the present pointer, one of `~/.icons/Digitalis-Cursor-*` | [`cursor.py`](../../palette/cursor.py) |
 | `~/.local/share/fonts/digitalis/*` | Fonts, downloaded | [`fonts.sh`](../../install/fonts.sh) |
@@ -196,14 +202,15 @@ it: use [your own files](#your-own-files).
 | `~/.config/hypr/hyprland.conf` | Hyprland's main settings |
 | `~/.config/hypr/binds.conf` | The shortcuts |
 | `~/.config/hypr/rules.conf` | Window rules |
-| `~/.config/hypr/hyprlock.conf` | The lock screen's fallback |
-| `~/.config/hypr/hyprlock-safe.conf` | The fallback of the fallback, without pictures |
+| `~/.config/hypr/hyprlock.conf` | The same file, for a `hyprlock` that you start yourself |
+| `~/.config/hypr/hyprlock-safe.conf` | hyprlock, for when neither of the lock screens of Digitalis starts |
 | `~/.config/hypr/digitalis.xkb` | The keyboard map |
 | `~/.config/hypr/scripts` | What the shortcuts call |
 | `~/.config/gamemode.ini` | GameMode switches performance mode |
 | `~/.config/xdg-desktop-portal/hyprland-portals.conf` | Which portal answers apps |
 | `~/.config/systemd/user/xdg-desktop-portal-gnome.service` | Lets GNOME's portal start outside GNOME, for the accent colour |
 | `~/.local/bin/digitalis` | The command |
+| `~/.local/share/bash-completion/completions/digitalis` | What Tab offers after `digitalis` in bash |
 | `~/.local/bin/prime-run` | Starts a program on the NVIDIA card |
 | `~/.zshrc` | The shell settings, if you had none |
 <!-- /facts -->
@@ -273,9 +280,10 @@ The runtime folder is `$XDG_RUNTIME_DIR/digitalis`, or `~/.cache/digitalis/run` 
 | `rendered` | Its time says when the templates were last read | [`render.py`](../../lib/digitalis/render.py) |
 | `own-commands.json` | Your commands that failed when the colours last changed, for `digitalis doctor` | [`own.py`](../../lib/digitalis/own.py) |
 | `own-bar.held` | There while the bar runs without your changes to it, because it ended twice with them | [`own_parts.py`](../../lib/digitalis/own_parts.py) |
+| `own-panel.json` | What is wrong with your `quick.local.py`, for `digitalis doctor` | [`base.py`](../../widgets/quick/panels/base.py) |
 | `theme.queue` | The mode changes that wait for the one under way | [`state.py`](../../lib/digitalis/state.py) |
-| `brightness.saved` | The brightness from before the screen dimmed | [`brightness.py`](../../lib/digitalis/brightness.py) |
-| `brightness.woke` | When a key or the pointer last ended that | [`brightness.py`](../../lib/digitalis/brightness.py) |
+| `brightness.saved` | The brightness from before the screen dimmed | [`dimmed.py`](../../widgets/common/dimmed.py) |
+| `brightness.woke` | When a key or the pointer last ended that | [`dimmed.py`](../../widgets/common/dimmed.py) |
 | `cursor.shown` | The pointer that Hyprland was last given | [`looks.py`](../../lib/digitalis/looks.py) |
 | `dgpu.json` | What is known of the discrete GPU without waking it | [`dgpu.py`](../../widgets/common/dgpu.py) |
 | `lockart.*.json` | The colours of the lock screen's picture that is being drawn | [`lock.py`](../../lib/digitalis/lock.py) |
@@ -283,7 +291,7 @@ The runtime folder is `$XDG_RUNTIME_DIR/digitalis`, or `~/.cache/digitalis/run` 
 | `claude-sessions.json` | What each Claude Code session last reported | [`claudeuse.py`](../../widgets/common/claudeuse.py) |
 | `wall-media.json` | What decodes the wallpaper's video | [`video.py`](../../widgets/wall/video.py) |
 | `wall-reel.json` | Where the playlist is | [`media.py`](../../widgets/wall/media.py) |
-| `*-cava.conf` | Each visualiser's settings | [`music.py`](../../widgets/wall/music.py) |
+| `*-cava.conf` | Each visualiser's settings | [`cava.py`](../../widgets/common/cava.py) |
 | `*-cava.err` | What cava complained of | [`music.py`](../../widgets/wall/music.py) |
 <!-- /facts -->
 

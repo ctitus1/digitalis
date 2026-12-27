@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from _sandbox import digitalis, run, sandbox
+from _sandbox import digitalis, patched, run, sandbox
 
 root = sandbox()
 dg = digitalis()
@@ -21,59 +21,9 @@ EDITOR = {"address": "0x1", "pid": 4242, "class": "org.gnome.TextEditor", "title
 
 
 @contextlib.contextmanager
-def patched(**names):
-    real = {k: getattr(dg, k) for k in names}
-    for k, v in names.items():
-        setattr(dg, k, v)
-    try:
-        with contextlib.redirect_stderr(io.StringIO()):
-            yield
-    finally:
-        for k, v in real.items():
-            setattr(dg, k, v)
-
-
-def answers(*seq):
-    """hypr_json("clients") giving these in turn, the last one from then on."""
-    left = list(seq)
-    return lambda what: left.pop(0) if len(left) > 1 else left[0]
-
-
-def test_no_answer_is_not_closed() -> None:
-    with patched(hypr_alive=lambda: True):
-        with patched(hypr_json=answers(None)):
-            assert dg.wait_closed([EDITOR], 0.1) == [EDITOR]
-        with patched(hypr_json=answers(None, [EDITOR], None, [])):
-            assert dg.wait_closed([EDITOR], 2) == []
-    with patched(hypr_alive=lambda: False, hypr_json=answers(None)):       # it has gone, its windows with it
-        assert dg.wait_closed([EDITOR], 2) == []
-
-
-def ending(clients, alive=True, first=None) -> dict:
-    """session_end("logout") with these answers for the clients: what it did."""
-    did = {"asked": [], "sent": [], "stopped": 0, "notes": []}
-    os.environ["DIGITALIS_SESSION_END"] = "logout"
-    try:
-        with patched(hypr_json=clients, hypr_alive=lambda: alive, single_instance=lambda *a: True,
-                     hypr_ipc=lambda c: did["sent"].append(c) or "", hyprctl=lambda *a: did["sent"].append(" ".join(a)),
-                     confirm_end=lambda how, rest: did["asked"].append(rest) or False,
-                     stop_residents=lambda: did.update(stopped=1), sh=lambda *a, **k: None,
-                     notify=lambda t, *a, **k: did["notes"].append(t), CLOSE_WAIT_S=0.2):
-            dg.session_end("logout", first)
-    finally:
-        del os.environ["DIGITALIS_SESSION_END"]
-    return did
-
-
-def test_a_logout_never_guesses() -> None:
-    d = ending(answers([EDITOR], None))                       # asked to close, then silence
-    assert d["asked"] == [[EDITOR]] and not d["stopped"], d
-    d = ending(answers(None))                                 # not even the first list: nobody knows what is open
-    assert not d["stopped"] and "dispatch exit" not in d["sent"] and "reload" in d["sent"] and d["notes"], d
-    d = ending(answers([EDITOR], []))                         # the usual way
-    assert d["stopped"] and "dispatch exit" in d["sent"] and not d["asked"], d
-    d = ending(answers(None), alive=False)                    # Hyprland has gone: nothing left to lose
-    assert d["stopped"], d
+def quietly(**names):
+    with patched(**names), contextlib.redirect_stderr(io.StringIO()):
+        yield
 
 
 def test_gnome_gets_its_window_buttons_back() -> None:
@@ -89,16 +39,87 @@ def test_gnome_gets_its_window_buttons_back() -> None:
     for own in ("", "close,minimize,maximize:", "appmenu:close", "appmenu:", "appmenu:minimize,close"):
         is_set[0] = own
         for bars, here in ((False, "appmenu:close"), (True, "appmenu:")):
-            with patched(have=lambda _: True, sh=sh, spawn=sh, title_bars_on=lambda bars=bars: bars):
-                with patched(in_hyprland=lambda: False):
+            with quietly(have=lambda _: True, sh=sh, spawn=sh, title_bars_on=lambda bars=bars: bars):
+                with quietly(in_hyprland=lambda: False):
                     dg.apply_window_buttons()
                     assert is_set == [own], (own, is_set)
-                with patched(in_hyprland=lambda: True):
+                with quietly(in_hyprland=lambda: True):
                     dg.apply_window_buttons()
                     dg.apply_window_buttons()
                     assert is_set == [own if own == "appmenu:minimize,close" else here], (own, is_set)
                 dg.give_buttons_back()
                 assert is_set == [own] and not kept.exists(), (own, is_set)
+
+
+def answers(*seq):
+    """hypr_json("clients") giving these in turn, the last one from then on."""
+    left = list(seq)
+    return lambda what: left.pop(0) if len(left) > 1 else left[0]
+
+
+def test_no_answer_is_not_closed() -> None:
+    with quietly(hypr_alive=lambda: True):
+        with quietly(hypr_json=answers(None)):
+            assert dg.wait_closed([EDITOR], 0.1) == [EDITOR]
+        with quietly(hypr_json=answers(None, [EDITOR], None, [])):
+            assert dg.wait_closed([EDITOR], 2) == []
+    with quietly(hypr_alive=lambda: False, hypr_json=answers(None)):       # it has gone, its windows with it
+        assert dg.wait_closed([EDITOR], 2) == []
+
+
+def ending(clients, alive=True, first=None) -> dict:
+    """session_end("logout") with these answers for the clients: what it did."""
+    did = {"asked": [], "sent": [], "stopped": 0, "notes": []}
+    os.environ["DIGITALIS_SESSION_END"] = "logout"
+    try:
+        with quietly(hypr_json=clients, hypr_alive=lambda: alive, single_instance=lambda *a: True,
+                     hypr_ipc=lambda c: did["sent"].append(c) or "", hyprctl=lambda *a: did["sent"].append(" ".join(a)),
+                     confirm_end=lambda how, rest: did["asked"].append(rest) or False,
+                     stop_residents=lambda: did.update(stopped=1), sh=lambda *a, **k: None,
+                     notify=lambda t, *a, **k: did["notes"].append(t), CLOSE_WAIT_S=0.2):
+            dg.session_end("logout", first)
+    finally:
+        del os.environ["DIGITALIS_SESSION_END"]
+    return did
+
+
+def test_a_logout_never_guesses() -> None:
+    d = ending(answers([EDITOR], None))                       # asked to close, then silence
+    assert d["asked"] == [[EDITOR]] and not d["stopped"], d
+    d = ending(answers(None))                                 # not even the first list: nobody knows what is open
+    assert not d["stopped"] and "dispatch exit" not in d["sent"] and "reload" in d["sent"] and d["notes"], d
+    with quietly(confirm_end=lambda how, rest: "closed"):
+        for later, ends in ((None, False), ([], True)):       # the last one has closed: is nothing else open?
+            with quietly(windows_now=lambda now=later: now, close_windows=lambda c, wait: c, hypr_alive=lambda: True):
+                assert dg.close_all("logout", [EDITOR], lambda _t: None) is ends, later
+    d = ending(answers([EDITOR], []))                         # the usual way
+    assert d["stopped"] and "dispatch exit" in d["sent"] and not d["asked"], d
+    d = ending(answers(None), alive=False)                    # Hyprland has gone: nothing left to lose
+    assert d["stopped"], d
+
+
+def test_unsaved_work_is_lost_only_by_choice() -> None:
+    """A click on the notification opens the choices. The window closing meanwhile ends the wait."""
+    from common import notify
+
+    from digitalis import menus
+    session = sys.modules["digitalis.session"]
+    asked, picks = [], []
+    real = notify.ask, menus.menu_pick
+
+    def card(*_a, over, **_k):
+        asked.append(1)
+        return None if over() else "default" if len(asked) < 4 else None
+    notify.ask, menus.menu_pick = card, lambda *_a, **_k: picks.pop(0)
+    try:
+        for clients, chosen, want, cards in (([[EDITOR]], [2], "force", 1), ([[EDITOR]], [1], "", 1), ([[EDITOR]], [0, None, 2], "force", 3), ([[]], [], "closed", 1),
+                                             ([None], [0, 0, 0], "", 4)):      # Hyprland says nothing: it counts as open
+            asked.clear()
+            picks[:] = chosen
+            with quietly(hypr_json=lambda what, seq=clients: seq[0] if what == "clients" else [], hypr_alive=lambda: True, dispatch=lambda *_a: True):
+                assert (session.confirm_end("logout", [EDITOR]), len(asked), picks) == (want, cards, []), (clients, chosen)
+    finally:
+        notify.ask, menus.menu_pick = real
 
 
 def test_what_runs_first_decides() -> None:
@@ -215,7 +236,7 @@ def test_a_logout_ends_only_this_desktop() -> None:
     killed = []
     real, dg.os.kill = dg.os.kill, lambda pid, sig: killed.append(pid)
     try:
-        with patched(pids_named=lambda *names: {n: [10, 20] for n in names}, in_session=lambda pid: pid == 10, bar_strays=lambda: [],
+        with quietly(pids_named=lambda *names: {n: [10, 20] for n in names}, in_session=lambda pid: pid == 10, bar_strays=lambda: [],
                      running_pid=lambda name: None, gone=lambda pid: True):
             dg.stop_residents()
     finally:
@@ -226,16 +247,16 @@ def test_a_logout_ends_only_this_desktop() -> None:
 def test_an_app_is_only_quit_when_seen_without_windows() -> None:
     """Super+Q on one of an app's windows while Hyprland is busy: the other one is still there."""
     me = os.getpid()
-    with patched(hypr_json=answers(None)):
+    with quietly(hypr_json=answers(None)):
         assert dg.left_without_window(me, 0.2) is False
-    with patched(hypr_json=answers(None, [{"address": "0x2", "pid": me}])):
+    with quietly(hypr_json=answers(None, [{"address": "0x2", "pid": me}])):
         assert dg.left_without_window(me, 0.2) is False
-    with patched(hypr_json=answers(None, [])):
+    with quietly(hypr_json=answers(None, [])):
         assert dg.left_without_window(me, 0.2) is True
     killed = []
     real, dg.os.kill = dg.os.kill, lambda pid, sig: killed.append(pid)
     try:
-        with patched(hypr_json=answers(None), ours_process=lambda pid: False, bus_names=lambda p: {}, tray_items=lambda: [("s", "/")],
+        with quietly(hypr_json=answers(None), ours_process=lambda pid: False, bus_names=lambda p: {}, tray_items=lambda: [("s", "/")],
                      bus_pid=lambda s: me, tray_quit=lambda s, p: False, STILL_OPEN_S=0.3):
             dg.quit_left_behind("0x1", me, "discord")
     finally:
@@ -249,11 +270,28 @@ def test_a_flatpak_in_the_tray_is_quit() -> None:
     app, proxy = 5_000_001, 5_000_002                         # past the highest a process can have
     for inst, asked in (({app: "7", proxy: "7"}, 1), ({app: "7", proxy: "8"}, 0), ({}, 0)):
         quits = []
-        with patched(hypr_json=answers([]), ours_process=lambda pid: False, flatpak_instance=lambda pid, i=inst: i.get(pid, ""),
+        with quietly(hypr_json=answers([]), ours_process=lambda pid: False, flatpak_instance=lambda pid, i=inst: i.get(pid, ""),
                      bus_names=lambda p: {}, bus_pid=lambda s: proxy, tray_items=lambda: [("s", "/")],
                      tray_quit=lambda s, p, q=quits: not q.append(s), left_without_window=lambda pid, wait, q=quits: not q):
             dg.quit_left_behind("0x1", app, "md.obsidian.Obsidian")
         assert len(quits) == asked, (inst, quits)
+
+
+def test_quit_from_the_bar_lets_an_app_ask_first() -> None:
+    """The Quit that the bar adds to a tray menu closes the app's windows, and ends it only without them."""
+    me, win = os.getpid(), {"address": "0x1", "pid": os.getpid()}
+    for windows, flatpak, ended in ((None, "", 0), ([win], "", 0), ([], "", 1), ([], "7", 0)):
+        killed, asked, ran = [], [], []
+        real, dg.os.kill = dg.os.kill, lambda pid, sig, k=killed: k.append(pid)
+        try:
+            with quietly(bus_pid=lambda s: me, ours_process=lambda pid: False, hypr_json=answers(windows), flatpak_instance=lambda pid, f=flatpak: f,
+                         dispatch=lambda *a, q=asked: q.append(a), sh=lambda *a, r=ran, **k: r.append(a), offer_kill=lambda name: False,
+                         STILL_OPEN_S=0.2, HUNG_S=0.1):
+                dg.quit_from_tray(":1.5")
+        finally:
+            dg.os.kill = real
+        assert len(killed) == ended and len(asked) == len(windows or ()), (windows, killed, asked)
+        assert ran == ([("flatpak", "kill", "7")] if flatpak else []), ran
 
 
 def test_hidden_window_comes_back() -> None:
@@ -261,20 +299,20 @@ def test_hidden_window_comes_back() -> None:
     sent = []
     hidden = {"address": "0x1", "workspace": {"name": dg.CLOSE_HIDE_WS}}
     there = {"address": "0x1", "workspace": {"name": "3"}}
-    with patched(hypr_json=lambda _w: [there if sent else hidden], hypr_ipc=sent.append, CLOSE_HIDE_BACK=0.2):
+    with quietly(hypr_json=lambda _w: [there if sent else hidden], hypr_ipc=sent.append, CLOSE_HIDE_BACK=0.2):
         assert dg.hidden_gone("0x1", "3") is False
     assert len(sent) == 1 and "movetoworkspacesilent 3,address:0x1" in sent[0]
-    with patched(hypr_json=answers(None, []), CLOSE_HIDE_BACK=0.2):
+    with quietly(hypr_json=answers(None, []), CLOSE_HIDE_BACK=0.2):
         assert dg.hidden_gone("0x1", "3") is True
     clock = [0.0]                                             # it says nothing for two minutes
     fake = type("t", (), {"monotonic": staticmethod(lambda: clock[0]),
                           "sleep": staticmethod(lambda s: clock.__setitem__(0, clock[0] + s))})
     sent.clear()
-    with patched(time=fake, hypr_json=lambda _w: [there if sent else hidden] if clock[0] > 120 else None, hypr_ipc=sent.append,
+    with quietly(time=fake, hypr_json=lambda _w: [there if sent else hidden] if clock[0] > 120 else None, hypr_ipc=sent.append,
                  hypr_alive=lambda: True):
         assert dg.hidden_gone("0x1", "3") is False and sent
     clock[0] = 0.0
-    with patched(time=fake, hypr_json=lambda _w: None, hypr_alive=lambda: clock[0] < 60):
+    with quietly(time=fake, hypr_json=lambda _w: None, hypr_alive=lambda: clock[0] < 60):
         assert dg.hidden_gone("0x1", "3") is True             # Hyprland has gone, and the window with it
     # Asked to bring the window back, Hyprland is busy again, or answers and does nothing. It is
     # asked until the window is there.
@@ -286,7 +324,7 @@ def test_hidden_window_comes_back() -> None:
                 told.append(c)
                 if says:
                     raise says
-            with patched(time=fake, hypr_json=lambda _w, told=told, n=times: [there if len(told) >= n else hidden], hypr_ipc=busy,
+            with quietly(time=fake, hypr_json=lambda _w, told=told, n=times: [there if len(told) >= n else hidden], hypr_ipc=busy,
                          hypr_alive=lambda: True):
                 assert dg.hidden_gone("0x1", "3") is False and len(told) == times, (says, told)
 
@@ -303,7 +341,7 @@ def test_a_close_without_an_answer_is_followed() -> None:
         raise TimeoutError
     real, os.fork = os.fork, lambda: forked.append(1) or 1
     try:
-        with patched(hypr_json=lambda _w: steam, hypr_ipc=busy):
+        with quietly(hypr_json=lambda _w: steam, hypr_ipc=busy):
             dg.cmd_close([])
     finally:
         os.fork = real

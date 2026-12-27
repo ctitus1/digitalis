@@ -120,12 +120,12 @@ def test_dur_choices() -> None:
         rows = base.dur_choices(it)
         assert [w for _d, w, on in rows if on] == [base.dur_word(it.get("dur", 60), it)], rows
         return [w for _d, w, _on in rows]
-    assert lit({"kind": "scene"}) == ["30 s", "1 min", "2 min", "5 min"]
+    assert lit({"kind": "scene"}) == ["5 s", "30 s", "1 min", "2 min", "5 min"]
     assert lit({"kind": "feed", "dur": "clip"})[-2:] == ["1 play", "2 plays"]
-    assert lit({"kind": "scene", "dur": 45}) == ["30 s", "45 s", "1 min", "2 min", "5 min"]
+    assert lit({"kind": "scene", "dur": 45}) == ["5 s", "30 s", "45 s", "1 min", "2 min", "5 min"]
     assert "3 plays" in lit({"kind": "feed", "dur": "3x"})
     assert lit({"kind": "mesh", "rig": "orbit", "dur": "rig"})[-1] == "1 round"
-    assert lit({"kind": "mesh", "rig": "still", "dur": "rig"}) == ["30 s", "1 min", "2 min", "5 min"]
+    assert lit({"kind": "mesh", "rig": "still", "dur": "rig"}) == ["5 s", "30 s", "1 min", "2 min", "5 min"]
 
 
 def test_words_on_the_controls() -> None:

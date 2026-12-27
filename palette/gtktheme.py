@@ -31,7 +31,7 @@ YARU = Path("/usr/share/themes/Yaru-dark")
 THEMES = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "themes"
 CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "digitalis"
 PREFIX = "Digitalis-"
-VERSION = 4            # raise it for gtk3-menus.css too: see write_panels
+VERSION = 5            # raise it for gtk3-menus.css too: see write_panels
 STALE_DAYS = 14         # an unused theme is removed after this long
 OURS = "Comment=Yaru-dark in the Digitalis "        # in the index.theme of each generated theme
 
@@ -175,11 +175,15 @@ HERE = Path(__file__).resolve().parent
 def raised(css: str) -> str:
     """Return the rules with every selector ranked above all of Yaru's.
 
-    Yaru's go up to seven classes and states. One ID that nothing has ranks higher.
+    Yaru's go up to seven classes and states. One ID that nothing has ranks higher. A tooltip is a
+    window with no node above it, so there the ID is on its own name.
     """
+    def ranked(sel: str) -> str:
+        return re.sub(r"^tooltip\b", "tooltip:not(#dgt)", sel) if sel.startswith("tooltip") else "*:not(#dgt) " + sel
+
     out = []
     for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
-        out.append(", ".join("*:not(#dgt) " + s.strip() for s in sel.split(",")) + " {" + " ".join(body.split()) + "}\n")
+        out.append(", ".join(ranked(s.strip()) for s in sel.split(",")) + " {" + " ".join(body.split()) + "}\n")
     return "".join(out)
 
 

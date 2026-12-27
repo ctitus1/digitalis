@@ -1,7 +1,6 @@
 """MEDIA: what is playing, with its cover. AUDIO shows the same cards."""
 from __future__ import annotations
 
-import sys
 import threading
 from typing import TYPE_CHECKING
 
@@ -12,8 +11,8 @@ from common import labels
 from common.labels import PANEL_MS, SEP
 
 from .core import launch
-from .ui import G, box, button, lbl, name_it, note, press, section
-from .base import LOCAL_PANEL, MEDIA_PARTS, Panel, Part
+from .ui import G, box, button, lbl, name_it, note, press, section, wheel_steps
+from .base import MEDIA_PARTS, own_fault, Panel, Part
 from .mpris import Player
 
 if TYPE_CHECKING:
@@ -105,6 +104,7 @@ class MediaCard(Gtk.Box):
     `opener`, a player's name and a function that starts it, it stays: it says "Nothing playing",
     and a click starts the player.
     """
+    SEEK_MS = 150
 
     def __init__(self, app: "Quick", opener: tuple | None = None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -149,13 +149,20 @@ class MediaCard(Gtk.Box):
         self.prev = button(G["prev"], "quick-icon", lambda: self.do("Previous"))
         self.play = button(G["play"], "quick-icon play", lambda: self.do("PlayPause"))
         self.next = button(G["next"], "quick-icon", lambda: self.do("Next"))
-        for b, tip in ((self.prev, "Previous"), (self.play, "Play or pause"), (self.next, "Next")):
+        for b, tip in ((self.prev, "Previous track"), (self.play, "Play or pause"), (self.next, "Next track")):
             name_it(b, tip)
             ctl.append(b)
         row.append(self.info)
         row.append(ctl)
-        self.bar = Gtk.ProgressBar()
+        # How far it is, and a slider if the player can go to another place. See seek.
+        self.bar = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
+        self.bar.set_draw_value(False)
         self.bar.add_css_class("quick-media-bar")
+        self.bar.set_increments(5, 30)
+        wheel_steps(self.bar, 5)
+        name_it(self.bar, "Position")
+        self.bar.connect("value-changed", self.seek)
+        self.sync, self.seeking = False, 0           # seeking: the timer that asks the player
         self.append(self.head)
         self.append(row)
         self.append(self.bar)
@@ -179,7 +186,26 @@ class MediaCard(Gtk.Box):
         if self.player and self.app.mpris:
             self.app.mpris.control(self.player, method)
 
+    def seek(self, bar: Gtk.Scale) -> None:
+        """Show the place that the user picks, and go there once the slider rests for SEEK_MS."""
+        p, to = self.player, bar.get_value()
+        if self.sync or p is None:
+            return
+        self.time.set_text(f"{labels.mmss(to)} / {labels.mmss(p.length)}")
+        if self.seeking:
+            GLib.source_remove(self.seeking)
+
+        def go() -> bool:
+            self.seeking = 0
+            if self.player is p and self.app.mpris:
+                self.app.mpris.seek(p, to)
+            return False
+        self.seeking = GLib.timeout_add(self.SEEK_MS, go)
+
     def update(self, p: Player | None) -> None:
+        if self.seeking and (p is not self.player or p.title != self.title.get_text()):
+            GLib.source_remove(self.seeking)       # that was for another track
+            self.seeking = 0
         self.player = p
         kind = p.kind() if p else "music"
         self.what.set_text(kind.upper())
@@ -236,17 +262,28 @@ class MediaCard(Gtk.Box):
             self.bar.set_visible(False)
             self.time.set_visible(False)
             return
+        self.sub.set_text(p.artist or "")
+        if self.seeking:                             # they show the place that the user picks
+            return
         pos = labels.mmss(p.position())
         clock = f"{pos} / {labels.mmss(p.length)}" if p.length else pos
-        self.sub.set_text(p.artist or "")
         self.time.set_text(clock)
         self.time.set_visible(True)
-        # Without a length, the bar keeps its 10 px. A browser often gives the length a moment after
+        # Without a length, the bar keeps its place. A browser often gives the length a moment after
         # the title, and the card would grow.
         self.bar.set_visible(True)
         self.bar.set_opacity(1.0 if p.length else 0.0)
+        can = bool(p.length and p.can_seek)
+        if can != self.bar.get_can_target() or can != self.bar.get_focusable():
+            for on in (self.bar.set_can_target, self.bar.set_focusable):
+                on(can)
+        (self.bar.add_css_class if can else self.bar.remove_css_class)("seeks")
+        self.bar.set_cursor_from_name("pointer" if can else None)
         if p.length:
-            self.bar.set_fraction(max(0.0, min(1.0, p.position() / p.length)))
+            self.sync = True
+            self.bar.set_range(0, p.length)
+            self.bar.set_value(p.position())
+            self.sync = False
 
 
 class MediaCards(Gtk.Box):
@@ -326,7 +363,6 @@ class MediaCards(Gtk.Box):
 
 class Media(Panel):
     name = "media"
-    steady = True
     interval = 1000
 
     def build(self) -> None:
@@ -337,7 +373,7 @@ class Media(Panel):
             try:
                 self.parts.append(cls(self))
             except Exception as e:  # noqa: BLE001 - a broken part of one's own never takes MEDIA down
-                print(f"quick: {LOCAL_PANEL}: {cls.__name__}: {e!r}", file=sys.stderr, flush=True)
+                own_fault(e, cls.__name__)
         own = next((p for p in self.parts if str(getattr(p, "player", "") or "").strip()), None)
         opener = None
         if own is not None:
@@ -358,7 +394,7 @@ class Media(Panel):
             try:
                 getattr(p, what)()
             except Exception as e:  # noqa: BLE001
-                print(f"quick: {LOCAL_PANEL}: {type(p).__name__}.{what}: {e!r}", file=sys.stderr, flush=True)
+                own_fault(e, f"{type(p).__name__}.{what}")
                 self.parts.remove(p)
                 p.box.set_visible(False)
 

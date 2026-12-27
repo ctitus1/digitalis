@@ -432,4 +432,13 @@ if hasattr(pam.pam, "pam_start_confdir"):
     check("and no other", not ask("pw")[0])
     check("an attempt that is over tells PAM nothing", not ask("pw é", over=True)[0])
 
+# A monitor that goes while its lock screen is made: the window is hidden, or Hyprland crashes.
+for stays in (True, False):
+    win, monitor = MagicMock(), MagicMock()
+    # only at the sync does GTK hear of it
+    win.get_display().sync.side_effect = lambda m=monitor, keep=stays: m.is_valid.configure_mock(return_value=keep)
+    lock.Lock.still_there(MagicMock(), win, monitor)
+    check(f"a monitor that {'stays' if stays else 'has gone'}: its window is {'shown' if stays else 'hidden'}",
+          [c.args for c in win.set_visible.call_args_list] == ([] if stays else [(False,)]))
+
 sys.exit(_rig.done())

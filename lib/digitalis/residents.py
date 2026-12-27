@@ -12,36 +12,23 @@ from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 
+from common import procs
 from common.panels import PANEL_NAMES
 
-from .base import CONF, REPO, RUN, SELF, usage
+from .base import CONF, REPO, RUN, SELF, STATE_DIR, Fail, usage
 from .proc import (
-    all_of, found_again, gone, notify, once_started, running_pid, send_word, sh, single_instance, spawn, start_daemon, starting_pid, stop_all,
+    all_of, fifo_say, found_again, gone, notify, once_started, ping, running_pid, send_word, sh, single_instance, spawn, start_daemon, starting_pid, stop_all,
     stop_proc, stopped_mark, tell,
 )
+from .hypr import hypr_alive, hypr_ipc
 from .services import SERVICE
-from .state import state_change
+from .state import load_state, state_change
 from .gpu import widget_env
 
 
 def menu_tell(word: str) -> bool:
-    """Send one word to the menus' FIFO, such as launcher or close. Return False if they don't run.
-
-    It never blocks: without a reader, opening the FIFO fails at once.
-    """
-    if not running_pid("menu"):
-        return False
-    try:
-        fd = os.open(RUN / "menu.fifo", os.O_WRONLY | os.O_NONBLOCK)
-    except OSError:
-        return False
-    try:
-        os.write(fd, word.encode() + b"\n")
-        return True
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
+    """Send one word to the menus, such as launcher or close. Return False if they don't run."""
+    return bool(running_pid("menu")) and fifo_say("menu.fifo", word)
 
 
 def service(name: str, verb: str = "start", args: tuple[str, ...] | None = None) -> bool | None:
@@ -69,12 +56,84 @@ def service(name: str, verb: str = "start", args: tuple[str, ...] | None = None)
     return None
 
 
+def told_already() -> bool:
+    """Return whether dg.sh or menu.sh has sent this key's word, and saw no sign of life."""
+    return bool(os.environ.pop("DIGITALIS_TOLD", ""))
+
+
+# How long a program may show no sign of life before it is ended: doing nothing, and in all. Time in
+# which Hyprland stands still doesn't count, because a program waits for the same GPU then. After
+# LOOK_MOST it is left alone in any case.
+FROZEN_S, FROZEN_MOST, LOOK_MOST = 3.0, 10.0, 25.0
+
+
+def heard(name: str) -> bool:
+    """Return whether a program takes the word that it was sent. If it hangs, end it and return False.
+
+    A word waits until the program reads it. So one that is only busy must not get it again: the
+    second one would close what the first one opened.
+    """
+    import select                                        # late, both: most commands never need them
+    import socket
+
+    def main_thread() -> list[str]:
+        """Its state, and the processor time that it used. A thread beside it can work while it hangs."""
+        f = procs.stat(f"{pid}/task/{pid}")
+        return [f[procs.STATE], f[procs.USER], f[procs.SYSTEM]] if f else []
+
+    pid, where = 0, SERVICE[name].socket
+    with socket.socket(socket.AF_UNIX) as s, open(RUN / f"{name}.frozen", "w") as turn:
+        asked, idle, busy, was, end = False, 0.0, 0.0, [], time.monotonic() + LOOK_MOST
+        while idle < FROZEN_S and idle + busy < FROZEN_MOST:
+            t = time.monotonic()
+            try:
+                if not asked:
+                    s.settimeout(0.2)
+                    s.connect(str(RUN / where))
+                    s.sendall(ping(where))
+                    asked = True
+                if select.select([s], [], [], 0.2)[0]:
+                    return True
+            except (BlockingIOError, TimeoutError):      # its queue is full
+                time.sleep(0.2)
+            except OSError:                              # it has just ended
+                return False
+            took = time.monotonic() - t
+            pid = pid or running_pid(name) or found_again(name) or 0
+            if not pid:                                  # nothing tells which process it is
+                return True
+            try:
+                fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:                      # another key sees to it
+                return True
+            if not (now := main_thread()):
+                return False
+            try:
+                hypr_ipc("submap")                       # comes back once Hyprland goes on
+            except OSError:
+                if not hypr_alive() or time.monotonic() > end:
+                    return True
+                continue
+            if now != was or now[0] == "D":
+                busy += took
+            else:
+                idle += took
+            was = now
+        with open(RUN / f"{name}.log", "a") as log:
+            print(f"digitalis: no sign of life for {idle + busy:.0f} s, so it is ended and started again", file=log)
+        stop_all(name, 0.5)                              # it can't finish anything
+        return False
+
+
 def tell_or_start(name: str, tell_it: Callable[[], bool], args: tuple[str, ...]) -> None:
     """Tell a program what a key asks for, or start it with `args`, which do the same.
 
-    The session's watch can start it in between. It then has none of `args`, so tell it after all.
+    One that hangs is ended first. The session's watch can start it in between. It then has none of
+    `args`, so tell it after all.
     """
-    if not once_started(name, tell_it) and service(name, "start", args) is False:
+    if (told_already() or once_started(name, tell_it)) and heard(name):
+        return
+    if service(name, "start", args) is False:
         once_started(name, tell_it)
 
 
@@ -82,16 +141,27 @@ VERBS = ("start", "restart", "stop")
 
 
 def cmd_zones(args: list[str]) -> None:
-    """Handle `digitalis zones`: zones for a dragged window. Only on, off and toggle are saved."""
-    want = args[0] if args else "toggle"
+    """Handle `digitalis zones`: zones for a dragged window. on, off and toggle are the setting.
+
+    The program runs either way, for the shortcuts and the edges of windows. It reads the setting again
+    for the word "zones".
+    """
+    runs = load_state()["zones"]
+    if not args:
+        print("on" if runs else "off")
+        return
+    want = args[0]
     if want == "toggle":
-        want = "off" if running_pid("zones") or found_again("zones") else "on"
+        want = "off" if runs else "on"
     if len(args) > 1 or want not in ("on", "off", *VERBS):
         usage("zones")
-    service("zones", {"on": "start", "off": "stop"}.get(want, want))
-    if want in ("on", "off"):
-        with state_change() as st:
-            st["zones"] = want == "on"
+    if want in VERBS:
+        service("zones", want)
+        return
+    with state_change() as st:
+        st["zones"] = want == "on"
+    if not send_word("zones", "zones"):
+        service("zones", "start")
 
 
 def cmd_overview(args: list[str]) -> None:
@@ -119,6 +189,8 @@ def cmd_quick(args: list[str]) -> None:
     want = args[0] if args else "audio"
     if want not in (*QUICK_PANELS, *VERBS, "close", "hush") or len(args) > (2 if want == "hush" else 1):
         usage("quick", " ".join(QUICK_PANELS))
+    if want == "local" and not (STATE_DIR / "quick.local.py").is_file():
+        raise Fail("There's no panel of your own yet. docs/guides/extend.md says how to make one.")
     if want in VERBS:
         service("quick", want)
     elif want == "close":
@@ -140,8 +212,9 @@ def cmd_hud(args: list[str]) -> None:
 
 
 # How long `digitalis modal release` waits for a program to let go. A layer does so with its next
-# frame, and that took up to 0.9 s on a busy computer.
-LET_GO_S = 2.0
+# frame, and that took up to 0.9 s on a busy computer. Time in which Hyprland stands still doesn't
+# count: both wait for the GPU then. LET_GO_MOST ends it in any case.
+LET_GO_S, LET_GO_MOST = 2.0, 15.0
 
 
 def holders_since(asked: int) -> list[int]:
@@ -154,8 +227,7 @@ def holders_since(asked: int) -> list[int]:
     for f in (RUN / "modal.d").glob("[0-9]*"):
         with contextlib.suppress(ValueError, OSError, IndexError):
             pid, _, start = f.name.partition(".")
-            stat = Path(f"/proc/{pid}/stat").read_text()
-            if int(pid) == os.getpid() or stat[stat.rindex(")") + 2:].split()[19] != start:
+            if int(pid) == os.getpid() or procs.born(pid) != start:
                 continue
             since = (f.read_text().splitlines()[1:] or ["0"])[0].split()[0]
             if int(since) < asked and not gone(int(pid)):
@@ -185,8 +257,12 @@ def cmd_modal(args: list[str]) -> None:
         menu_tell("close")
         quick_close()
         sh(str(CONF / "hypr" / "scripts" / "dg.sh"), "overview", "close", timeout=2)
-        while (held := holders_since(asked)) and time.monotonic_ns() - asked < LET_GO_S * 1e9:
+        waited = 0.0
+        while (held := holders_since(asked)) and waited < LET_GO_S and time.monotonic_ns() - asked < LET_GO_MOST * 1e9:
             time.sleep(0.05)
+            with contextlib.suppress(OSError):
+                hypr_ipc("submap")                   # comes back once Hyprland goes on
+                waited += 0.05
         for pid in held:
             print(f"digitalis: Process {pid} didn't let go of the keyboard, so it's being stopped.", file=sys.stderr)
             stop_proc(pid, timeout=1.0)
@@ -207,24 +283,6 @@ def cmd_modal(args: list[str]) -> None:
         print(f"Keyboard watcher · {'running' if running_pid('modal') else 'not running'}")
         return
     service("modal", want)
-
-
-def osd_say(line: str) -> bool:
-    """Send a line to the FIFO of the volume card. Return False at once if nothing reads it.
-
-    widgets/common/protocol.py lists the lines.
-    """
-    try:
-        fd = os.open(RUN / "osd.fifo", os.O_WRONLY | os.O_NONBLOCK)      # ENXIO without a reader
-    except OSError:
-        return False
-    try:
-        os.write(fd, line.encode() + b"\n")
-        return True
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
 
 
 def cmd_osd(args: list[str]) -> None:
@@ -379,7 +437,8 @@ def cmd_shot(args: list[str]) -> None:
     if want in ("start", "restart", "quit"):
         service("snap", "stop" if want == "quit" else want)
     elif want == "stop":
-        send_word("snap", msgs[want])
+        if send_word("snap", msgs[want]) and not heard("snap"):
+            service("snap", "start")                 # it says where the film is
     else:
         tell_or_start("snap", lambda: send_word("snap", msgs[want]), ("--do", msgs[want]))
 

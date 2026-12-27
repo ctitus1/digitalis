@@ -23,17 +23,20 @@ shot   bar  quick:audio  menu  launcher  power  clip  emoji  keys  win  llm  hud
        effect:NAME[+LAYER...]         a wallpaper effect or layer, on a model and on a video, or the one it's for
        scene:rain[+LAYER...]          a scene. --time 30 is its 30th second, here and for an effect.
                                       --time 1,10,30 --mode sodium,neon makes one sheet: a row for each mode
+       --against main takes each picture from that branch too, and says where the two differ.
        --set gaps=false is a setting of state.json. --set KEY=VALUE or LAYER.KEY=VALUE is one of the effect or layer.
        --own takes your own files along, as try does. Pictures are NAME-MODE.png in ~/.cache/digitalis/shots, or see -o.
 box    COMMAND runs in the folder you're in, which it can only read, and writes to $OUT (-o FOLDER, ~/.cache/digitalis/box).
        hyprctl, grim and digitalis reach the sealed session. A FILE.py can use the rig wherever it lies:
        from _rig import Session; s = Session(); s.keys.press("super+t")     (tests/session/README.md)
        --own takes your own files along. A script can't ask for them itself, as the session is up before it starts.
+       --x11 starts XWayland too, and --lang de_DE.UTF-8 is a session in another language.
 run    WIDGET is hud, or a path such as widgets/hud/hud.py. It prints the environment for grim, hyprctl and digitalis in
        another terminal. The readings are this machine's own: never publish a picture from there, nor from try.
 reload is for the running desktop. It restarts what runs older code than its files, or each NAME (`digitalis doctor --json`
-       has them), renders the templates again if they changed, and waits until all of it answers. It leaves alone what is
-       open or recording, the lock and the keyboard's lighting, and does nothing while the screen is locked.
+       has them), starts what should run and doesn't, renders the templates again if they changed, and waits until all of it
+       answers. It leaves alone what is open or recording, the lock and the keyboard's lighting, and does nothing while the
+       screen is locked.
 
 try, shot, box and run take --screen 1366x768[@SCALE]. try, shot and box take --set,
 and --mode with a built-in mode or one you saved with `digitalis theme save`.
@@ -50,6 +53,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -59,6 +63,8 @@ SHOWN = ("bar", "quick", "menu", "launcher", "power", "clip", "emoji", "keys", "
 NEVER = {"kbd": "it writes to the keyboard's controller", "lock": "use widgets/lock/lock.py --preview",
          "auth": "use tests/surfaces/test_auth.py"}
 UNTOUCHED = {"kbd": "it writes to the keyboard's controller", "lock": "it ends when you unlock"}
+OLD_KEEPERS = [["wl-paste", "--type", kind, "--watch", "cliphist", "-max-items", "500", "store"] for kind in ("text", "image")]
+SAME = 8                # of 255: a GPU can draw the same this far apart
 STAY_MAX_S = 60         # a session for pictures ends after 240
 RELOAD_S = 30           # the capture toolbar may take 15 to stop
 TELL = ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "DIGITALIS_REPO")
@@ -196,6 +202,30 @@ def sheet(files: list[Path], columns: int, to: Path) -> Path:
     return to
 
 
+def compared(was: Path, now: Path, ref: str) -> str:
+    """Say where two pictures differ. If they do, save the earlier one, the present one and the difference, one below the other, as NAME-against.png."""
+    from PIL import Image, ImageChops
+    if not was.exists():
+        return f"{ref} has no such picture"
+    old, new = (Image.open(f).convert("RGB") for f in (was, now))
+    size = max(old.width, new.width), max(old.height, new.height)
+    both = [Image.new("RGB", size) for _ in range(2)]
+    for whole, part in zip(both, (old, new), strict=True):
+        whole.paste(part)
+    apart = ImageChops.difference(*both).convert("L").point(lambda v: 255 * (v > SAME))
+    if not (box := apart.getbbox()) and old.size == new.size:
+        return f"the same as in {ref}"
+    out = Image.new("RGB", (size[0], size[1] * 3))
+    for i, picture in enumerate((*both, apart)):
+        out.paste(picture, (0, i * size[1]))
+    out.save(file := now.with_name(f"{now.stem}-against.png"))
+    share = apart.histogram()[255] / (size[0] * size[1])
+    grown = "" if old.size == new.size else f", and it was {old.width}x{old.height}, not {new.width}x{new.height}"
+    much = f"{share:.1%}" if share >= 0.001 else "less than 0.1%"
+    where = f"{much} differs from {ref}, in {box[2] - box[0]}x{box[3] - box[1]} px at {box[0]},{box[1]}" if box else f"the same as in {ref} where both are"
+    return f"{where}{grown}\n  {file}"
+
+
 def shot(a: argparse.Namespace) -> int:
     for what in a.what:
         if what.partition(":")[0] not in SHOWN:
@@ -238,10 +268,19 @@ def shot(a: argparse.Namespace) -> int:
     more = "".join("-" + "".join(c for c in w.lower() if c.isalnum()) for w in keys(a.keys) if w != "Return")[:40]
     names = {what: what.replace(":", "-") + (f"-{a.hover.lower()}" if a.hover and what == "bar" else "" if what.startswith(("bar", "notify")) else more) + f"-{a.mode}"
              for what in widgets}
+    if a.against and (many or subprocess.run(["git", "-C", str(REPO), "rev-parse", "-q", "--verify", f"{a.against}^{{commit}}"], capture_output=True).returncode):
+        sys.exit("tools/dev: --against can't compare a sheet." if many else f"tools/dev: There's no branch or commit called {a.against!r}.")
     with tempfile.TemporaryDirectory(prefix="shot.", dir=folder(CACHE)) as d:
-        done = session("shot.py", {"what": widgets, "names": names, "state": state, "screen": a.screen, "own": a.own, "saved": a.saved, "jobs": jobs,
-                                   "keys": keys(a.keys), "hover": a.hover, "widths": widths, "stay": a.time or 0},
-                       env={"BOX_KEEP": f"{d}/box"}, capture_output=True, text=True)
+        ask = {"what": widgets, "names": names, "state": state, "screen": a.screen, "own": a.own, "saved": a.saved, "jobs": jobs,
+               "keys": keys(a.keys), "hover": a.hover, "widths": widths, "stay": a.time or 0}
+        sys.path.append(str(REPO / "tests/session"))
+        import _room
+        with ThreadPoolExecutor(2 if _room.desktops() > 1 else 1) as pool:
+            now = pool.submit(session, "shot.py", ask, env={"BOX_KEEP": f"{d}/box"}, capture_output=True, text=True)
+            was = pool.submit(session, "shot.py", ask, env={"BOX_KEEP": f"{d}/was", "BOX_BRANCH": a.against}, capture_output=True, text=True) if a.against else None
+        done = now.result()
+        if was and (was.result().returncode or "skipped: " in was.result().stdout):
+            print(f"In {a.against}: {(was.result().stdout + was.result().stderr).strip()[-1500:]}", file=sys.stderr)
         say = Path(d, "box/say")
         wanted = [f"{names[what]}-{w}" if w else names[what] for what in widgets for w in (widths if what == "bar" and widths else [0])]
         wanted += [job["name"] for job in jobs]
@@ -256,7 +295,8 @@ def shot(a: argparse.Namespace) -> int:
             print(sheet([say / f"{n}.png" for n in wanted], len(times), to if to.suffix == ".png" else folder(to) / name))
         for name in wanted if not many else ():
             if name not in missing:
-                print(shutil.copyfile(say / f"{name}.png", to if one_file else to / f"{name}.png"))
+                now = to if one_file else to / f"{name}.png"
+                print(shutil.copyfile(say / f"{name}.png", now), f": {compared(Path(d, 'was/say', f'{name}.png'), now, a.against)}" if a.against else "", sep="")
         if done.returncode or missing:
             print(done.stdout + done.stderr, *([f"No picture of {', '.join(missing)}."] if missing else []), file=sys.stderr)
     return 1 if done.returncode or missing else 0
@@ -305,7 +345,7 @@ def box(a: argparse.Namespace) -> int:
     elif len(command) == 1:
         command = ["sh", "-c", a.command[0]]
     return session("box.py", {"run": command, "cwd": here, "shown": shown, "own": a.own, "saved": a.saved, "state": state, "screen": a.screen, "out": str(out),
-                              "seconds": a.seconds}).returncode
+                              "seconds": a.seconds, "x11": a.x11, "lang": a.lang}).returncode
 
 
 def width(a: argparse.Namespace) -> int:
@@ -358,6 +398,28 @@ def in_use(run: Path) -> dict[int, str]:
     return busy
 
 
+def asleep(p: dict) -> bool:
+    """Return whether a program should run and doesn't, such as one that a new version brings.
+
+    Up to 0.3.1 `digitalis zones off` stopped zones for the whole login. Now the window shortcuts
+    live there too, and off is only a setting of it.
+    """
+    from common.settings import json_object
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    off = json_object(config / "digitalis/state.json").get("zones") is False
+    return p["name"] not in UNTOUCHED and (p["state"] == "missing" or p["name"] == "zones" and p["state"] == "stopped" and off)
+
+
+def end_old_keepers() -> None:
+    """End what 0.3.1 filled the clipboard's history with. It would stay until the logout, and it keeps passwords too."""
+    from common import procs
+    from digitalis.proc import in_session
+    for pid in procs.mine():
+        if procs.argv(pid) in OLD_KEEPERS and in_session(pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGTERM)
+
+
 def reload(a: argparse.Namespace) -> int:
     before = doctor()
     if Path(before["checkout"]) != REPO:
@@ -373,8 +435,8 @@ def reload(a: argparse.Namespace) -> int:
     run, began = Path(os.environ["XDG_RUNTIME_DIR"]) / "digitalis", time.time()
     busy, commands, waiting = in_use(run), {}, []
     # The keyboard watcher first: new shortcuts may need the new one.
-    for name in sorted(a.names or [n for n, p in was.items() if p["old"]], key=lambda n: n != "modal"):
-        if why := UNTOUCHED.get(name) or busy.get(was[name]["pid"]) or ("" if was[name]["pid"] else "it isn't running"):
+    for name in sorted(a.names or [n for n, p in was.items() if p["old"] or asleep(p)], key=lambda n: n != "modal"):
+        if why := UNTOUCHED.get(name) or busy.get(was[name]["pid"]) or ("" if was[name]["pid"] or asleep(was[name]) else "it isn't running"):
             print(f"{name} is left alone: {why}.")
         else:
             commands[was[name]["restart"]] = None
@@ -396,6 +458,8 @@ def reload(a: argparse.Namespace) -> int:
         time.sleep(0.2)
         after = doctor()
     done = [n for n in waiting if n not in missing]
+    if "clip" in done:
+        end_old_keepers()
     print(f"Restarted {', '.join(done)}." if done else "Nothing was restarted.")
     if render and "the templates" not in missing:
         print("The templates are rendered.")
@@ -428,10 +492,13 @@ def main() -> int:
     p.add_argument("--hover", default="", metavar="READING", help="bar: rest the pointer on this reading, such as TEMP, and show what opens")
     p.add_argument("--widths", default="", metavar="PX,PX...", help="bar: a picture for each width of the screen, and which readings are left")
     p.add_argument("--time", default="", metavar="SECONDS", help="scene or effect: the moment to draw, or several, as in 1,10,30, for one sheet. notify: wait this long, and say when each card went")
+    p.add_argument("--against", default="", metavar="REF", help="compare with a branch or a commit, and say where the pictures differ")
     p.add_argument("--own", action="store_true", help="with your own files, as try has them")
     p = sealed("box", box, "Run a command or a script in a sealed session, and get its output, its exit code and the files it wrote to $OUT.")
     p.add_argument("--own", action="store_true", help="with your own files, as try has them")
     p.add_argument("--seconds", type=int, default=90, help="end it after this long")
+    p.add_argument("--x11", action="store_true", help="with XWayland, for windows of X11 programs")
+    p.add_argument("--lang", default="", metavar="LOCALE", help="the session's language, such as de_DE.UTF-8. Without it: C.UTF-8")
     p.add_argument("command", nargs=argparse.REMAINDER, metavar="COMMAND", help="a line for sh, a program with its arguments, or FILE.py")
     p = does.add_parser("width")
     p.add_argument("text", nargs="+", metavar="READING")

@@ -52,33 +52,36 @@ SERVICES = (
     supervisor("peek", "peek", called="the helper for Super+Z", about="Holds the bar over a fullscreen window, from Super+Z on"),
     supervisor("idle", "idle", "watch", command="idle apply", at="login", called="the session's watch",
                about="The session's watch: starts again what has died, and follows the charger, the battery and the screens"),
-    supervisor("auth-watch", "auth", "watch", command="auth start", at="login", called="the password prompt's supervisor",
+    supervisor("auth-watch", "auth", "watch", command="auth start", called="the password prompt's supervisor",
                about="Starts the password prompt again when it crashes"),
-    widget("osd", command="osd start", at="login", restyle=False,       # it watches palette.json itself
-           called="the volume card", about="The card for volume, brightness, the microphone and Caps Lock"),
-    # `digitalis session` starts these: first what keeps the focus right, before a menu can open
+    # `digitalis session` starts these, on a computer with few processors in turn (wait_turn): first
+    # what keeps the focus right, before a menu can open, then the most wanted
     Service("thaw", "widgets/thaw/thaw.py", (), "thaw start", at="session", watched=True, loads=("widgets/thaw/", COMMON),
             called="the helper for frozen terminals", about="Wakes terminals that stay frozen after a change of workspace. Hyprland 0.55 has no need of it"),
     Service("modal", "widgets/common/modal.py", ("watch",), "modal start", at="session", watched=True, loads=(COMMON,),
             called="the keyboard watcher", about="Gives the shortcuts back when a menu dies while it has the keyboard"),
+    Service("clip", "widgets/clip/clip.py", (), "clip start", at="session", watched=True, loads=("widgets/clip/", COMMON),
+            called="the clipboard keeper", about="Puts what is copied into the history, and keeps it when its program ends"),
     supervisor("drift", "drift", start="switch:drift_start", called="IRIDIUM's motion", about="Moves IRIDIUM's hue, while that is the mode"),
+    widget("menu", "keys", command="menus start", socket="menu.sock", stop_wait=2.0, called="the program behind the menus",
+           about="The launcher, the cheat sheet and every menu"),
     widget("wall", command="wall on", setting="wall_on", socket="wall.sock", called="the wallpaper", about="The wallpaper"),
     widget("quick", "wall", socket="quick.sock", called="the program behind the bar's panels",
            about="The panels that open from the bar"),
-    widget("hud", "wall", args=("--hidden",), socket="hud.sock", called="the system console",
-           about="The system console, hidden until Super+D"),
-    widget("snap", command="shot start", socket="snap.sock", stop_wait=15.0,        # it finishes a recording first
-           called="the capture toolbar", about="Screenshots and recordings, hidden until Print"),
+    widget("zones", socket="zones.sock", called="the program behind drag zones and window keys",
+           about="Drag zones, the edges of windows, and the shortcuts that move or resize one"),
     widget("overview", "zones", socket="overview.sock", stop_wait=2.0, called="the overview",
            about="The window overview, hidden until Super+Tab"),
-    widget("menu", "keys", command="menus start", socket="menu.sock", stop_wait=2.0, called="the program behind the menus",
-           about="The launcher, the cheat sheet and every menu"),
-    widget("zones", setting="zones", socket="zones.sock", called="the program behind drag zones",
-           about="The zones that a dragged window snaps to"),
+    widget("snap", command="shot start", socket="snap.sock", stop_wait=15.0,        # it finishes a recording first
+           called="the capture toolbar", about="Screenshots and recordings, hidden until Print Screen"),
+    widget("hud", "wall", args=("--hidden",), socket="hud.sock", called="the system console",
+           about="The system console, hidden until Super+D"),
+    widget("osd", command="osd start", restyle=False,       # it watches palette.json itself
+           called="the volume card", about="The card for volume, brightness, the microphone and Caps Lock"),
     # Slow to look for, so after the others: the keyboard's controller, and the password prompt's stand-in
     Service("kbd", "widgets/kbd/kbd.py", command="kbd", start="kbd:kbd_start", at="session", setting="kbd_on", watched=True, restyle=True,
             loads=("widgets/kbd/", COMMON), called="the keyboard lighting", about="The keyboard's lighting"),
-    widget("auth", start="residents:auth_start", at="login", called="the password prompt", about="The administrator's password prompt"),
+    widget("auth", start="residents:auth_start", called="the password prompt", about="The administrator's password prompt"),
     widget("keys", "menu", command="keys", at="demand", watched=False, called="the cheat sheet", about="The cheat sheet, when the menus aren't running"),
     supervisor("lock", "lock", called="the lock screen's supervisor", about="Keeps a lock screen up until the password is right"),
 )

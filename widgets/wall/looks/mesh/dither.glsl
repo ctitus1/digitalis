@@ -8,7 +8,7 @@
 //! cost light
 //! group print
 //! param pixel   int   1 4 2                      "Pixel size"
-//! param method  enum  surface,blue,bayer surface "Method"
+//! param method  enum  surface,blue,bayer blue "Method"
 //! param bias    float -0.3 0.3 0.0               "Ink coverage"
 //! param ink     enum  accent,fg accent           "Ink"
 //! param outline bool  on                         "Outline"
@@ -17,8 +17,9 @@
 // DITHER for a model (looks/image/dither.glsl is for a video), from the G-buffer. A cell of `pixel`
 // px takes the model's light at its centre and is ink above its threshold. With `surface` the
 // threshold is blue noise fixed to the model: the surface point under the cell, projected on the
-// plane its normal faces most, picks the noise texel. So the pattern turns with the model. `blue`
-// and `bayer` are fixed to the screen. Outlines are jumps in depth between cells.
+// plane its normal faces most, picks the noise texel. So the pattern turns with the model, but a
+// cell flips each time another patch comes under it, and a turning model boils. `blue` and `bayer`
+// are fixed to the screen, and calm. Outlines are jumps in depth between cells.
 uniform float uFloor, uFloorOn;
 uniform vec3 uFH0, uFH1, uFH2;
 uniform vec2 uFoot;
@@ -48,7 +49,7 @@ vec3 surfacePoint(vec2 uv, float z) {
 
 //! pass show screen
 void main() {
-    float p = max(1.0, uP_pixel * uPx);
+    float p = max(1.0, floor(uP_pixel * uPx + 0.5));        // (whole pixels: looks/image/dither.glsl has the reason)
     vec2 cell = floor(gl_FragCoord.xy / p);
     vec2 uv = (cell + 0.5) * p / uScreen;
     vec4 g = texture(uGbuf, uv);
@@ -66,6 +67,7 @@ void main() {
         vec3 nw = transpose(mat3(uView)) * g.xyz;
         // The key light gives the form. The rim and the sky only lift the edge of the shaded side.
         float light = 0.92 * pow(a.r, 1.35) + 0.3 * pow(a.g, 3.0) + 0.06 * (0.5 + 0.5 * nw.y);
+        light = pow(clamp(light, 0.0, 1.0), exp2(-3.0 * uP_bias));      // (bent, not added to: as for a video)
         float th;
         if (uP_method < 0.5) {
             // A noise texel for each patch of the surface. A patch is as large as the cell at the
@@ -86,7 +88,7 @@ void main() {
         } else {
             th = uP_method < 1.5 ? blue(cell) : bayer8(cell);
         }
-        on = step(th * 0.98 + 0.01, light + uP_bias + k);
+        on = step(th * 0.98 + 0.01, light + k);
         if (uP_outline > 0.5) {
             // A neighbouring cell well behind, or off the model: this is the outline.
             vec2 o = vec2(p) / uScreen;

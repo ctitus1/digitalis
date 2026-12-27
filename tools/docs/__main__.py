@@ -1,6 +1,6 @@
-"""Pages that take their facts from the code, and what Tab offers in zsh.
+"""Pages that take their facts from the code, and what Tab offers in zsh and bash.
 
-    python3 tools/docs write              fill the marked regions of every page and config/zsh/_digitalis, then check
+    python3 tools/docs write              fill the marked regions of every page and the two completions, then check
     python3 tools/docs check              fail if one is behind the code, or a link, a command, an example or an import is wrong
     python3 tools/docs json [NAME [PART]]    the facts themselves: `json keys Windows`, `json keys super+t`
     python3 tools/docs site [FOLDER]      the pages as a site, in build/docs or FOLDER. `digitalis docs` opens it
@@ -20,7 +20,7 @@ import pages
 
 
 def write() -> None:
-    """Fill every page and the completion.
+    """Fill every page and the completions.
 
     If one of them asks for something that isn't there, write nothing.
     """
@@ -31,13 +31,12 @@ def write() -> None:
             if text != texts[page]:
                 (facts.REPO / page).write_text(text)
                 print(f"{page}: filled")
-    if completion.behind():
-        (facts.REPO / completion.FILE).write_text(completion.fill())
-        print(f"{completion.FILE}: filled")
+    for file in completion.write():
+        print(f"{file}: filled")
 
 
 def check() -> list[str]:
-    """Return what is wrong with the pages and the completion."""
+    """Return what is wrong with the pages and the completions."""
     texts = pages.pages()
     filled = pages.filled(texts)
     return [b for page in texts for b in pages.behind(page, texts[page], filled[page])] + pages.problems(filled) + completion.behind()

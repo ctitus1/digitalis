@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
@@ -32,6 +33,9 @@ def build() -> None:
 
 def cmd_docs(args: list[str]) -> None:
     if behind():
+        there = next(d for d in (SITE, *SITE.parents) if d.exists())
+        if not os.access(there, os.W_OK):
+            raise Fail(f"The pages can't be built, because {there} can't be written.\n  They're also plain text, in {REPO / 'docs'}")
         build()
     page = SITE / "index.html"
     if args:

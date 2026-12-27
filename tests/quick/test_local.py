@@ -4,6 +4,8 @@
 It runs with every name that the panels are built from. The user's file isn't in the repo, so a name
 that goes missing here breaks it.
 """
+import json
+import os
 import sys
 
 from _rig import panels, run, spin, world
@@ -32,10 +34,11 @@ class Local(Panel):
     def show(self, d): self.sub(d + SEP + time.strftime("%Y"))
 ''')
 app, registry = panels("app"), panels("registry")
+BUILT: list = []                 # the one Quick that a process can have
 
 # every name a panel could use when they were all in one file (quick.py up to 2026-12-21)
 NAMES = """
-_art_worker _builder _env _OLLAMA_OPENER _wall_lib act AGENT_PATH AGENT_XML AHEAD_MS AI AIM_DY AIM_MS AIM_REACH
+_art_worker _builder _env _wall_lib act AGENT_PATH AGENT_XML AHEAD_MS AI AIM_DY AIM_MS AIM_REACH
 AIM_SLOPE annotations ANSI Arm ART ART_ASKED ART_JOBS ART_THREAD ART_WAKE Audio AUDIO_FILES BAR_ORDER bg Bluetooth
 box BROWSERS BUILTIN_MODES busy_pct button Cached cairo Calendar CLAUDE_CACHE clear CLOSES CONF COVERS ctypes CURRENT default_iface DG DGPU dgpu Display DRAG_MARK DROP_WAIT_MS DWELL_MS EXIT_MS
 G Gdk gi Gio GLib GLibUnix GRACE_MS Gtk Held hex_rgb HOLD_S HOME Hover HOVER_WORDS human_rate hw hypr IGPU item json
@@ -80,6 +83,41 @@ def test_own_panel_and_section() -> None:
     assert card.title.get_text() == "Nothing playing" and card.sub.get_text() == "Open Mine" and part.heard == ["opened"]
     q.close()
     assert part.heard == ["opened", "closed"]
+    BUILT.append(q)
+
+
+def test_a_mistake_in_it_costs_only_itself() -> None:
+    """Whatever the file does, the panels start, and its own panel and the doctor's note say why."""
+    file, real = registry.LOCAL_PANEL, registry.LOAD_S
+    registry.LOAD_S = 1
+    said, sys.stderr = sys.stderr, open(os.devnull, "w")
+    try:
+        for text, why, line in (("import sys\nsys.exit(1)\n", "SystemExit: 1", 2), ("\n\n1 / 0\n", "ZeroDivisionError", 3), ("while True: pass\n", "wasn't done", 1),
+                                ("class Local(Panel:\n", "SyntaxError", 1), ("Local = 5\n", "isn't a Panel", 0), ("class Local(Panel):\n    width = 'wide'\n", "ValueError", 0)):
+            file.write_text(text)
+            registry.BAR_ORDER.remove("local")
+            registry.load_local_panel()
+            note = json.loads(registry.OWN_NOTE.read_text())
+            assert why in note["why"] and note["line"] == line, (text, note)
+            assert registry.PANELS["local"] is registry.Faulty and why in registry.Faulty.said, text
+        file.write_text("import os\n# os._exit(0)\nclass Local(Panel): pass\n")
+        for tries, there in ((1, False), (2, True), (2, True)):
+            registry.own_note(tries=tries)                      # so many starts ended in it
+            registry.BAR_ORDER.remove("local")
+            registry.PANELS.pop("local")
+            registry.load_local_panel()
+            assert (registry.PANELS["local"] is registry.Faulty) == there and registry.OWN_NOTE.exists() == there, tries
+        assert registry.tries_before() == 2                     # and the next start leaves it out too
+        file.write_text("class Local(Panel):\n    def build(self): self.nothing()\n")
+        registry.BAR_ORDER.remove("local")
+        registry.load_local_panel()
+        (q,) = BUILT
+        q.stack.remove(q.panels.pop("local").box)
+        q.build_panel("local")
+        assert isinstance(q.panels["local"], registry.Faulty)
+        assert "line 2" in registry.Faulty.said and json.loads(registry.OWN_NOTE.read_text())["line"] == 2
+    finally:
+        sys.stderr, registry.LOAD_S = said, real
 
 
 def test_failed_command_in_a_line() -> None:

@@ -79,21 +79,21 @@ def load_state(sure: bool = False) -> dict:
 
 
 def broken(path: Path) -> ValueError | None:
-    """Return why a settings file isn't valid JSON.
+    """Return why a settings file holds no settings, as words that follow its name.
 
-    Return None if it is, doesn't exist or can't be read.
+    Return None if it does, doesn't exist or can't be read.
     """
     try:
-        json.loads(path.read_text())
+        held = json.loads(path.read_text())
     except OSError:
-        pass
+        return None
     except ValueError as e:
-        return e
-    return None
+        return ValueError(f"isn't valid JSON ({e})")
+    return None if isinstance(held, dict) else ValueError("holds no settings (they stand between { and })")
 
 
 def keep_broken(path: Path) -> None:
-    """Copy a settings file that isn't valid JSON to NAME.broken. Call this before every write.
+    """Copy a settings file that holds no settings to NAME.broken. Call this before every write.
 
     Such a file was read as the defaults, so the write would lose what is in it. Raise Fail if the
     copy can't be made, and don't write then.
@@ -104,15 +104,30 @@ def keep_broken(path: Path) -> None:
         try:
             shutil.copy2(path, kept)
         except OSError as why:
-            raise Fail(f"{path.name} isn't valid JSON, and a copy of it couldn't be kept. Nothing changed.\n"
-                       f"  {path}: {e}\n  {kept}: {why.strerror or why}") from why
-        print(f"digitalis: {path.name} isn't valid JSON, so its settings are back to the defaults.\n  What was in it is kept as {kept}\n  {e}",
+            raise Fail(f"{path.name} {e}, and a copy of it couldn't be kept. Nothing changed.\n"
+                       f"  {path}\n  {kept}: {why.strerror or why}") from why
+        print(f"digitalis: {path.name} {e}, so its settings are back to the defaults.\n  What was in it is kept as {kept}",
               file=sys.stderr, flush=True)
+
+
+def own_file(path: Path) -> Path:
+    """Return what to replace for a new version of a settings file: the file that a link of the user's leads to.
+
+    A dotfiles manager keeps them in its own folder. A link that leads round in a circle is replaced.
+    """
+    if not path.is_symlink():
+        return path
+    try:
+        return path.resolve(strict=True)
+    except FileNotFoundError:
+        return path.resolve()
+    except (OSError, RuntimeError):
+        return path
 
 
 def save_state(st: dict) -> None:
     keep_broken(STATE_FILE)
-    write_atomic(STATE_FILE, json.dumps(st, indent=2))
+    write_atomic(own_file(STATE_FILE), json.dumps(st, indent=2))
 
 
 @contextlib.contextmanager
@@ -214,7 +229,7 @@ def set_custom(th: dict, colour: dict) -> None:
 
 def save_themes(th: dict) -> None:
     keep_broken(THEMES_FILE)
-    write_atomic(THEMES_FILE, json.dumps(th, indent=2))
+    write_atomic(own_file(THEMES_FILE), json.dumps(th, indent=2))
 
 
 @contextlib.contextmanager
@@ -285,5 +300,5 @@ def idle_settings(sure: bool = False) -> dict:
     """
     st = load_state(sure)
     if sure and (e := broken(STATE_FILE)):
-        raise Unread(f"{STATE_FILE.name} isn't valid JSON, so the lock and sleep times stay as they are.\n  {STATE_FILE}: {e}")
+        raise Unread(f"{STATE_FILE.name} {e}, so the lock and sleep times stay as they are.\n  {STATE_FILE}")
     return {**IDLE_DEFAULT, **(st.get("idle") or {})}

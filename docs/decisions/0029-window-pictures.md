@@ -24,8 +24,8 @@ The open overview was the same to the last pixel either way, with GTK's Vulkan r
 
 ## Decision
 
-`widgets/overview/capture.py` is a small Wayland client in plain Python.
-It speaks the wire format itself, so Digitalis needs no bindings and no compiler for it.
+`widgets/overview/capture.py` is a small Wayland client in plain Python, on `widgets/common/wayland.py`.
+That module speaks the wire format itself, so Digitalis needs no bindings and no compiler for it.
 
 - **The buffer** is a linear dmabuf from Mesa's `libgbm`, on the device that Hyprland names in its dmabuf feedback. Every Mesa driver can draw into a linear buffer, and every other one can read it.
 - **`create`, not `create_immed`.** If Hyprland can't take a buffer, the first answers with `failed`. The second ends the connection.
@@ -39,4 +39,3 @@ It speaks the wire format itself, so Digitalis needs no bindings and no compiler
 - A picture shows a window as it last drew itself, and Hyprland's formats have no transparency. Ghostty doesn't draw on a hidden workspace: if its window gets bigger there, the picture has the old text in a corner and black beside it. `ground()` finds that, and `view.py` puts the terminal's background there. Of seven other apps tried (kitty, Terminator, mpv, Files, Text Editor, Brave and a plain GTK window), each drew itself anew.
 - The memory of a picture goes with its texture. It didn't grow over 9 openings.
 - `tests/windows/test_pictures.py` compares the pictures from both ways in a compositor of its own, and checks that a refused buffer costs no picture and that none outlives its batch.
-- `python3 widgets/overview/capture.py` times two batches by hand.

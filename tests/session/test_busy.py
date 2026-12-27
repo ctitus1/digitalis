@@ -26,16 +26,25 @@ for name, key in (("launcher", "super+ "), ("overview", "super+Tab"), ("console"
     time.sleep(0.3)
     check("and it stays there", s.json("activeworkspace")["id"] == there)
 
+
+def modes() -> tuple[str, str]:
+    return tuple(json.loads((conf / f).read_text())["mode"] for f in ("state.json", "current/palette.json"))
+
+
+def as_one() -> bool:
+    """Return whether the setting, the palette and the borders agree."""
+    state, palette = modes()
+    colour = json.loads((conf / "current/palette.json").read_text())["modes"][palette]["primary"].lstrip("#").lower()
+    return state == palette and colour in s.ask("getoption general:col.active_border").lower()
+
+
 for burst in (2, 5, 4):
     for _ in range(burst):
         s.keys.press("super+t")
         time.sleep(0.05)
-    seen = lambda: (json.loads((conf / "state.json").read_text())["mode"], json.loads((conf / "current/palette.json").read_text())["mode"])
     time.sleep(0.5)
     until(lambda: not s.commands(), 10)
-    state, palette = seen()
-    colour = json.loads((conf / "current/palette.json").read_text())["modes"][palette]["primary"].lstrip("#").lower()
-    border = s.ask("getoption general:col.active_border").lower()
-    check(f"{burst} fast mode switches end in one: {state}, {palette}", state == palette and colour in border)
+    # Iridium's colour drifts, also between two of these reads, so ask again.
+    check(f"{burst} fast mode switches end in one: {modes()}", until(as_one, 3))
 check(f"no trouble in the logs ({s.troubles()})", not s.troubles())
 done()

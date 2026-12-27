@@ -172,6 +172,7 @@ void main() {
 //! fragment
 in float vRun;
 in float vZ;
+uniform float uWire;            // 1 for a crease, less for the wireframe of smooth ground (mesh.py)
 void main() {
     float k = musicKick(uP_react);
     vec2 nd = gl_FragCoord.xy / uScreen * 2.0 - 1.0;
@@ -180,10 +181,10 @@ void main() {
     // no second draw of the edges.
     float z = texture(uGbuf, gl_FragCoord.xy / uScreen).w;
     if (z > 0.0 && vZ > z * 1.012 + 0.006) {
-        float a = step(fract(vRun), 0.5) * 0.4;
+        float a = step(fract(vRun), 0.5) * 0.4 * step(1.0, uWire);
         outColor = vec4(uN7 * a * v, a);
     } else {
         vec3 col = mix(uFg, uHead, clamp(k * 1.2, 0.0, 1.0));
-        outColor = vec4(col * v, 1.0);
+        outColor = vec4(col * v, 1.0) * uWire;
     }
 }

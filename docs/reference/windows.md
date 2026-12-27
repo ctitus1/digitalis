@@ -14,21 +14,37 @@ no other tile, or you use another layout than `dwindle`, the window floats in it
 Evening out gives each column and row its fair part. A stack counts as one column and a tab group as one tile. Floating windows stay as they are.
 
 It needs `dwindle`, and nothing on the workspace may be maximised or fullscreen. With a window that keeps its own size in its tile (`Super+Alt+P`), the
-tile changes around it, and at least one ordinary tile is needed to move a split.
+tile changes around it, and at least one ordinary tile is needed to move a split. `Super+J` needs `dwindle` too, and does nothing in another layout.
 
 ## Floating windows
 
-With drag zones on, a window that would float larger than the space there is gets smaller and goes to the centre.
+A window that would float larger than the space there is gets smaller and goes to the centre. One that its app makes larger or moves off the screen,
+such as a launcher after its splash, comes back inside. You can still drag one half off the screen. Dialogs that open at the same place
+step down and to the right, so that each one shows.
+
+`Super+Alt` and an arrow moves one by 40 px, up to the edge. From there the next press takes it to the screen beside it. `Super+Ctrl` and an arrow makes
+it larger until it reaches the edge.
+
+The palettes and dialogs of a program stay above its main window, and go with it to another workspace.
 
 ### When a new window opens under one
 
-With drag zones on, a new tile doesn't stay hidden behind a floating window that isn't pinned.
+A new tile doesn't stay hidden behind a floating window that isn't pinned.
 
 - A floating window that fills a half joins the tiles on that side (in `dwindle`).
 - If one still covers more than 40% of the new window, the new one floats in front, in the centre, or a little lower and to the right if something
   floats there already.
 
 On a workspace you aren't looking at, that happens when you go there.
+
+### When there are many tiles
+
+A new window halves the one with the focus. If it would get less than 280 × 160 px, it halves the largest one instead.
+
+## When a window wants you
+
+A program may bring its own window to the front, as a click on a link or on its notification does. A bell in a terminal doesn't: its workspace takes the
+warning colour on the bar, and you stay where you are.
 
 ## Resize a window
 
@@ -47,6 +63,7 @@ While you drag a window, the places light up where it can go:
 
 | Drop it on | And it gets |
 |---|---|
+| A workspace's number on the bar | That workspace. You stay where you are |
 | The left or right edge, in the middle | That half |
 | A corner | That quarter |
 | The top edge, away from the corners | All of it: maximised |
@@ -55,6 +72,9 @@ While you drag a window, the places light up where it can go:
 
 An edge catches the pointer from 28 px and holds it to 64 px, so a shaky hand doesn't lose it. A floating window whose title bar ends up over the bar
 at the top is moved down again. The keyboard never shows a preview.
+
+`Esc` gives up: the window goes back to where it was. A tile among four or more may land beside another one. If you go to another workspace while you
+hold a window, it comes along and is dropped there. Hyprland ends a drag at any other key too.
 
 ### Layout strip
 
@@ -74,21 +94,32 @@ offered. Splitting needs `dwindle`.
 
 ## Overview
 
-A click on a window goes there, right to the point you clicked. The search takes titles and apps on all workspaces.
+A click on a window goes there, right to the point you clicked. The search takes titles and apps on all workspaces, the
+words in any order and without their accents.
 
-The strip below has your workspaces on this screen, and **+** for an empty one. Named ones come after the numbers. Rest on one to look into it, or
-scroll anywhere to step through them. The name or number of a workspace finds it too.
+The strip below has your workspaces on this screen, and **+** for an empty one. Named ones come after the numbers. Then comes the scratchpad, if it holds
+a window, and the workspaces of your other screens under their names. Rest on one to look into it, or scroll anywhere to step through them. The name or
+number of a workspace finds it too.
 
-**Drag to rearrange.** Onto a workspace in the strip, the window goes there and you stay. Onto **+**, it gets an empty one. Onto another window, the
-two change places: floating windows also swap sizes, tiles only on the workspace that is on the screen now, and a tab group may refuse. Anywhere else,
-nothing happens. A middle-click or the × on a card [closes the window](#closing).
+**Drag to rearrange.** Onto a workspace in the strip, the window goes there and you stay, also if that is on another screen. Onto **+**, it
+gets an empty one. Onto another window, the two change places: floating windows also swap sizes, tiles only on the workspace that is on the screen now,
+and a tab group may refuse. Anywhere else, nothing happens. A middle-click or the × on a card [closes the window](#closing).
+
+**Carry a file to another workspace.** Drag it out of its program, press `Super+Tab`, and rest on a window or a workspace for half a second: you're
+there, with the file still in hand.
 
 [Its keys](keys.md#in-the-overview). A click on the background, or three fingers down, leaves the overview. So does anything that changes what you're
-looking at: another workspace, the scratchpad, the drop-down, a screen unplugged. The drop-down's own terminal and the start-up check aren't shown.
+looking at: another workspace, the scratchpad, the drop-down, a screen unplugged. The start-up check isn't shown, nor is the drop-down's own terminal while it's in there.
 
 ## Fullscreen
 
-Going to another window on the same workspace takes the first one out of fullscreen. Variable refresh is off, because turning it on as a window goes
+Going to another window on the same workspace takes the first one out of fullscreen. It's fullscreen again when you come back with `Alt+Tab`, a click
+into it or the overview, or when the window in between closes. If you or the app ended fullscreen, it stays that way. Browsers stay windows too, because
+they end a video's fullscreen for good.
+
+Rest the pointer at the top edge, and **LEAVE FULLSCREEN** appears there. Not over a game.
+
+Variable refresh is off, because turning it on as a window goes
 fullscreen can blank the screen for a moment.
 
 ## Closing
@@ -99,8 +130,13 @@ the app still has another window, such as a question whether to save, it isn't a
 
 - Players are asked through MPRIS, where they know it.
 - Other tray apps get their own **Quit** or **Exit**, and `SIGTERM` if they stay without a window.
+- If the menu of a tray icon has no **Quit**, Digitalis adds one. It closes the app's windows first, so the app can still ask whether to save.
 - Steam's window is hidden while it closes, and comes back if it's still there after 4 seconds. Steam isn't asked to quit while a game runs, or when
   the list of windows can't be read.
+
+A terminal asks first while something runs in it. Then `Enter` or a click on **Close** ends that too.
+
+If a program hangs, a notification says so after 5 seconds, and a click on it forces the program to quit.
 
 Parts of the desktop, and work in the background such as Files copying something, are left alone.
 
@@ -118,8 +154,10 @@ Some apps bring a title bar of their own, so that there would be two:
 - **Files, Calculator, Settings** hide their buttons, as long as GNOME has its usual button layout. If you do without title bars, their close button
   comes back.
 - **Steam** keeps both. Drag the upper one to move it. Its main window tiles and its dialogs float.
-- **Picture-in-picture** has none. With drag zones on, drag the video itself, at least 6 px.
-- **The wallpaper manager**, the start-up check and the drop-down terminal while it floats have none either.
+- **Picture-in-picture** has none. Drag the video itself, at least 6 px.
+- **The wallpaper manager** and the Screens window are dragged by the top of their card. They have one size, so no zones light up.
+- The start-up check and the drop-down terminal while it floats have none either.
+- **Without title bars**, drag GNOME's apps by the header they draw themselves.
 
 <details>
 <summary>Why it's like this</summary>

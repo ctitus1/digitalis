@@ -21,7 +21,8 @@ separator { background-color: @digitalis_border; background-image: none; min-wid
 label:disabled { color: @digitalis_muted; }
 .dim-label { color: @digitalis_fg_dim; opacity: 1; }
 frame > border, .frame { border: 1px solid @digitalis_border; border-radius: 0; box-shadow: none; }
-paned > separator { background-color: @digitalis_border; background-image: none; border: none; min-width: 1px; min-height: 1px; -gtk-icon-source: none; }
+/* Yaru widens it by 8 px of padding for the pointer, which showed beside the line on adding tracks */
+paned > separator { background-color: @digitalis_border; background-image: none; background-clip: content-box; border: none; min-width: 1px; min-height: 1px; -gtk-icon-source: none; }
 
 /* ---- the bars: header, play controls, menu bar, the sidebar's foot ---- */
 headerbar, .titlebar {

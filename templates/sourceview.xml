@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- DIGITALIS generated, mode {{mode}}. To change it, put a copy of templates/sourceview.xml in ~/.config/digitalis/templates.
      The editor's text in Text Editor, gedit and other GtkSourceView programs, coloured as Neovim is
-     (templates/nvim-digitalis.lua): keywords in the accent, values in its palest tint, names in graphite. -->
-<style-scheme id="digitalis" name="Digitalis" version="1.0">
+     (templates/nvim-digitalis.lua): keywords in the accent, values in its palest tint, names in graphite.
+     Text Editor gives its window the accent named here, or else the selection's colour, which the table of
+     gtk4-vars.css took for another mode's. -->
+<style-scheme id="{{scheme}}" name="{{scheme_name}}" version="1.0">
   <author>Digitalis</author>
   <description>The desktop's colours</description>
-  <metadata><property name="variant">dark</property></metadata>
+  <metadata>
+    <property name="variant">dark</property>
+    <property name="dark-variant">{{scheme}}</property>
+    <property name="accent_bg_color">{{adw_accent}}</property>
+  </metadata>
 
   <style name="text"                       foreground="{{fg}}" background="{{bg}}"/>
   <style name="selection"                  foreground="{{fg}}" background="{{selection}}"/>

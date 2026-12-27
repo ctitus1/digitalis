@@ -57,6 +57,11 @@ window:not(.digitalis) viewswitcher button.toggle:checked {
   background-color: @digitalis_primary_soft; background-image: none; color: @digitalis_primary_text; border-color: @digitalis_primary_border;
 }
 
+/* what is off limits: Yaru's toggle looked as if it were on, and its other labels faded away in a
+   window without the focus */
+window:not(.digitalis) button.toggle:checked:disabled { background-color: @digitalis_overlay; color: @digitalis_muted; border-color: @digitalis_border; filter: none; }
+window:not(.digitalis) button:disabled:not(.flat):not(.toggle):not(.suggested-action):not(.destructive-action) { background-color: @digitalis_surface; color: @digitalis_muted; border-color: @digitalis_border; filter: none; }
+
 /* fields */
 window:not(.digitalis) entry:not(.flat), window:not(.digitalis) spinbutton:not(.flat) {
   background-color: @digitalis_surface; border-radius: 2px; box-shadow: inset 0 0 0 1px @digitalis_border_strong;
@@ -145,6 +150,12 @@ window:not(.digitalis) infobar.error > revealer > box { box-shadow: inset 2px 0 
 window:not(.digitalis) infobar .close { border-radius: 2px; }
 window:not(.digitalis) calendar > grid > label.day-number.other-month { color: @digitalis_muted; }
 window:not(.digitalis) calendar > grid > label.day-number:selected { border-radius: 2px; background-color: @digitalis_primary_fill; color: @digitalis_on_primary; }
+
+/* words in a colour, which only libadwaita has by itself */
+window:not(.digitalis) label.accent { color: @digitalis_primary_text; }
+window:not(.digitalis) label.success { color: @digitalis_primary_text; }
+window:not(.digitalis) label.warning { color: @digitalis_warn; }
+window:not(.digitalis) label.error { color: @digitalis_error; }
 
 /* keyboard focus: 1 px, in the accent's text colour on a ground that is already lit */
 window:not(.digitalis) button:focus:focus-visible, window:not(.digitalis) menubutton:focus-within:focus-visible > button, window:not(.digitalis) toggle:focus:focus-visible,

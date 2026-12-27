@@ -14,6 +14,8 @@ from .base import REPO, usage
 from .proc import sh
 from .hypr import dispatch, hypr_alive, hypr_ipc, hypr_json, windows_now
 
+from common import procs                 # base has put widgets/ on sys.path
+
 CLOSE_WAIT_S = 5.0              # s to wait for the windows when the session ends
 
 
@@ -67,10 +69,15 @@ def cmd_close(args: list[str]) -> None:
 
     The window is the focused one or ADDRESS. `close --after ADDRESS PID [CLASS [WORKSPACE]]` is for
     a window that config/hypr/scripts/dg.sh has already asked to close. WORKSPACE is where it was
-    before dg.sh hid it. This returns as soon as the window is asked, and a forked child goes on.
+    before dg.sh hid it. `close --tray NAME` is for the Quit that the bar adds to an icon's menu
+    (widgets/bar/waybar-remap.c). NAME is the program's name on the session bus. This returns as soon as the window is asked, and a forked child goes on.
     docs/reference/windows.md#closing says which apps are asked to quit, and how.
     """
     back = ""
+    if args[:1] == ["--tray"]:
+        if len(args) != 2:
+            usage("close --tray")
+        return quit_from_tray(args[1])
     if args[:1] == ["--after"]:
         if len(args) not in (3, 4, 5) or not args[2].isdigit():
             usage("close --after")
@@ -145,20 +152,28 @@ def hidden_gone(addr: str, back: str) -> bool:
 
 # Seconds after which a window that is still open has refused to close.
 STILL_OPEN_S = 10.0
+# Seconds after which a program that hasn't even read the request counts as hung.
+HUNG_S = 5.0
 
 
 def quit_left_behind(addr: str, pid: int, cls: str) -> None:
     """Wait until a window has closed. Then ask its program to quit, if that stays without one."""
     if ours_process(pid):
         return
-    end = time.monotonic() + STILL_OPEN_S
+    hung_at, end = time.monotonic() + HUNG_S, time.monotonic() + STILL_OPEN_S
+    unread = True
     while (now := windows_now()) is None or any(c.get("address") == addr for c in now):
         if time.monotonic() > end:
             return                               # it asks something, or refused to close
+        if unread and time.monotonic() > hung_at - 2:
+            unread = deaf(pid)                   # for the last 2 s, without a pause
+            if unread and time.monotonic() > hung_at:
+                return say_hung(addr, cls)
+            time.sleep(0.2)
         time.sleep(0.05)
     if not left_without_window(pid, 1.5):        # one that is ending gets the time for it
         return
-    family, flatpak = proc_family(pid), flatpak_instance(pid)
+    family, flatpak = procs.family(pid), flatpak_instance(pid)
 
     # A Flatpak's names on the bus belong to its proxy, which is no child of the app.
     def its_own(owner: int) -> bool:
@@ -170,7 +185,7 @@ def quit_left_behind(addr: str, pid: int, cls: str) -> None:
             if r and r.stdout.strip() == "b true":
                 sh("busctl", "--user", "call", *obj, "Quit", timeout=2)
                 return
-    if cls == "steam" or proc_comm(pid) == "steamwebhelper":
+    if cls == "steam" or procs.name(pid) == "steamwebhelper":
         if not steam_game_running():             # Steam would end the game too
             sh("steam", "-shutdown", timeout=20)
         return
@@ -187,6 +202,61 @@ def quit_left_behind(addr: str, pid: int, cls: str) -> None:
             return
 
 
+def quit_from_tray(service: str) -> None:
+    """Quit the program behind a tray icon whose own menu has no way to.
+
+    Its windows are asked to close first, so that it can ask whether to save. If one stays open, so
+    does the program.
+    """
+    pid = bus_pid(service)
+    if pid <= 1 or ours_process(pid):
+        return
+    family, flatpak = procs.family(pid), flatpak_instance(pid)
+    now = windows_now()
+    if now is None:
+        return                                   # it may have a window with unsaved work
+    if close_windows([c for c in now if c.get("pid") in family or flatpak and flatpak_instance(c.get("pid") or 0) == flatpak], STILL_OPEN_S):
+        return
+    if flatpak:                                  # the icon's process is its D-Bus proxy, not the app
+        sh("flatpak", "kill", flatpak, timeout=5)
+        return
+    if not left_without_window(pid, 0):
+        return                                   # it has ended with its window, or opened another
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGTERM)
+    if left_without_window(pid, HUNG_S) and offer_kill(procs.name(pid)):
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def deaf(pid: int) -> bool:
+    """Return whether a process has something from the compositor or the X server that it hasn't read.
+
+    One that shows a question goes on reading, so this tells it from one that hangs. `ss` has the bytes
+    waiting in each socket, and "users" with the process at its end.
+    """
+    r = sh("ss", "-xpnH", capture=True, timeout=2)
+    lines = [ln.split() for ln in (r.stdout if r else "").splitlines()]
+    # state type: Netid State Recv-Q Send-Q Local-Address Port Peer-Address Port Process
+    display = {f[5] for f in lines if len(f) > 5 and re.search(r"/(wayland-\d+|X\d+)$", f[4])}
+    return any(len(f) > 8 and f[2] != "0" and f"pid={pid}," in f[8] and f[7] in display for f in lines)
+
+
+def say_hung(addr: str, cls: str) -> None:
+    """Offer to end a program that hangs, and do it on a click."""
+    from common.apps import app_name                 # late: only this needs it
+    title = next((c.get("title") for c in windows_now() or [] if c.get("address") == addr), "")
+    if offer_kill(title if cls.startswith("steam_app_") and title else app_name(cls)):      # that class is a number
+        dispatch("killwindow", f"address:{addr}")
+
+
+def offer_kill(name: str) -> bool:
+    """Say that a program hangs. Return whether it is to be ended."""
+    from common import notify as cards               # late: only this needs them
+    return cards.ask(f"{name[:1].upper() + name[1:40] or 'The app'} isn't answering", "Click to force it to quit. Anything unsaved in it is lost.",
+                     (("default", "Force quit"),), subject="Windows", tag="digitalis-hung", expire_ms=20000, wait=25) == "default"
+
+
 def left_without_window(pid: int, wait: float) -> bool:
     """Return whether a process still runs without a window after `wait` seconds.
 
@@ -195,10 +265,7 @@ def left_without_window(pid: int, wait: float) -> bool:
     """
     end = time.monotonic() + wait
     while True:
-        try:
-            if Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
-                return False
-        except (OSError, IndexError):
+        if (procs.stat(pid) or "Z")[procs.STATE] == "Z":
             return False
         now = windows_now()
         if any(c.get("pid") == pid for c in now or []):
@@ -213,35 +280,9 @@ def ours_process(pid: int) -> bool:
 
     One that can't be read counts as part of it.
     """
-    try:
-        argv = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-    except OSError:
-        return True
-    name = Path(argv[0].decode(errors="ignore")).name
-    return name in ("Hyprland", "Hyprland-wrapped", "Xwayland", "digitalis", "dg") or any(a.startswith(str(REPO).encode() + b"/") for a in argv)
-
-
-def proc_comm(pid: int) -> str:
-    try:
-        return Path(f"/proc/{pid}/comm").read_text().strip()
-    except OSError:
-        return ""
-
-
-def proc_family(pid: int) -> set[int]:
-    """Return `pid` and every process under it. A player or a tray icon can belong to a child."""
-    kids: dict[int, list[int]] = {}
-    for d in os.listdir("/proc"):
-        if d.isdigit():
-            with contextlib.suppress(OSError, IndexError, ValueError):
-                kids.setdefault(int(Path(f"/proc/{d}/stat").read_bytes().rsplit(b")", 1)[1].split()[1]), []).append(int(d))
-    family, todo = set(), [pid]
-    while todo:
-        p = todo.pop()
-        if p not in family:
-            family.add(p)
-            todo += kids.get(p, [])
-    return family
+    argv = procs.argv(pid)
+    return not argv or os.path.basename(argv[0]) in ("Hyprland", "Hyprland-wrapped", "Xwayland", "digitalis", "dg") \
+        or any(a.startswith(f"{REPO}/") for a in argv)
 
 
 def flatpak_instance(pid: int) -> str:
@@ -261,12 +302,8 @@ def steam_game_running() -> bool:
 
     Native games and those under Proton both run under Steam's reaper.
     """
-    for d in os.listdir("/proc"):
-        if d.isdigit():
-            with contextlib.suppress(OSError):
-                argv = Path(f"/proc/{d}/cmdline").read_bytes()
-                if b"/steamapps/common/" in argv or b"SteamLaunch" in argv:
-                    return True
+    if any("/steamapps/common/" in a or "SteamLaunch" in a for p in procs.everyone() for a in procs.argv(p)):
+        return True
     now = windows_now()
     return now is None or any(str(c.get("class", "")).startswith("steam_app_") for c in now)
 
